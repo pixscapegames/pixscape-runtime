@@ -5,11 +5,14 @@ package games.pixscape.runtime.system;
 
 import com.artemis.Aspect;
 import com.artemis.BaseSystem;
+import com.artemis.ComponentMapper;
 import com.artemis.EntitySubscription;
 import com.artemis.utils.IntBag;
 import com.badlogic.gdx.utils.IntArray;
 import games.pixscape.runtime.render.DirtyBits;
 import games.pixscape.runtime.render.GeometryDirty;
+import games.pixscape.runtime.component.LayerComponent;
+import games.pixscape.runtime.component.EntityIndexComponent;
 
 import java.util.Arrays;
 
@@ -37,12 +40,20 @@ public final class DirtyTrackerSystem extends BaseSystem {
 
     // Independent of dirty-list consumption: readers cannot miss a layer mutation.
     private long layerRevision;
+    private long sceneLayerRevision;
+    private ComponentMapper<LayerComponent> sceneLayers;
+    private ComponentMapper<EntityIndexComponent> contentIndices;
 
     /**
      * Revision of explicit LAYER marks, including repeated marks before consumption.
      */
     public long layerRevision() {
         return layerRevision;
+    }
+
+    /** INTERNAL revision of scene-layer metadata marks, excluding ordinary content moves. */
+    public long sceneLayerRevision() {
+        return sceneLayerRevision;
     }
 
     /**
@@ -86,6 +97,8 @@ public final class DirtyTrackerSystem extends BaseSystem {
     @Override
     protected void initialize() {
         ensureCapacity(initialCapacityHint);
+        sceneLayers = world.getMapper(LayerComponent.class);
+        contentIndices = world.getMapper(EntityIndexComponent.class);
 
         EntitySubscription subAll = world.getAspectSubscriptionManager().get(Aspect.all());
         subAll.addSubscriptionListener(new EntitySubscription.SubscriptionListener() {
@@ -184,7 +197,12 @@ public final class DirtyTrackerSystem extends BaseSystem {
         if ((coarseMask & DirtyBits.COARSE_MASK) == DirtyBits.NONE) return;
         if (!isActive(e)) return;
 
-        if ((coarseMask & DirtyBits.LAYER) != 0) layerRevision++;
+        if ((coarseMask & DirtyBits.LAYER) != 0) {
+            layerRevision++;
+            if (sceneLayers.has(e) && !contentIndices.has(e)) {
+                sceneLayerRevision++;
+            }
+        }
 
         if ((coarseMask & DirtyBits.JOINTS) != 0) {
             Box2dSyncSystem sync = world.getSystem(Box2dSyncSystem.class);
@@ -226,6 +244,12 @@ public final class DirtyTrackerSystem extends BaseSystem {
         mark(e, DirtyBits.ORDER);
     }
 
+    /**
+     * SUPPORTED_EXPERT notification after coherent authored layer-name/index or membership edits.
+     * Use the owning engine thread before the relevant consumer. Scene-layer metadata marks
+     * also invalidate numeric destinations; ordinary entity moves do not rebuild that index.
+     * Structural changes still require normal Artemis publication. Does not validate the edit.
+     */
     public void layer(int e) {
         mark(e, DirtyBits.LAYER);
     }
@@ -456,6 +480,12 @@ public final class DirtyTrackerSystem extends BaseSystem {
         }
     }
 
+    /**
+     * SUPPORTED_EXPERT producer notification after a complete authored joint edit.
+     * Use JointDirtyBits (ALL for the complete definition). Publishes dependency relations now;
+     * native reconciliation occurs at the normal Physics boundary. Use the engine thread,
+     * outside native stepping/callbacks. Queues, consumption and acknowledgment remain internal.
+     */
     public void joint(int e, int subMask) {
         if (!isActive(e)) return;
         ensureEntityIndex(e);
@@ -744,6 +774,14 @@ public final class DirtyTrackerSystem extends BaseSystem {
     }
 
 
+    /**
+     * SUPPORTED_EXPERT notification using PhysicsDirtyBits after an authored physics edit.
+     * This schedules native reconciliation; it does not compile shapes or load resources.
+     * Shape geometry/material/filter edits require a prepared current fixture cache first.
+     * Any current nonzero supported mask may rebuild the Body and incident joints; reacquire
+     * borrowed native objects afterwards. Use the engine thread before Physics processing,
+     * outside native stepping/callbacks. Inactive entity IDs are ignored.
+     */
     public void physics(int e, int subMask) {
         if (!isActive(e)) return;
         ensureEntityIndex(e);

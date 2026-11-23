@@ -74,6 +74,11 @@ public interface EntitiesAPI {
      * become visible after normal ECS subscription synchronization (World processing).
      * Expert ECS edits to layer names/indices or entity membership must signal
      * {@code DirtyTrackerSystem.layer(entityId)} after the edit.</p>
+     * <p>Marking a published scene layer also invalidates its numeric destination index.
+     * The next numeric lookup may rebuild O(L) layer entries; subsequent hits and misses
+     * are O(1) average. Ordinary content membership moves do not rebuild that index.
+     * Renumbering does not move content automatically: update intended memberships explicitly.
+     * Duplicate numeric destinations remain ambiguous and are rejected by placement APIs.</p>
      *
      * <pre>{@code
      * for (EntityRef point : api.entities().findAllByLayerName("spawn-points")) {

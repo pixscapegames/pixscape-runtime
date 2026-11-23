@@ -677,6 +677,127 @@
         "triangles"
       ]
     },
+    "roundedWall": {
+      "type": "object",
+      "properties": {
+        "centerGX": {
+          "type": "number",
+          "default": 1
+        },
+        "centerGY": {
+          "type": "number",
+          "default": 1
+        },
+        "radiusCells": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "default": 1
+        },
+        "profileXY": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": -1,
+                "maximum": 0
+              },
+              "anyOf": [
+                {
+                  "minItems": 8,
+                  "maxItems": 8
+                },
+                {
+                  "minItems": 10,
+                  "maxItems": 10
+                },
+                {
+                  "minItems": 12,
+                  "maxItems": 12
+                },
+                {
+                  "minItems": 14,
+                  "maxItems": 14
+                },
+                {
+                  "minItems": 16,
+                  "maxItems": 16
+                },
+                {
+                  "minItems": 18,
+                  "maxItems": 18
+                }
+              ]
+            }
+          ],
+          "default": null
+        }
+      },
+      "description": "Map-cell units. Runtime also validates fixed endpoints, wall tangents, nondegenerate ordered segments and convexity."
+    },
+    "tileLightingSurface": {
+      "type": "object",
+      "properties": {
+        "assetId": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "geometry": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/localLightingSurface"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rounded": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/roundedWall"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "assetId"
+      ],
+      "oneOf": [
+        {
+          "required": [
+            "geometry"
+          ],
+          "properties": {
+            "geometry": {
+              "$ref": "#/$defs/localLightingSurface"
+            },
+            "rounded": {
+              "type": "null"
+            }
+          }
+        },
+        {
+          "required": [
+            "rounded"
+          ],
+          "properties": {
+            "rounded": {
+              "$ref": "#/$defs/roundedWall"
+            },
+            "geometry": {
+              "type": "null"
+            }
+          }
+        }
+      ]
+    },
     "actorRectangle": {
       "type": "object",
       "properties": {

@@ -231,6 +231,41 @@ function invalidSelfTest() {
   }
   mustReject('wrong project version', () => check('project/1.schema.json',
     { projectFileName: 'x', version: '2', scenes: {} }, 'invalid project'));
+  mustReject('project 1 with old scene format', () => check('project/1.schema.json',
+    { projectFileName: 'x', version: '1', scenes: { main: { sceneSchemaVersion: 7, file: 'main.json',
+      nextEntityStableId: 1, nextPhysicsShapeId: 1 } } }, 'old scene version'));
+  check('project/1.schema.json', { projectFileName: 'x', version: '1', scenes: {
+    main: { sceneSchemaVersion: 8, file: 'main.json', nextEntityStableId: 1, nextPhysicsShapeId: 1 }
+  } }, 'current project');
+  for (const inclinationDeg of [-91, 91, null, '0', Infinity]) {
+    mustReject('invalid cone inclination', () => check('components/8.schema.json#/$defs/ConeLightComponent',
+      { inclinationDeg }, 'invalid cone'));
+  }
+  for (const inclinationDeg of [-90, 0, 90]) {
+    check('components/8.schema.json#/$defs/ConeLightComponent', { inclinationDeg }, 'cone inclination');
+  }
+  for (const omitted of ['uniformX', 'uniformY']) {
+    const constraints = { uniformX: false, uniformY: false };
+    delete constraints[omitted];
+    mustReject(`HUD 2 missing ${omitted}`, () => check('hud-document/2.schema.json',
+      { schemaVersion: 2, root: { id: 'root', kind: 'TABLE', table: {
+        rows: [{ cells: [{ constraints }] }] } } }, 'invalid HUD cell'));
+  }
+  check('hud-document/2.schema.json', { schemaVersion: 2, root: { id: 'root', kind: 'TABLE',
+    table: { rows: [{ cells: [{ constraints: { uniformX: false, uniformY: true } }] }] } } }, 'HUD cell');
+  const surface = { xyz: [0,0,0, 1,0,0, 0,1,0], uv: [0,0, 1,0, 0,1],
+    normals: [0,0,1, 0,0,1, 0,0,1], triangles: [0,1,2] };
+  for (const description of [{ assetId: 1, rounded: {} }, { assetId: 1, geometry: surface },
+    { assetId: 1, geometry: null, rounded: { profileXY: [-1,0,-1,-.5,-.5,-1,0,-1] } }]) {
+    check('components/8.schema.json#/$defs/TiledLayerComponent',
+      { lightingDescriptions: [description] }, 'tile lighting');
+  }
+  for (const description of [{ assetId: 1 }, { assetId: 1, rounded: null },
+    { assetId: 1, geometry: surface, rounded: {} }, { assetId: 1, rounded: { radiusCells: 0 } },
+    { assetId: 1, rounded: { profileXY: [-1,0,0,-1] } }]) {
+    mustReject('invalid tile lighting description', () => check('components/8.schema.json#/$defs/TiledLayerComponent',
+      { lightingDescriptions: [description] }, 'invalid tile lighting'));
+  }
   mustReject('removed footprint collision source even when false', () => check('common/2.schema.json#/$defs/physicsShape',
     { physicsShapeId: 1, geometry: { shapeType: 0 }, useSpatialFootprint: false }, 'invalid shape'));
   mustReject('manual collision without independent geometry', () => check('common/2.schema.json#/$defs/physicsShape',

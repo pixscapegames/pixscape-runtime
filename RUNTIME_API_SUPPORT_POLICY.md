@@ -110,7 +110,7 @@ The following table summarizes the intended API surface. It is not an exhaustive
 | Native Box2D objects obtained through supported Runtime APIs | `SUPPORTED_EXPERT` |
 | Supported particle authoring and pooling types | `SUPPORTED_EXPERT` |
 | `MaterializedHud`, its indexed typed widget accessors, and `HudDialog` | `SUPPORTED_EXPERT` (borrowed native Scene2D/Textra objects) |
-| Pipeline synchronization systems, transient caches and derived Runtime storage | `INTERNAL` |
+| Pipeline machinery and derived storage without an explicit expert contract | `INTERNAL` |
 | Renderer construction and implementation-specific render state | `INTERNAL` |
 | Resource preparation, cache publication and other engine choreography | `INTERNAL` |
 
@@ -127,17 +127,21 @@ nor rebuilt automatically; Studio shape/joint adjustment behavior is not a Runti
 operation. A sign change flips the image without reflecting an asymmetric or
 offset collision, and a non-centered origin can also shift the image.
 
-Scale propagates to children according to the existing hierarchy rules. Game
-Objects require positive uniform scale, including those with their own Body;
-single-axis setters must leave a valid uniform pair. Ancestors of Bodies require
-unit scale. While Runtime Physics owns a descendant Body, all scale setters on
-its ancestors remain blocked. A purely visual child without a Body or physical
-descendants remains mutable even when its parent has a Body. Non-finite values
-and invalid Game Object scale pairs are rejected before mutation.
+Scale propagates through the hierarchy, but a realized native Body is an independent
+world-pose boundary. Game Objects require positive uniform scale; single-axis setters
+must leave a valid pair. Resizing a Game Object containing authored Physics, including
+its own Body or an unrealized Body, is rejected in Runtime and authoring modes. An
+unchanged valid pair is allowed. Ancestors of Bodies require unit scale. An ordinary
+leaf with its own Body may use finite signed, nonuniform or zero visual scale. A purely
+visual child remains independently mutable even under a physical parent.
 
-Position, rotation, and origin retain their ownership guard: they cannot be
-changed through the generic transform API while Runtime Physics owns the entity's
-Body or any descendant Body, including while simulation stepping is paused.
+Position, rotation and origin setters reject changes to an entity whose own realized
+Body is owned by Runtime Physics, including while stepping is paused. A bodyless
+ancestor may move without transporting realized descendant Bodies; writeback reconstructs
+their local transforms from native poses. Configured but unrealized Bodies retain authored
+pose semantics. Use `gameObjects().place(...)` for rigid physical assembly movement and
+`reparent(...)` for world-pose-preserving hierarchy changes, after their structural
+publication boundaries and outside the Box2D lock. Neither command forces processing or stepping.
 
 ## 4. ECS, authored state, and serialized data
 
@@ -193,7 +197,7 @@ Runtime lifecycle methods and built-in systems execute synchronously on the call
 
 High-level rendering behavior is accessed through the normal Pixscape APIs.
 
-Advanced rendering remains intentionally extensible. The engine's documented pre/post system hooks, custom submission integration, render queue access, diagnostics, and supported borrowed render state form the expert boundary.
+Advanced rendering remains intentionally extensible. Explicitly documented expert views such as DynamicEntityRenderState, LayerStateSOA, VfxRenderState and FrameRenderQueue retain their phase-specific mutation contracts; their algorithms and general cache construction remain internal. The engine's documented pre/post system hooks, custom submission integration, render queue access, diagnostics, and supported borrowed render state form the expert boundary.
 
 Internal draw-list construction, sorting, synchronization, renderer construction, concrete batching machinery, and other pipeline stages are not compatibility contracts.
 
@@ -212,7 +216,28 @@ Runtime body components, compiled caches, preparation candidates, and publicatio
 Body membership changes (addition/removal of authored body or transform components) are observed
 at ECS synchronization. In-place edits to authored physics definitions, including Tiled collision
 flags, must publish the appropriate physics dirty bits through `DirtyTrackerSystem.physics`.
-High-level setters and physics services handle their own invalidation. Internal compiled-fixture
+High-level setters and physics services handle their own invalidation.
+`DirtyTrackerSystem.physics(entityId, PhysicsDirtyBits...)`, `joint(entityId, JointDirtyBits...)`
+and `layer(entityId)` are supported expert producer notifications where required by the
+authored-data contract. This does not expose tracker queues, consumption, acknowledgment,
+revision bookkeeping or cache candidates as caller-owned API. Use the engine thread before
+the relevant consumer, outside native stepping/callbacks, and assign complete valid state
+before notifying. Joint notification publishes dependency relations immediately; native
+reconciliation remains at the normal Physics boundary.
+
+Physics dirtiness does not compile shape geometry or material/filter values. For existing
+nonempty shapes, `PhysicsService.ensurePhysics(entityId)` prepares their current sources,
+publishes the cache and marks Physics. An empty set receives a default shape; there is no
+general empty-geometry replacement API. Reacquire source views and native objects after
+replacement. Current Physics masks may rebuild the Body and incident joints; this is not
+a promise of an in-place filter update or preservation of native velocities.
+
+Layer-name/index and membership edits require `layer(changedEntityId)`. Scene-layer metadata
+marks invalidate numeric destinations as well as names; the next numeric lookup may rebuild
+O(L) layer entries, then hits and misses are O(1) average. Ordinary content moves do not
+rebuild that destination index. Renumbering does not automatically move content. Structural
+changes still become visible at normal Artemis publication; ambiguous destinations reject.
+ Internal compiled-fixture
 publication must also invalidate its owner. There is no per-frame scan to discover unannounced
 physics edits. Initial preparation and explicit physics reactivation still reconcile the whole
 physical domain; normal frames reconcile only structural notifications and dirty entities.
@@ -398,7 +423,15 @@ arbitrary post-READY screen-loading API. Switching screens needs an explicit ava
 contract; it must not be simulated by calling the internal standalone loader. Native controls and
 dialogs already present in the active screen remain usable without rematerializing it.
 
-Spatial rectangle/pivot setters edit only the existing active static/clip rectangle through its
-current index. They do not create per-clip resources. Rectangle height remains Spatial height;
-the shadow pivot is independent. As with moving a light, changing shadow influence can grow replay
-capacity at publication. Missing preparation is reported before mutation.
+Spatial rectangle/pivot setters edit per-entity authored settings for the current static
+visual or animation asset/clip. They may create the component, collection and current entry
+on first edit. These are local data allocations, not texture, animation-definition or atlas
+preparation. READY and Runtime Availability requirements for those resources are unchanged.
+Rectangles use logical image pixels from bottom-left and normalize by positive finite image
+Dimensions. Pivots use projected-pixel offsets from the resolved footprint, independently
+of image TRS; they do not require Dimensions to store settings. A first pivot edit creates
+a normalized full-image rectangle. Dormant settings require no own/inherited footprint.
+Live getters throw for missing current settings; rectangle getters also require Dimensions.
+Stale getters return zero and setters are inert. Static entries are per entity; animated
+entries are keyed by asset ID and clip, not frame. Clip changes never create missing settings.
+Geometry updates at normal publication and changed influence may grow shadow replay capacity.

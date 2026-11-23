@@ -88,6 +88,24 @@ common_defs["propertyValue"]["allOf"] = [
      "then": {"required": ["importedType", "stringValue"], "properties": {"importedType": NONS, "stringValue": NONS}}}
 ]
 common_defs["localLightingSurface"] = obj({"xyz": arr(N), "uv": arr(N), "normals": arr(N), "triangles": arr(NONNEG), "receiveLight": B, "shadowCaster": B, "twoSided": B}, ("xyz", "uv", "normals", "triangles"))
+common_defs["roundedWall"] = obj({
+    "centerGX": {"type": "number", "default": 1},
+    "centerGY": {"type": "number", "default": 1},
+    "radiusCells": {"type": "number", "exclusiveMinimum": 0, "default": 1},
+    "profileXY": {"anyOf": [{"type": "null"}, {
+        "type": "array", "items": {"type": "number", "minimum": -1, "maximum": 0},
+        "anyOf": [{"minItems": count, "maxItems": count} for count in (8, 10, 12, 14, 16, 18)]
+    }], "default": None},
+}, description="Map-cell units. Runtime also validates fixed endpoints, wall tangents, nondegenerate ordered segments and convexity.")
+common_defs["tileLightingSurface"] = {
+    **obj({"assetId": POS,
+           "geometry": {"anyOf": [{"$ref": "#/$defs/localLightingSurface"}, {"type": "null"}]},
+           "rounded": {"anyOf": [{"$ref": "#/$defs/roundedWall"}, {"type": "null"}]}}, ("assetId",)),
+    "oneOf": [
+        {"required": ["geometry"], "properties": {"geometry": {"$ref": "#/$defs/localLightingSurface"}, "rounded": {"type": "null"}}},
+        {"required": ["rounded"], "properties": {"rounded": {"$ref": "#/$defs/roundedWall"}, "geometry": {"type": "null"}}},
+    ],
+}
 common_defs["actorRectangle"] = obj({"width": {"type": "number", "exclusiveMinimum": 0, "default": 1}, "height": {"type": "number", "exclusiveMinimum": 0, "default": 1}, "x": {"type": "number", "default": 0}, "y": {"type": "number", "default": 0}, "pivotX": N, "pivotY": N}, description="Optional image-local normalized zone with finite, strictly positive configured dimensions, clipped against the native visual triangles after deformation. Missing settings mean the full image. Only the resulting geometry may be empty after clipping or deformation. pivotX/Y are projected pixel offsets from the resolved footprint, independent of image TRS.")
 common_defs["actorRectangles"] = obj({"staticRectangle": {"anyOf": [{"$ref": "#/$defs/actorRectangle"}, {"type": "null"}]}, "clips": {"type": "object", "additionalProperties": {"type": "object", "additionalProperties": {"$ref": "#/$defs/actorRectangle"}}}})
 common_defs["physicsShape"]["not"] = {"anyOf": [{"required": ["spatialFootprint"]}, {"required": ["useSpatialFootprint"]}]}
@@ -204,11 +222,15 @@ components = {
 components["SpatialBlocksComponent"]["properties"]["links"] = {'type': 'array', 'default': [], 'items': {'type': 'object', 'required': ['firstBlockId', 'secondBlockId'], 'properties': {'firstBlockId': {'type': 'integer', 'minimum': 1}, 'secondBlockId': {'type': 'integer', 'minimum': 1}, 'firstFace': {'type': 'integer', 'enum': [0, 1, 2, 4, 8], 'default': 0}, 'secondFace': {'type': 'integer', 'enum': [0, 1, 2, 4, 8], 'default': 0}}}}
 components["AnimationComponent"]["properties"]["animationAssetIds"] = {"anyOf": [ref(COMMON + "#/$defs/intArray"), {"type": "null"}]}
 components["SurfaceLightingComponent"] = c({"n": "altitude anchorU anchorV directionX directionY alphaThreshold", "b": "receiveLight shadowCaster"}, {"description": {"anyOf": [ref(COMMON + "#/$defs/localLightingSurface"), {"type": "null"}]}})
-components["TiledLayerComponent"]["properties"]["lightingDescriptions"] = arr(obj({"assetId": POS, "geometry": ref(COMMON + "#/$defs/localLightingSurface")}, ("assetId", "geometry")))
+components["TiledLayerComponent"]["properties"]["lightingDescriptions"] = arr(ref(COMMON + "#/$defs/tileLightingSurface"))
 for name in ("PointLightComponent", "ConeLightComponent"):
     components[name]["properties"]["shadowQuality"] = {"type": "integer", "enum": [0, 1, 2], "default": 1}
     components[name]["properties"]["shadowResolution"] = {"type": "integer", "enum": [256, 512, 1024], "default": 512}
     components[name]["properties"]["height"]["default"] = 128
+
+components["ConeLightComponent"]["properties"]["inclinationDeg"] = {
+    "type": "number", "minimum": -90, "maximum": 90, "default": 0
+}
 
 component_defaults = {
     "SurfaceLightingComponent": {"receiveLight": True, "shadowCaster": False, "altitude": 0,
@@ -270,7 +292,7 @@ for name in components:
     elif name in ("PointLightComponent", "ConeLightComponent"):
         package += ".light"
     component_paths[package + "." + name] = name
-write(COMP, {"title": "Pixscape scene component payloads (scene schema 7)",
+write(COMP, {"title": "Pixscape scene component payloads (scene schema 8)",
              "description": "Resolve each document's componentIdentifiers first; these definitions are selected by fully qualified type ID, never by a globally fixed alias.",
              "x-pixscape-components": component_paths, "$defs": components})
 
@@ -301,11 +323,11 @@ write("project/1.schema.json", {
                       for n in ("scenesDir", "atlasesDir", "effectsDir", "animationsDir", "shadersDir", "audioDir", "gameObjectsDir")},
                    "scenes": {"type": "object", "additionalProperties": SCENE_META},
                    "currentSceneName": NULLABLE_S, "glSamples": {"type": "integer", "default": 0}},
-    "description": "Absent or blank version is normalized to 1 by Runtime; the schema documents the canonical value when present. Paths resolve from the directory passed to the engine, not runtimeRootDir."
+    "description": "Absent or blank version is normalized to 1 by Runtime; the schema documents the canonical value when present. Export-relative paths resolve beside project.json, not runtimeRootDir. PixscapeEngine.loadProject takes the parent of the pixscape-project directory."
 })
 
 write("scene/8.schema.json", {
-    "title": "Artemis scene envelope for Pixscape scene schema 7",
+    "title": "Artemis scene envelope for Pixscape scene schema 8",
     "type": "object", "required": ["metadata", "componentIdentifiers", "entities", "archetypes"],
     "properties": {
         "metadata": obj({"version": I}, ("version",)),
@@ -372,7 +394,7 @@ for label, numeric, booleans in [
     joint_base[label] = {"anyOf": [obj(fields), {"type": "null"}]}
 go_joint = obj(joint_base, ("jointLocalId", "type", "bodyALocalEntityId", "bodyBLocalEntityId"))
 write("game-object/7.schema.json", {
-    "title": "Pixscape Game Object definition 6",
+    "title": "Pixscape Game Object definition 7",
     **obj({"schemaVersion": {"const": 7}, "rootSourceEntityId": NONNEG,
            "entities": arr(go_entity), "joints": {**arr(go_joint), "default": []}},
           ("schemaVersion", "rootSourceEntityId", "entities"), extra=False),

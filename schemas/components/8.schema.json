@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://pixscape.games/schemas/pixscape/components/8.schema.json",
-  "title": "Pixscape scene component payloads (scene schema 7)",
+  "title": "Pixscape scene component payloads (scene schema 8)",
   "description": "Resolve each document's componentIdentifiers first; these definitions are selected by fully qualified type ID, never by a globally fixed alias.",
   "x-pixscape-components": {
     "games.pixscape.runtime.component.PixscapeIdentityComponent": "PixscapeIdentityComponent",
@@ -600,20 +600,7 @@
         "lightingDescriptions": {
           "type": "array",
           "items": {
-            "type": "object",
-            "properties": {
-              "assetId": {
-                "type": "integer",
-                "minimum": 1
-              },
-              "geometry": {
-                "$ref": "https://pixscape.games/schemas/pixscape/common/2.schema.json#/$defs/localLightingSurface"
-              }
-            },
-            "required": [
-              "assetId",
-              "geometry"
-            ]
+            "$ref": "https://pixscape.games/schemas/pixscape/common/2.schema.json#/$defs/tileLightingSurface"
           },
           "default": []
         }
@@ -880,6 +867,12 @@
             1024
           ],
           "default": 512
+        },
+        "inclinationDeg": {
+          "type": "number",
+          "minimum": -90,
+          "maximum": 90,
+          "default": 0
         }
       }
     },

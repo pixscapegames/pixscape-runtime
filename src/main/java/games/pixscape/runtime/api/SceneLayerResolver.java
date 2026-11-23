@@ -17,7 +17,9 @@ import games.pixscape.runtime.system.DirtyTrackerSystem;
  *
  * <p>A scene layer owns {@link LayerComponent} metadata but is not itself a
  * rendered actor with {@link EntityIndexComponent}. Indexes are rebuilt at
- * scene publication and maintained for subscription changes.</p>
+ * scene publication and maintained for subscription changes. Explicit scene-layer metadata
+ * marks invalidate numeric destinations; ordinary content moves do not. The first numeric
+ * lookup after a metadata mark rebuilds O(L) layers; unchanged lookups are O(1) average.</p>
  */
 final class SceneLayerResolver {
     private World world;
@@ -33,12 +35,14 @@ final class SceneLayerResolver {
     private EntitySubscription.SubscriptionListener membershipListener;
     private DirtyTrackerSystem dirtyTracker;
     private long indexedLayerRevision;
+    private long indexedSceneLayerRevision;
     private boolean membersDirty = true;
     private final ObjectMap<String, IntArray> membersByName = new ObjectMap<String, IntArray>();
     private final ObjectMap<String, IntArray> tiledMembersByName = new ObjectMap<String, IntArray>();
     private final IntArray empty = new IntArray(0);
     private int memberIndexBuildCount;
     private int memberIndexVisitCount;
+    private int layerIndexVisitCount;
 
     public void bind(World world) {
         if (this.world == world) return;
@@ -63,6 +67,7 @@ final class SceneLayerResolver {
         hierarchyMembers = null;
         membershipListener = null;
         dirtyTracker = null;
+        indexedSceneLayerRevision = 0;
         membersByName.clear();
         tiledMembersByName.clear();
         membersDirty = true;
@@ -117,12 +122,26 @@ final class SceneLayerResolver {
 
     public void rebuild() {
         membersDirty = true;
+        indexedSceneLayerRevision = dirtyTracker != null ? dirtyTracker.sceneLayerRevision() : 0;
         byLayerIndex.clear();
         layerEntityIds.clear();
         if (world == null || subscription == null) return;
         IntBag entities = subscription.getEntities();
         int[] data = entities.getData();
-        for (int i = 0, n = entities.size(); i < n; i++) index(data[i]);
+        for (int i = 0, n = entities.size(); i < n; i++) {
+            layerIndexVisitCount++;
+            index(data[i]);
+        }
+    }
+
+    private void refreshLayerIndices() {
+        if (dirtyTracker != null && indexedSceneLayerRevision != dirtyTracker.sceneLayerRevision()) {
+            rebuild();
+        }
+    }
+
+    int layerIndexVisitCount() {
+        return layerIndexVisitCount;
     }
 
     public int requireLayerIndex(int layerIndex) {
@@ -139,6 +158,7 @@ final class SceneLayerResolver {
     }
 
     int findLayerEntityId(int layerIndex) {
+        refreshLayerIndices();
         IntArray matches = byLayerIndex.get(layerIndex);
         if (matches == null || matches.size == 0) {
             return -1;
@@ -155,6 +175,7 @@ final class SceneLayerResolver {
     }
 
     int matchingLayerCount(int layerIndex) {
+        refreshLayerIndices();
         IntArray matches = byLayerIndex.get(layerIndex);
         return matches != null ? matches.size : 0;
     }
@@ -263,7 +284,7 @@ final class SceneLayerResolver {
         if (world == null || !world.getEntityManager().isActive(entityId)) return;
         LayerComponent layer = layers.getSafe(entityId, null);
         if (layer == null) return;
-        layerEntityIds.add(entityId);
+        if (!layerEntityIds.add(entityId)) return;
         add(byLayerIndex, layer.layerIndex, entityId);
     }
 
@@ -279,7 +300,7 @@ final class SceneLayerResolver {
             matches = new IntArray();
             map.put(key, matches);
         }
-        if (!matches.contains(entityId)) matches.add(entityId);
+        matches.add(entityId);
     }
 
     private static void removeEntity(IntMap<IntArray> map, int entityId) {

@@ -39,7 +39,7 @@ public interface PhysicsAPI {
      * expect positions in meters, not Pixscape world units.
      *
      * <pre>{@code
-     * var physics = api.physics();
+     * PhysicsAPI physics = api.physics();
      * body.setTransform(
      *     physics.pxToM(x),
      *     physics.pxToM(y),

@@ -10,13 +10,9 @@ public interface PixscapeAPI {
     EntitiesAPI entities();
 
     /**
-     * Runtime Tiled Map access and tile animation APIs.
+     * Runtime tile-layer access, tile definitions and tile animation APIs.
      */
     TiledAPI tiled();
-
-    /**
-     * Runtime spatial render-order API.
-     */
 
     /**
      * Expert ECS access for low-level use cases.
@@ -28,7 +24,8 @@ public interface PixscapeAPI {
     /**
      * Asset lookup in the current scene atlas.
      *
-     * <p>Only assets included in Runtime Availability during export are available here.</p>
+     * <p>Assets must be direct scene dependencies or declared through Runtime Availability
+     * and prepared before scene READY. Lookup does not load or repack resources.</p>
      */
     AssetsAPI assets();
 

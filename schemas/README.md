@@ -1,9 +1,9 @@
 # Pixscape JSON Schema set
 
-This directory is the source of the planned public schema files. Run
+This directory is the source of the public schema files. Run
 `python schemas/generate.py` from the Runtime repository root to regenerate the
 JSON artifacts deterministically. The site copies only `*.schema.json` from
-this tree; do not edit the site's copies. Each `$id` matches its future path
+this tree; do not edit the site's copies. Each `$id` matches its public path
 under `https://pixscape.games/schemas/pixscape/`, and `validate.mjs` compiles
 every reference from local files without an HTTP request.
 `python schemas/generate.py --check` verifies that the committed JSON files
@@ -41,10 +41,10 @@ npm ci
 npm run validate
 npm run validate -- --self-test
 npm run validate -- ../examples/minimal-export
-npm run validate -- C:/path/to/tiled-iso-demo/assets/pixscape-project
+npm run validate -- /path/to/export/pixscape-project
 ```
 
-The lockfile pins Ajv 8.18.0. The first validator command compiles all ten
+The lockfile pins the validator dependencies. The first validator command compiles all ten
 Draft 2020-12 schemas and checks local references. With one or more export
 directories, it also parses and checks their project, scenes, declared Game
 Objects, HUD, registries, tileset profiles, atlas page paths and particle
@@ -74,10 +74,11 @@ Run the Runtime tests separately for semantic and load evidence:
 ```
 
 The first test loads the included example and, when a sibling
-`../tiled-iso-demo` checkout exists, both exported demo scenes plus the demo's
-Game Object/HUD documents. It parses the example atlas descriptor without
-OpenGL. Studio source data and demo export data are never changed by these
-checks.
+`../tiled-iso-demo` checkout exists, its available scenes and Game Object/HUD
+documents. Optional corpus cases can also accept an explicit rejection of old
+Spatial formats; inspect the selected corpus before claiming successful loading
+of every file. The test parses atlas descriptors without OpenGL and never
+changes Studio source data or exports.
 
 ## Limits and producer guidance
 
@@ -117,4 +118,4 @@ come from components and archetypes; Game Object definition transform fields
 have different initial values. The root of a Game Object definition is at
 `(0,0)`, has local `zIndex = 0`, and does not carry `layerIndex`.
 
-A representation uses its own or its nearest ancestor's authored `SpatialFootprintComponent`, independently of Body and layers. Optional `SpatialRepresentationComponent` settings select normalized image-local zones, clipped against the actual deformed visual triangles. Configured width and height must be finite and strictly positive. Only the resulting geometry may be empty after clipping or deformation. Missing static/clip settings mean the full image; dormant custom settings persist. Shadow pivot offsets remain projected pixels relative to the footprint. Collisions keep independent geometry. Only scene 7 and Game Object 6 formats are accepted; no migration is provided.
+A representation uses its own or its nearest ancestor's authored `SpatialFootprintComponent`, independently of Body and layers. Optional `SpatialRepresentationComponent` settings select normalized image-local zones, clipped against the actual deformed visual triangles. Configured width and height must be finite and strictly positive. Only the resulting geometry may be empty after clipping or deformation. Missing static/clip settings mean the full image; dormant custom settings persist. Shadow pivot offsets remain projected pixels relative to the footprint. Collisions keep independent geometry. Only scene 8 and Game Object 7 formats are accepted; no migration is provided.

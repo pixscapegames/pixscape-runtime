@@ -259,6 +259,16 @@ public final class PhysicsService {
         return hasBody(eid);
     }
 
+    /**
+     * Ensures an authored Body and a nonempty shape set, prepares their current fixture cache
+     * and sends the Physics notification. Existing nonempty shapes are recompiled, including
+     * geometry, material and filter edits. A missing/empty set receives a default shape with
+     * an ID from the bound scene allocator; this is not an empty-geometry replacement API.
+     * Prepared source collections are replaced: reacquire shape references after success.
+     * Native resources reconcile at normal synchronization, not before this method returns.
+     * Use the owning thread outside native callbacks. A caller that directly modified invalid
+     * authored sources remains responsible for restoring those fields after preparation fails.
+     */
     public void ensurePhysics(int eid) {
         if (eid < 0) return;
 

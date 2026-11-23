@@ -1178,7 +1178,8 @@ public final class PixscapeEngine {
     }
 
     /**
-     * Returns the borrowed current Artemis World, or {@code null} when no scene is active.
+     * Returns the borrowed current Artemis World, including a bootstrap or explicitly empty World,
+     * or {@code null} when none exists. A non-null World does not imply a READY scene.
      * Callers must reacquire it after scene replacement and must not dispose or process it.
      */
     public World getWorld() {

@@ -263,5 +263,5 @@
       "default": 0
     }
   },
-  "description": "Absent or blank version is normalized to 1 by Runtime; the schema documents the canonical value when present. Paths resolve from the directory passed to the engine, not runtimeRootDir."
+  "description": "Absent or blank version is normalized to 1 by Runtime; the schema documents the canonical value when present. Export-relative paths resolve beside project.json, not runtimeRootDir. PixscapeEngine.loadProject takes the parent of the pixscape-project directory."
 }

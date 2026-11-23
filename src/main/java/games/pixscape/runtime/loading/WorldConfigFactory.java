@@ -91,7 +91,7 @@ public final class WorldConfigFactory {
      * because some Studio systems must feed the current frame render state before the draw
      * list is built, while others are editor tools/overlays that must run after rendering.</p>
      *
-     * <h3>preRenderCustomizer</h3>
+     * <h4>preRenderCustomizer</h4>
      * <p>Runs after core sync systems and before:</p>
      * <ul>
      *     <li>{@link RenderBuildDrawListSystem}</li>
@@ -110,7 +110,7 @@ public final class WorldConfigFactory {
      *     <li>Particle fallback</li>
      * </ul>
      *
-     * <h3>postRenderCustomizer</h3>
+     * <h4>postRenderCustomizer</h4>
      * <p>Runs after the submit/render system and after {@link DirtyFlushSystem}.</p>
      *
      * <p>Use this hook for editor tools, UI refresh, picking, gizmos, and overlays that do

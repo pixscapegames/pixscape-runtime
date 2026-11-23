@@ -1,5 +1,8 @@
 package games.pixscape.runtime.render;
 
+/** SUPPORTED_EXPERT masks for the corresponding DirtyTrackerSystem producer notification.
+ * Masks describe invalidation intent, not a guarantee of in-place native updates.
+ */
 public final class PhysicsDirtyBits {
     private PhysicsDirtyBits() {
     }

@@ -212,6 +212,40 @@ public class EntityLayerNameQueryApiTest {
         assertEquals(2, resolver.memberIndexBuildCount());
     }
 
+    @Test
+    public void renumberedLayersUpdateDestinationsAndPreserveAmbiguityAndNameQueries() {
+        int first = layer(1, "actors");
+        int second = layer(2, "other");
+        int entity = point(1);
+        world.process();
+        RenderOrderFacade order = api.ofEntityId(entity).renderOrder();
+        order.layerIndex(1);
+        assertIds(api.findAllByLayerName("actors"), entity);
+        assertThrows(IllegalArgumentException.class, () -> order.layerIndex(7));
+
+        world.getMapper(LayerComponent.class).get(first).layerIndex = 7;
+        dirty.layer(first);
+        order.layerIndex(7);
+        assertIds(api.findAllByLayerName("actors"), entity);
+        assertThrows(IllegalArgumentException.class, () -> order.layerIndex(1));
+
+        world.getMapper(LayerComponent.class).get(second).layerIndex = 7;
+        dirty.layer(second);
+        assertThrows(IllegalArgumentException.class, () -> order.layerIndex(7));
+        assertIds(api.findAllByLayerName("other"), entity);
+
+        // A repeated mark must work even before the previous LAYER bit is consumed.
+        world.getMapper(LayerComponent.class).get(second).layerIndex = 8;
+        dirty.layer(second);
+        order.layerIndex(7);
+        world.delete(first);
+        world.process();
+        assertThrows(IllegalArgumentException.class, () -> order.layerIndex(7));
+        assertIds(api.findAllByLayerName("actors"));
+        order.layerIndex(8);
+        assertIds(api.findAllByLayerName("other"), entity);
+    }
+
     private int layer(int index, String name) {
         int entity = world.create();
         world.getMapper(LayerComponent.class).create(entity).layerIndex = index;

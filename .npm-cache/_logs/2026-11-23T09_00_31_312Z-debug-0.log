@@ -1,0 +1,78 @@
+0 verbose cli C:\Program Files\nodejs\node.exe C:\Program Files\nodejs\node_modules\npm\bin\npm-cli.js
+1 info using npm@11.9.0
+2 info using node@v24.14.0
+3 silly config load:file:C:\Program Files\nodejs\node_modules\npm\npmrc
+4 silly config load:file:C:\Users\lauro\IdeaProjects\pixscape-runtime\.npmrc
+5 silly config load:file:C:\Users\lauro\.npmrc
+6 silly config load:file:C:\Users\lauro\AppData\Roaming\npm\etc\npmrc
+7 verbose title npm ci
+8 verbose argv "ci" "--offline" "--ignore-scripts" "--no-audit" "--no-fund" "--cache" ".npm-cache"
+9 verbose logfile logs-max:10 dir:C:\Users\lauro\IdeaProjects\pixscape-runtime\.npm-cache\_logs\2026-11-23T09_00_31_312Z-
+10 verbose logfile C:\Users\lauro\IdeaProjects\pixscape-runtime\.npm-cache\_logs\2026-11-23T09_00_31_312Z-debug-0.log
+11 silly logfile done cleaning log files
+12 silly packumentCache heap:2348810240 maxSize:587202560 maxEntrySize:293601280
+13 verbose loadVirtual Error: loadVirtual requires existing shrinkwrap file
+13 verbose loadVirtual     at Arborist.loadVirtual (C:\Program Files\nodejs\node_modules\npm\node_modules\@npmcli\arborist\lib\arborist\load-virtual.js:42:18)
+13 verbose loadVirtual     at async CI.exec (C:\Program Files\nodejs\node_modules\npm\lib\commands\ci.js:50:5)
+13 verbose loadVirtual     at async Npm.exec (C:\Program Files\nodejs\node_modules\npm\lib\npm.js:208:9)
+13 verbose loadVirtual     at async module.exports (C:\Program Files\nodejs\node_modules\npm\lib\cli\entry.js:67:5)
+14 http fetch GET https://registry.npmjs.org/npm attempt 1 failed with ENOTFOUND
+15 verbose stack Error: 
+15 verbose stack The `npm ci` command can only install with an existing package-lock.json or
+15 verbose stack npm-shrinkwrap.json with lockfileVersion >= 1. Run an install with npm@5 or
+15 verbose stack later to generate a package-lock.json file, then try again.
+15 verbose stack
+15 verbose stack Clean install a project
+15 verbose stack
+15 verbose stack Usage:
+15 verbose stack npm ci
+15 verbose stack
+15 verbose stack Options:
+15 verbose stack [--install-strategy <hoisted|nested|shallow|linked>] [--legacy-bundling]
+15 verbose stack [--global-style] [--omit <dev|optional|peer> [--omit <dev|optional|peer> ...]]
+15 verbose stack [--include <prod|dev|optional|peer> [--include <prod|dev|optional|peer> ...]]
+15 verbose stack [--strict-peer-deps] [--foreground-scripts] [--ignore-scripts]
+15 verbose stack [--allow-git <all|none|root>] [--no-audit] [--no-bin-links] [--no-fund]
+15 verbose stack [--dry-run]
+15 verbose stack [-w|--workspace <workspace-name> [-w|--workspace <workspace-name> ...]]
+15 verbose stack [--workspaces] [--include-workspace-root] [--install-links]
+15 verbose stack
+15 verbose stack aliases: clean-install, ic, install-clean, isntall-clean
+15 verbose stack
+15 verbose stack Run "npm help ci" for more info
+15 verbose stack     at CI.usageError (C:\Program Files\nodejs\node_modules\npm\lib\base-cmd.js:111:26)
+15 verbose stack     at C:\Program Files\nodejs\node_modules\npm\lib\commands\ci.js:56:18
+15 verbose stack     at async CI.exec (C:\Program Files\nodejs\node_modules\npm\lib\commands\ci.js:50:5)
+15 verbose stack     at async Npm.exec (C:\Program Files\nodejs\node_modules\npm\lib\npm.js:208:9)
+15 verbose stack     at async module.exports (C:\Program Files\nodejs\node_modules\npm\lib\cli\entry.js:67:5)
+16 error code EUSAGE
+17 error
+17 error The `npm ci` command can only install with an existing package-lock.json or
+17 error npm-shrinkwrap.json with lockfileVersion >= 1. Run an install with npm@5 or
+17 error later to generate a package-lock.json file, then try again.
+17 error
+17 error Clean install a project
+17 error
+17 error Usage:
+17 error npm ci
+17 error
+17 error Options:
+17 error [--install-strategy <hoisted|nested|shallow|linked>] [--legacy-bundling]
+17 error [--global-style] [--omit <dev|optional|peer> [--omit <dev|optional|peer> ...]]
+17 error [--include <prod|dev|optional|peer> [--include <prod|dev|optional|peer> ...]]
+17 error [--strict-peer-deps] [--foreground-scripts] [--ignore-scripts]
+17 error [--allow-git <all|none|root>] [--no-audit] [--no-bin-links] [--no-fund]
+17 error [--dry-run]
+17 error [-w|--workspace <workspace-name> [-w|--workspace <workspace-name> ...]]
+17 error [--workspaces] [--include-workspace-root] [--install-links]
+17 error
+17 error aliases: clean-install, ic, install-clean, isntall-clean
+17 error
+17 error Run "npm help ci" for more info
+18 verbose cwd C:\Users\lauro\IdeaProjects\pixscape-runtime
+19 verbose os Windows_NT 10.0.26200
+20 verbose node v24.14.0
+21 verbose npm  v11.9.0
+22 verbose exit 1
+23 verbose code 1
+24 error A complete log of this run can be found in: C:\Users\lauro\IdeaProjects\pixscape-runtime\.npm-cache\_logs\2026-11-23T09_00_31_312Z-debug-0.log

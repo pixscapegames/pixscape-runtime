@@ -1,26 +1,29 @@
 package games.pixscape.runtime.api;
 
 /**
- * Spatial render-order settings for one Tiled Map.
+ * Spatial render-order settings for one Tiled tile layer.
  *
  * <p>Operations affect an existing tiled capability only and never create a layer or map.</p>
  *
- * <p>This facade exposes Tiled Map participation, default tile volume, and
+ * <p>This facade exposes Tiled tile layer participation, default tile volume, and
  * per-cell volume overrides. Authored occluder blocks are not exposed by this
  * high-level facade; advanced authored/compiler access is a separate
  * {@code SUPPORTED_EXPERT} contract.</p>
+ *
+ * <p>Depth-enabled tile layers must share one owning Map. Enabling a layer owned by another
+ * Map is rejected; scene-layer indices do not identify Map ownership.</p>
  *
  * <p>Authored altitude and height values must be finite. Negative finite heights are clamped
  * to zero.</p>
  */
 public interface TiledSpatialFacade {
     /**
-     * Returns whether this Tiled Map participates in spatial render ordering.
+     * Returns whether this Tiled tile layer participates in spatial render ordering.
      */
     boolean enabled();
 
     /**
-     * Enables or disables spatial render ordering for this Tiled Map.
+     * Enables or disables spatial render ordering for this Tiled tile layer.
      */
     TiledSpatialFacade setEnabled(boolean enabled);
 

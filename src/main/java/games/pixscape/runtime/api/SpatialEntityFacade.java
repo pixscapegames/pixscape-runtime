@@ -5,7 +5,9 @@ package games.pixscape.runtime.api;
  * an inherited footprint. Rectangle coordinates are logical image pixels before deformation,
  * measured from its bottom-left corner; storage is normalized by DimensionsComponent.
  * Ownership changes publish before return; derived render geometry updates next frame.
- * Stale handles are inert.
+ * Apply edits on the engine thread before normal World processing. Rectangle/pivot edits
+ * may allocate local settings but never load textures, animation definitions or atlas resources.
+ * Stale handles return zero/null/false and setters do nothing before argument validation.
  */
 public interface SpatialEntityFacade {
     boolean hasOwnFootprint();
@@ -26,7 +28,14 @@ public interface SpatialEntityFacade {
     SpatialEntityFacade setFootprint(float offsetX, float offsetY, float radius);
     SpatialEntityFacade setAltitude(float altitude);
 
-    /** Geometry getters require authored settings on live entities; they never synthesize an image-sized rectangle. */
+    /**
+     * Geometry getters require settings for the active image/clip on live entities; absence
+     * throws IllegalStateException, without creating settings. Rectangle getters additionally
+     * require the relevant finite positive DimensionsComponent value. Pivot getters do not.
+     * Static visuals share one entry; animated entries use (asset ID, clip name), not frame.
+     * The pixel values reflect current Dimensions; projected sorting height may differ after
+     * transformation and clipping. Changing clips does not create missing settings.
+     */
     float rectangleX();
     float rectangleY();
     float rectangleWidth();
@@ -34,13 +43,20 @@ public interface SpatialEntityFacade {
     float shadowPivotX();
     float shadowPivotY();
 
-    /** Creates settings for the active clip on first edit. Configured dimensions must be finite
-     * and strictly positive, including after normalization. Rejected values leave settings intact.
+    /** Creates the current static/clip settings on first edit, preserving an existing pivot.
+     * An own or inherited footprint is not required to store dormant settings. Image Dimensions
+     * must be finite and positive. Coordinates are finite logical image pixels from bottom-left;
+     * width/height must stay finite and strictly positive after normalization by Dimensions.
+     * Rejected numeric values leave settings intact. A new pivot defaults to (0,0).
      * A valid zone may produce empty geometry after clipping or visual deformation.
      */
     SpatialEntityFacade setRectangle(float x, float y, float width, float height);
 
-    /** Projected pixel offset relative to the resolved footprint; independent of image TRS. */
+    /**
+     * Finite projected-pixel offset relative to the resolved footprint, independent of image TRS.
+     * Does not require Dimensions or a footprint to store settings. A missing current entry
+     * is created with normalized rectangle (0,0,1,1); an existing rectangle is preserved.
+     */
     SpatialEntityFacade setShadowPivot(float x, float y);
     boolean participatesInRenderOrder();
 }

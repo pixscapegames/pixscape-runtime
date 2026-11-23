@@ -10,8 +10,10 @@ import com.badlogic.gdx.utils.Array;
  * handle becomes inert and never retargets a recycled {@code entityId}.</p>
  *
  * <p>Facades obtained from this reference remain bound to the same captured entity. When stale,
- * their queries return the safe absence/default values documented by each facade and mutations
- * have no effect. {@link #entityId()} still reports the captured short-lived ID for diagnostics;
+ * their tolerant queries return documented absence/default values and ordinary mutations
+ * have no effect. Strict operations retain their error contracts: in particular, transform
+ * point/vector conversions throw for stale or unresolved frames and leave caller output intact.
+ * {@link #entityId()} still reports the captured short-lived ID for diagnostics;
  * A stable identity is optional; use {@link #exists()} to check reference validity.</p>
  */
 public interface EntityRef {

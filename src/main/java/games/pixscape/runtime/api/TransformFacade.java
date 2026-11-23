@@ -17,8 +17,12 @@ import com.badlogic.gdx.math.Vector2;
  * Bodies require unit scale. Resizing a Game Object containing authored Physics, including its
  * own Body, is rejected. An ordinary leaf's own Body does not prevent individual visual scaling.
  * Position, rotation, and origin mutations remain forbidden while Runtime Physics owns this
- * entity's realized Body. Bodyless parents may move without carrying physical descendants.
- * Configured but unrealized Bodies retain authored poses. Rejected mutations leave state unchanged.
+ * entity's realized Body, including while simulation stepping is paused. Bodyless parents may
+ * move without carrying realized physical descendants; writeback compensates their locals.
+ * Configured but unrealized Bodies retain authored poses. A physical Game Object may retain
+ * an unchanged valid scale pair, but cannot resize. Use GameObjectsAPI.place for rigid assembly
+ * movement and reparent for world-pose-preserving membership changes after their publication
+ * boundaries and outside the Box2D lock. Rejected mutations leave state unchanged.
  */
 public interface TransformFacade {
     float x();

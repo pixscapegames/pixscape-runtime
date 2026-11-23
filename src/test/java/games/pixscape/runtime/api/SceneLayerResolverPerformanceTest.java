@@ -3,10 +3,51 @@ package games.pixscape.runtime.api;
 import com.artemis.World;
 import com.artemis.WorldConfigurationBuilder;
 import games.pixscape.runtime.component.LayerComponent;
+import games.pixscape.runtime.component.EntityIndexComponent;
+import games.pixscape.runtime.system.DirtyTrackerSystem;
 import org.junit.Assert;
 import org.junit.Test;
 
 public class SceneLayerResolverPerformanceTest {
+
+    @Test
+    public void numericDestinationsRebuildOnlyAfterLayerMetadataChanges() {
+        DirtyTrackerSystem dirty = new DirtyTrackerSystem(16);
+        World world = new World(new WorldConfigurationBuilder().with(dirty).build());
+        try {
+            int target = world.create();
+            world.getMapper(LayerComponent.class).create(target).layerIndex = 7;
+            for (int i = 0; i < 1000; i++) {
+                world.getMapper(LayerComponent.class).create(world.create()).layerIndex = 100 + i;
+            }
+            int content = world.create();
+            EntityIndexComponent index = world.getMapper(EntityIndexComponent.class).create(content);
+            world.process();
+            SceneLayerResolver resolver = new SceneLayerResolver();
+            resolver.bind(world);
+            int visits = resolver.layerIndexVisitCount();
+            for (int i = 0; i < 100; i++) {
+                index.layerIndex = 100 + i;
+                dirty.layer(content);
+                Assert.assertEquals(target, resolver.findLayerEntityId(7));
+                Assert.assertEquals(-1, resolver.findLayerEntityId(-10));
+                Assert.assertEquals(0, resolver.matchingLayerCount(-10));
+            }
+            Assert.assertEquals(visits, resolver.layerIndexVisitCount());
+            world.getMapper(LayerComponent.class).get(target).layerIndex = 8;
+            dirty.layer(target);
+            Assert.assertEquals(0, resolver.matchingLayerCount(7));
+            Assert.assertEquals(target, resolver.findLayerEntityId(8));
+            Assert.assertEquals(visits + 1001, resolver.layerIndexVisitCount());
+            for (int i = 0; i < 100; i++) {
+                Assert.assertEquals(-1, resolver.findLayerEntityId(7));
+                Assert.assertEquals(target, resolver.findLayerEntityId(8));
+            }
+            Assert.assertEquals(visits + 1001, resolver.layerIndexVisitCount());
+        } finally {
+            world.dispose();
+        }
+    }
 
     @Test
     public void layerLookupRetainsOnlyMatchingIndices() {
