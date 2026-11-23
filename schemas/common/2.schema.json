@@ -826,7 +826,7 @@
           "type": "number"
         }
       },
-      "description": "Optional image-local normalized zone with finite, strictly positive configured dimensions, clipped against the native visual triangles after deformation. Missing settings mean the full image. Only the resulting geometry may be empty after clipping or deformation. pivotX/Y are projected pixel offsets from the resolved footprint, independent of image TRS."
+      "description": "Optional image-local normalized zone with finite, strictly positive configured dimensions, clipped against the native visual triangles after deformation. Missing settings mean the full image. Only the resulting geometry may be empty after clipping or deformation. pivotX/Y are projected pixel offsets from the resolved footprint owner origin, independent of footprint center and image/owner rotation and scale."
     },
     "actorRectangles": {
       "type": "object",

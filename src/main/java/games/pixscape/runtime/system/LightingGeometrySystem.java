@@ -401,7 +401,9 @@ public final class LightingGeometrySystem extends BaseSystem {
         if (surface.actorShadowRectangle == null) {
             surface.actorShadowRectangle = new ActorShadowRectangleCaster();
         }
-        surface.actorShadowRectangle.update(geometry, actorPose.footX, actorPose.footY, actorPose.bottom,
+        surface.actorShadowRectangle.update(geometry,
+                games.pixscape.runtime.service.SpatialActorPose.originX(owner, transform, poses),
+                games.pixscape.runtime.service.SpatialActorPose.originY(owner, transform, poses), actorPose.bottom,
                 rectangle.pivotX, rectangle.pivotY);
         surface.shadowVertices = surface.actorShadowRectangle.vertices;
         surface.shadowVertexCount = surface.actorShadowRectangle.vertexCount;

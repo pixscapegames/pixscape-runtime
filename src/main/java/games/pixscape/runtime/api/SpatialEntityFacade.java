@@ -53,7 +53,9 @@ public interface SpatialEntityFacade {
     SpatialEntityFacade setRectangle(float x, float y, float width, float height);
 
     /**
-     * Finite projected-pixel offset relative to the resolved footprint, independent of image TRS.
+     * Finite projected-pixel offset from the resolved footprint owner's origin, independent
+     * of the footprint center and image/owner rotation and scale. Inherited representations
+     * use their footprint owner's origin. Altitude is not part of this offset.
      * Does not require Dimensions or a footprint to store settings. A missing current entry
      * is created with normalized rectangle (0,0,1,1); an existing rectangle is preserved.
      */

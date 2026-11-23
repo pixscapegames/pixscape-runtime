@@ -3,7 +3,10 @@ package games.pixscape.runtime.spatial;
 /**
  * Reference-image zone in normalized local coordinates, before texture flips and deformation.
  * The default covers the full image. Shadow pivotX/pivotY are independent projected-pixel
- * offsets from the resolved footprint. Sorting height is derived from transformed geometry.
+ * offsets from the resolved footprint owner's origin, not from the footprint center.
+ * They are neither rotated nor scaled by image/owner TRS. Descendants sharing a footprint
+ * share that origin; an own footprint establishes a new reference. Altitude remains absolute.
+ * Sorting height is derived from transformed geometry.
  */
 public final class ActorSpatialRectangleData {
     public float width = 1f, height = 1f;

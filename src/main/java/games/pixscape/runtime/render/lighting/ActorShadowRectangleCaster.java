@@ -19,14 +19,15 @@ public final class ActorShadowRectangleCaster {
     public int updates;
     private float pivotX, pivotY, radius, minZ, maxZ;
 
-    public void update(ActorSpatialGeometry geometry, float footX, float footY, float altitude,
+    /** Owner origin and pivot offsets are projected pixels; altitude is absolute, with no footprint-center term. */
+    public void update(ActorSpatialGeometry geometry, float ownerX, float ownerY, float altitude,
                        float offsetX, float offsetY) {
         if (initialized && lastGeometry == geometry && geometryRevision == geometry.revision
-                && last[0] == footX && last[1] == footY && last[2] == altitude
+                && last[0] == ownerX && last[1] == ownerY && last[2] == altitude
                 && last[3] == offsetX && last[4] == offsetY) {
             return;
         }
-        float sx = footX + offsetX, sy = footY + offsetY;
+        float sx = ownerX + offsetX, sy = ownerY + offsetY;
         pivotX = LightingCoordinates.worldX(sx, sy, altitude);
         pivotY = LightingCoordinates.worldY(sx, sy, altitude);
         vertexCount = geometry.vertexCount;
@@ -53,8 +54,8 @@ public final class ActorShadowRectangleCaster {
         if (vertexCount == 0) {
             minZ = maxZ = altitude;
         }
-        last[0] = footX;
-        last[1] = footY;
+        last[0] = ownerX;
+        last[1] = ownerY;
         last[2] = altitude;
         last[3] = offsetX;
         last[4] = offsetY;

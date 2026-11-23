@@ -428,7 +428,7 @@ visual or animation asset/clip. They may create the component, collection and cu
 on first edit. These are local data allocations, not texture, animation-definition or atlas
 preparation. READY and Runtime Availability requirements for those resources are unchanged.
 Rectangles use logical image pixels from bottom-left and normalize by positive finite image
-Dimensions. Pivots use projected-pixel offsets from the resolved footprint, independently
+Dimensions. Pivots use projected-pixel offsets from the resolved footprint owner origin, independently
 of image TRS; they do not require Dimensions to store settings. A first pivot edit creates
 a normalized full-image rectangle. Dormant settings require no own/inherited footprint.
 Live getters throw for missing current settings; rectangle getters also require Dimensions.

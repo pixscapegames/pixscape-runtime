@@ -31,7 +31,7 @@ public class ActorShadowRectangleCasterTest {
     }
 
     @Test
-    public void footprintMovesOnlyShadowPivotAndKeepsProjectedImageAndUvs() {
+    public void ownerOriginChangesKeepProjectedImageAndUvs() {
         ActorSpatialGeometry geometry = geometry(new ActorSpatialRectangleData(), Q);
         ActorShadowRectangleCaster caster = new ActorShadowRectangleCaster();
         caster.update(geometry, 45, -17, 10, 3, -2);
@@ -46,6 +46,107 @@ public class ActorShadowRectangleCasterTest {
             assertEquals(LightingCoordinates.screenY(before[offset], before[offset + 1], before[offset + 2]),
                     LightingCoordinates.screenY(caster.vertices[offset], caster.vertices[offset + 1], caster.vertices[offset + 2]), .0001f);
         }
+    }
+
+    @Test
+    public void inheritedPivotsUseOwnerOriginAndIgnoreFootprintEditsAcrossClips() {
+        DynamicEntityRenderState dynamic = new DynamicEntityRenderState(8);
+        FrameRenderQueue queue = new FrameRenderQueue(8);
+        var hierarchy = new games.pixscape.runtime.system.GameObjectHierarchySystem();
+        var composition = new games.pixscape.runtime.system.GameObjectCompositionSystem(null);
+        var lighting = new LightingGeometrySystem(dynamic, new TiledRenderState(4), queue, new LayerStateSOA(1));
+        World world = new World(new WorldConfigurationBuilder().with(
+                new games.pixscape.runtime.system.DirtyTrackerSystem(16), hierarchy, composition, lighting).build());
+        var identities = new games.pixscape.runtime.service.IdentityRegistry();
+        identities.bind(world, new games.pixscape.runtime.loading.SceneMetaRuntime());
+        try {
+            int root = actor(world, dynamic, identities, -1, true);
+            int child = actor(world, dynamic, identities, root, false);
+            int own = actor(world, dynamic, identities, child, true);
+            int leaf = actor(world, dynamic, identities, own, false);
+            var transform = world.getMapper(TransformComponent.class).get(root);
+            transform.rotationRad = .6f;
+            transform.scaleX = transform.scaleY = 2f;
+            world.process();
+            for (int e : new int[]{root, child, own, leaf}) {
+                int owner = composition.spatialOwner(e);
+                assertEquals(e == root || e == child ? root : own, owner);
+                var rectangle = world.getMapper(SpatialRepresentationComponent.class).get(e).rectangles.get(7, "walk");
+                assertAnchor(queue, e, hierarchy.worldTransforms().x[owner] + rectangle.pivotX,
+                        hierarchy.worldTransforms().y[owner] + rectangle.pivotY, 35);
+            }
+            var foot = world.getMapper(SpatialFootprintComponent.class).get(root);
+            float[][] before = new float[4][];
+            int[] actors = {root, child, own, leaf};
+            for (int i = 0; i < actors.length; i++) {
+                before[i] = queue.lighting.entities.get(actors[i]).shadowVertices.clone();
+            }
+            foot.localOffsetXPx += 37;
+            foot.localOffsetYPx -= 29;
+            foot.radiusPx += 4;
+            world.process();
+            for (int i = 0; i < actors.length; i++) {
+                assertArrayEquals(before[i], queue.lighting.entities.get(actors[i]).shadowVertices, 0);
+            }
+            world.getMapper(AnimationComponent.class).get(child).currentClip = "idle";
+            world.process();
+            assertAnchor(queue, child, hierarchy.worldTransforms().x[root] - 11,
+                    hierarchy.worldTransforms().y[root] + 17, 35);
+            var rectangles = world.getMapper(SpatialRepresentationComponent.class).get(child).rectangles;
+            assertEquals(3, rectangles.get(7, "walk").pivotX, 0);
+            assertEquals(-11, rectangles.get(7, "idle").pivotX, 0);
+        } finally {
+            identities.bind(null, null);
+            world.dispose();
+        }
+    }
+
+    private static int actor(World world, DynamicEntityRenderState dynamic,
+                             games.pixscape.runtime.service.IdentityRegistry ids, int parent, boolean own) {
+        int e = world.create();
+        ids.ensureStableId(e);
+        world.getMapper(games.pixscape.runtime.component.GameObjectComponent.class).create(e);
+        world.getMapper(games.pixscape.runtime.component.EntityIndexComponent.class).create(e);
+        if (parent >= 0) {
+            world.getMapper(games.pixscape.runtime.component.GameObjectMemberComponent.class).create(e)
+                    .parentStableId = ids.getStableId(parent);
+        }
+        var t = world.getMapper(TransformComponent.class).create(e);
+        t.x = 71;
+        t.y = 43;
+        if (own) {
+            var f = world.getMapper(SpatialFootprintComponent.class).create(e);
+            f.localOffsetXPx = 21;
+            f.localOffsetYPx = -8;
+            f.altitude = 35;
+        }
+        var rectangles = new ActorSpatialRectangles();
+        var walk = new ActorSpatialRectangleData();
+        walk.pivotX = 3;
+        walk.pivotY = -2;
+        rectangles.put(7, "walk", walk);
+        var idle = walk.copy();
+        idle.pivotX = -11;
+        idle.pivotY = 17;
+        rectangles.put(7, "idle", idle);
+        world.getMapper(SpatialRepresentationComponent.class).create(e).rectangles = rectangles;
+        world.getMapper(AssetRefComponent.class).create(e).assetId = 7;
+        world.getMapper(AnimationComponent.class).create(e).currentClip = "walk";
+        world.getMapper(SurfaceLightingComponent.class).create(e).shadowCaster = true;
+        int slot = dynamic.acquireSlotForEntity(e);
+        dynamic.enabled[slot] = true;
+        dynamic.x1[slot] = dynamic.x2[slot] = -80;
+        dynamic.x3[slot] = dynamic.x4[slot] = 80;
+        dynamic.y1[slot] = dynamic.y4[slot] = -40;
+        dynamic.y2[slot] = dynamic.y3[slot] = 180;
+        return e;
+    }
+
+    private static void assertAnchor(FrameRenderQueue queue, int e, float x, float y, float altitude) {
+        var bounds = new LightingFrame.Caster();
+        queue.lighting.entities.get(e).actorShadowRectangle.bounds(bounds);
+        assertEquals(LightingCoordinates.worldX(x, y, altitude), (bounds.minX + bounds.maxX) * .5f, .0001f);
+        assertEquals(LightingCoordinates.worldY(x, y, altitude), (bounds.minY + bounds.maxY) * .5f, .0001f);
     }
 
     @Test

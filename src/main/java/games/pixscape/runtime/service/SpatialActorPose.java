@@ -11,6 +11,16 @@ public final class SpatialActorPose {
     private SpatialActorPose() {
     }
 
+    /** Resolved owner origin in projected pixels, before either footprint or shadow-pivot offsets. */
+    public static float originX(int owner, TransformComponent transform, WorldTransformState poses) {
+        return poses != null && poses.isResolved(owner) ? poses.x[owner] : transform.x;
+    }
+
+    /** Resolved owner origin in projected pixels; altitude is not added to this coordinate. */
+    public static float originY(int owner, TransformComponent transform, WorldTransformState poses) {
+        return poses != null && poses.isResolved(owner) ? poses.y[owner] : transform.y;
+    }
+
     public static boolean resolve(int owner, TransformComponent transform,
                                   SpatialFootprintComponent footprint, WorldTransformState poses,
                                   SpatialActorGeometry.Footprint out) {
@@ -21,9 +31,9 @@ public final class SpatialActorPose {
         boolean resolved = poses != null && poses.isResolved(owner);
         float rotation = resolved ? poses.rotationRad[owner] : transform.rotationRad;
         float cos = MathUtils.cos(rotation), sin = MathUtils.sin(rotation);
-        float x = (resolved ? poses.x[owner] : transform.x)
+        float x = originX(owner, transform, poses)
                 + footprint.localOffsetXPx * cos - footprint.localOffsetYPx * sin;
-        float y = (resolved ? poses.y[owner] : transform.y)
+        float y = originY(owner, transform, poses)
                 + footprint.localOffsetXPx * sin + footprint.localOffsetYPx * cos;
         if (!Float.isFinite(x) || !Float.isFinite(y)) {
             return false;

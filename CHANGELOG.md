@@ -9,6 +9,7 @@
 * Scene schema 8, Game Object schema 7 and tileset profiles 2 encode these contracts. Updated generated schemas and export validation; previous versions are rejected without migration.
 
 ### Spatial participation
+* Shadow pivots now use projected-pixel offsets from the resolved footprint owner's origin, independently of the footprint center. Existing offsets load unchanged, so old shadow pivots may shift; no schema bump or migration is applied.
 * Game Object asset validation now enforces the same own-representation requirement as ECS hierarchy validation for visuals with an own or inherited footprint, including inheritance through nonvisual nodes. Animation lookup requires the current asset/clip rectangle only. Invalid definitions are rejected before preparation/spawn without repair or a scene-layer requirement.
 * Every spatial visual requires its own authored occlusion rectangle and shadow pivot, while its footprint may be inherited through nonvisual composition nodes. Explicit activation and reparent operations prepare missing representation records (including animation clips) before publication and preserve existing settings. Loading, rendering and geometry getters no longer synthesize an implicit full-image rectangle or pivot when records are missing; no migration or load-time repair is introduced.
 * Restored `LayerComponent.spatialEnabled`: at most one scene layer admits spatial actors. The renderer checks each drawable's effective layer while retaining footprint ownership/inheritance and Physics independence.
@@ -27,7 +28,7 @@
 * TransformFacade exposes authored origin coordinates and local/world vector conversions using the same published frame and singular-inverse policy as points, without applying translation or origin offsets.
 * Game Object direct, factory and deferred spawns accept an explicit exported scene-layer index. Destination admission is checked before allocation, including footprints on descendants; deferred requests retain the destination entity incarnation and reject removal/replacement.
 * Tiled map/layer roles now enforce structural ownership, translation-only map/tile transforms and exclusion from actor footprints and Game Object assets. Object layers retain ordinary object composition; tile-layer managed collisions and volumes remain supported. Invalid scene state is diagnosed without migration or repair.
-* Added independent footprint radius/offset APIs and authored image-local occlusion zones; shadow pivot offsets retain their footprint-relative role.
+* Added independent footprint radius/offset APIs and authored image-local occlusion zones; shadow pivot offsets use the resolved footprint owner origin independently of the footprint center.
 * Added `gameObjects().reparent(child, parent)` to change or remove a parent while preserving resolved world poses and native Body/joint connections. Compatible visual parents gain Game Object capability; invalid operations are rejected before mutation.
 * Added a session-only composition visibility filter for editor integration, without changing authored visibility or physics.
 * Added prepared Game Object factories and explicit rigid placement of physics-backed compositions.
