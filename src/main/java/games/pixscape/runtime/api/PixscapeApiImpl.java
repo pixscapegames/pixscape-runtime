@@ -3841,6 +3841,11 @@ public final class PixscapeApiImpl implements PixscapeAPI {
             return engine.getTilesetProfiles().tile(tilesetId, localId);
         }
 
+        @Override
+        public CustomProperties tilesetProperties(int tilesetId) {
+            return engine.getTilesetProfiles().tilesetProperties(tilesetId);
+        }
+
         TiledApiImpl(PixscapeEngine engine, ECSAPI ecs, EntitiesAPI entities,
                      EntityReferenceTracker entityReferences) {
             this.engine = engine;

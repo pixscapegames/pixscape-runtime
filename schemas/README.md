@@ -20,7 +20,7 @@ match the generator without changing them.
 | `game-object/7.schema.json` | Game Object `7` | Independent definition and local entity/joint IDs |
 | `animations/unversioned.schema.json` | none | Sprite animation registry; no version field is emitted |
 | `tiled-animations/1.schema.json` | registry `"1"` | Tiled animation frames/durations |
-| `tileset-profiles/2.schema.json` | profile `2` | Tileset dimensions, projection and tile IDs |
+| `tileset-profiles/3.schema.json` | profile `3` | Tileset dimensions, projection, global properties and tile definitions |
 | `hud-screen/1.schema.json` | HUD screen `1` | Logical descriptor |
 | `hud-document/2.schema.json` | HUD document `2` | Recursive Scene2D node/document structure |
 

@@ -1859,16 +1859,18 @@ public class RenderTiledSyncSystemTest {
                                                             games.pixscape.runtime.tiled.TiledProjection projection,
                                                             int... tileAssetIds) {
         RuntimeTilesetProfiles profiles = RuntimeTilesetProfiles.empty();
-        for (int tileAssetId : tileAssetIds) {
-            profiles.add(profile(
-                    tileAssetId,
+        if (tileAssetIds.length > 0) {
+            RuntimeTilesetProfile profile = profile(
+                    tileAssetIds[0],
                     RuntimeTilesetAnchor.TOP_CENTER,
                     referenceCellWidth,
                     referenceCellHeight,
                     0,
                     0,
                     projection
-            ));
+            );
+            profile.tileAssetIds = tileAssetIds.clone();
+            profiles.add(profile);
         }
         return profiles;
     }

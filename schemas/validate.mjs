@@ -156,7 +156,7 @@ function validateExport(root) {
   const optional = [
     ['animations.json', 'animations/unversioned.schema.json'],
     ['tiled-animations.json', 'tiled-animations/1.schema.json'],
-    ['tileset-profiles.json', 'tileset-profiles/2.schema.json'],
+    ['tileset-profiles.json', 'tileset-profiles/3.schema.json'],
   ];
   for (const [file, schema] of optional) {
     const path = join(root, file);

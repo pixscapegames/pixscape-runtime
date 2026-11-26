@@ -229,7 +229,9 @@ public class PixscapeApiV1Test {
                 TiledAPI.class.getMethod("animations").getReturnType());
         Assert.assertEquals(TileDefinition.class,
                 TiledAPI.class.getMethod("tile", int.class, int.class).getReturnType());
-        Assert.assertEquals(6, TiledAPI.class.getDeclaredMethods().length);
+        Assert.assertEquals(CustomProperties.class,
+                TiledAPI.class.getMethod("tilesetProperties", int.class).getReturnType());
+        Assert.assertEquals(7, TiledAPI.class.getDeclaredMethods().length);
 
         Method[] methods = TiledAPI.class.getMethods();
         for (int i = 0; i < methods.length; i++) {

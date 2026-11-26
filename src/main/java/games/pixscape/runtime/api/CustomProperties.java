@@ -3,15 +3,16 @@ package games.pixscape.runtime.api;
 import games.pixscape.runtime.property.PropertyType;
 
 /**
- * {@code HIGH_LEVEL} read-only custom properties of a Runtime entity or tile definition.
+ * {@code HIGH_LEVEL} read-only custom properties of a Runtime entity, tileset or tile definition.
  *
  * <p>Supports {@link PropertyType#STRING}, {@link PropertyType#BOOLEAN},
  * {@link PropertyType#INTEGER}, {@link PropertyType#FLOAT}, {@link PropertyType#COLOR}, and
  * {@link PropertyType#OBJECT}, recursively nested {@link PropertyType#CLASS}/{@link PropertyType#LIST} values and
  * {@link PropertyType#ENUM} values with embedded definitions. FLOAT uses double storage. COLOR
- * values are packed RGBA8888 integers ({@code 0xRRGGBBAA}). Unsupported imported tile values
- * use {@link PropertyType#IMPORTED}: their source type and payload remain available through
- * {@link #getImportedValue(String)}, without conversion to STRING or entity stable IDs.</p>
+ * values are packed RGBA8888 integers ({@code 0xRRGGBBAA}). Explicit
+ * {@link PropertyType#IMPORTED} values expose their source type and payload through
+ * {@link #getImportedValue(String)}. Studio converts Tiled file properties to STRING,
+ * preserving the declared path text, and skips unsupported property types with warnings.</p>
  *
  * <p>Property names are case-sensitive. Missing properties use the supplied getter fallback;
  * existing properties of the wrong type throw an {@link IllegalStateException}. A stale entity

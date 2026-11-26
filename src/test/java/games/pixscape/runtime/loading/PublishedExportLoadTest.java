@@ -31,7 +31,7 @@ public class PublishedExportLoadTest {
         try {
             loadEveryScene(root);
         } catch (RuntimeException incompatible) {
-            if (!unsupportedSpatialFormat(incompatible)) throw incompatible;
+            if (!unsupportedFormat(incompatible)) throw incompatible;
             // Optional user-owned corpus is intentionally not migrated by tests.
             return;
         }
@@ -56,7 +56,7 @@ public class PublishedExportLoadTest {
         try {
             loadEveryScene(root);
         } catch (RuntimeException incompatible) {
-            if (!unsupportedSpatialFormat(incompatible)) {
+            if (!unsupportedFormat(incompatible)) {
                 throw incompatible;
             }
         }
@@ -93,10 +93,11 @@ public class PublishedExportLoadTest {
         }
     }
 
-    private static boolean unsupportedSpatialFormat(Throwable error) {
+    private static boolean unsupportedFormat(Throwable error) {
         for (Throwable cause = error; cause != null; cause = cause.getCause()) {
             String message = cause.getMessage();
             if (message != null && (message.contains("requires sceneSchemaVersion 8, found ")
+                    || message.contains("Unsupported tileset profiles version: 2 in ")
                     || (message.contains("unsupported schemaVersion ") && message.contains("; expected 7")))) {
                 return true;
             }
@@ -108,7 +109,7 @@ public class PublishedExportLoadTest {
         try {
             new GameObjectAssetLoader().load(file);
         } catch (RuntimeException incompatible) {
-            if (!unsupportedSpatialFormat(incompatible)) throw incompatible;
+            if (!unsupportedFormat(incompatible)) throw incompatible;
         }
     }
 }

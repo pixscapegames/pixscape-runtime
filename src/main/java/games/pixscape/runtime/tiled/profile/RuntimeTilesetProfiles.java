@@ -7,12 +7,11 @@ import games.pixscape.runtime.api.TileDefinition;
 
 public final class RuntimeTilesetProfiles {
     public static final String FORMAT = "pixscape.tileset-profiles";
-    public static final int VERSION = 2;
+    public static final int VERSION = 3;
 
     private final Array<RuntimeTilesetProfile> profiles = new Array<>();
-    private final IntMap<RuntimeTilesetProfile> byTilesetId = new IntMap<>();
+    private final IntMap<PublishedTileset> byTilesetId = new IntMap<>();
     private final IntMap<RuntimeTilesetProfile> byTileAssetId = new IntMap<>();
-    private final IntMap<IntMap<TileDefinition>> tilesByLocalId = new IntMap<>();
     private final IntMap<TileDefinition> tilesByAssetId = new IntMap<>();
 
     public static RuntimeTilesetProfiles empty() {
@@ -32,11 +31,12 @@ public final class RuntimeTilesetProfiles {
         for (IntMap.Entry<String> normal : profile.normalMapSources)
             if (!members.contains(normal.key) || normal.value == null)
                 throw new IllegalArgumentException("Normal resource belongs to an unknown tile: " + normal.key);
-        // Older render-only profiles can publish several fragments for the same tileset.
-        // Definition-bearing profiles must be unambiguous by (tileset ID, local ID).
-        if (byTilesetId.containsKey(profile.tilesetId)
-                && (profile.tiles.size > 0 || tilesByLocalId.get(profile.tilesetId).size > 0))
+        if (byTilesetId.containsKey(profile.tilesetId)) {
             throw new IllegalArgumentException("Duplicate tileset ID: " + profile.tilesetId);
+        }
+        if (profile.properties == null) {
+            throw new IllegalArgumentException("Missing global properties for tileset " + profile.tilesetId);
+        }
         IntMap<TileDefinition> localTiles = new IntMap<>();
         com.badlogic.gdx.utils.IntSet tileIds = new com.badlogic.gdx.utils.IntSet();
         for (TileDefinitionData tile : profile.tiles) {
@@ -46,9 +46,9 @@ public final class RuntimeTilesetProfiles {
                 throw new IllegalArgumentException("Invalid or duplicate tile definition in tileset " + profile.tilesetId);
             localTiles.put(tile.localId, new Definition(profile.tilesetId, tile));
         }
+        PublishedTileset published = new PublishedTileset(profile, localTiles);
         profiles.add(profile);
-        byTilesetId.put(profile.tilesetId, profile);
-        tilesByLocalId.put(profile.tilesetId, localTiles);
+        byTilesetId.put(profile.tilesetId, published);
         for (TileDefinition tile : localTiles.values()) tilesByAssetId.put(tile.assetId(), tile);
         for (int tileAssetId : profile.tileAssetIds) {
             if (tileAssetId > 0) {
@@ -61,7 +61,6 @@ public final class RuntimeTilesetProfiles {
         profiles.clear();
         byTilesetId.clear();
         byTileAssetId.clear();
-        tilesByLocalId.clear();
         tilesByAssetId.clear();
     }
 
@@ -74,7 +73,8 @@ public final class RuntimeTilesetProfiles {
     }
 
     public RuntimeTilesetProfile profileForTileset(int tilesetId) {
-        return byTilesetId.get(tilesetId);
+        PublishedTileset tileset = byTilesetId.get(tilesetId);
+        return tileset == null ? null : tileset.profile;
     }
 
     public RuntimeTilesetProfile profileForTileAsset(int tileAssetId) {
@@ -85,8 +85,26 @@ public final class RuntimeTilesetProfiles {
      * O(1), including absent local IDs. Indexes are built only at profile publication.
      */
     public TileDefinition tile(int tilesetId, int localId) {
-        IntMap<TileDefinition> tiles = tilesByLocalId.get(tilesetId);
-        return tiles == null ? null : tiles.get(localId);
+        PublishedTileset tileset = byTilesetId.get(tilesetId);
+        return tileset == null ? null : tileset.tiles.get(localId);
+    }
+
+    /** O(1), allocation-free lookup of the deeply read-only snapshot prepared at publication. */
+    public CustomProperties tilesetProperties(int tilesetId) {
+        PublishedTileset tileset = byTilesetId.get(tilesetId);
+        return tileset == null ? null : tileset.properties;
+    }
+
+    private static final class PublishedTileset {
+        final RuntimeTilesetProfile profile;
+        final CustomProperties properties;
+        final IntMap<TileDefinition> tiles;
+
+        PublishedTileset(RuntimeTilesetProfile profile, IntMap<TileDefinition> tiles) {
+            this.profile = profile;
+            this.properties = profile.properties.copy().readOnlyView();
+            this.tiles = tiles;
+        }
     }
 
     public TileDefinition tileForAsset(int assetId) {

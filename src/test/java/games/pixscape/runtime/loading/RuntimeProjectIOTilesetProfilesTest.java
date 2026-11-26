@@ -30,7 +30,7 @@ public class RuntimeProjectIOTilesetProfilesTest {
         File dir = makeTempDir("pixscape-runtime-tileset-profiles");
         File file = new File(dir, "tileset-profiles.json");
         FileWriter writer = new FileWriter(file);
-        writer.write("{\"format\":\"pixscape.tileset-profiles\",\"version\":2,\"tilesets\":[{\"tilesetId\":7,\"logicalPath\":\"tiles/terrain\",\"tileWidth\":64,\"tileHeight\":96,\"referenceCellWidth\":32,\"referenceCellHeight\":16,\"projection\":\"isometric\",\"anchor\":\"top-center\",\"offsetX\":3,\"offsetY\":-5,\"renderSize\":\"native\",\"tileAssetIds\":[101,102]}]}");
+        writer.write("{\"format\":\"pixscape.tileset-profiles\",\"version\":3,\"tilesets\":[{\"tilesetId\":7,\"logicalPath\":\"tiles/terrain\",\"tileWidth\":64,\"tileHeight\":96,\"referenceCellWidth\":32,\"referenceCellHeight\":16,\"projection\":\"isometric\",\"anchor\":\"top-center\",\"offsetX\":3,\"offsetY\":-5,\"renderSize\":\"native\",\"tileAssetIds\":[101,102],\"properties\":{}}]}");
         writer.close();
 
         RuntimeTilesetProfiles profiles = RuntimeProjectIO.loadTilesetProfiles(new FileHandle(dir));
@@ -57,7 +57,7 @@ public class RuntimeProjectIOTilesetProfilesTest {
         File dir = makeTempDir("pixscape-runtime-bad-tileset-profiles");
         File file = new File(dir, "tileset-profiles.json");
         FileWriter writer = new FileWriter(file);
-        writer.write("{\"format\":\"pixscape.tileset-profiles\",\"version\":99,\"tilesets\":[]}");
+        writer.write("{\"format\":\"pixscape.tileset-profiles\",\"version\":2,\"tilesets\":[]}");
         writer.close();
 
         RuntimeProjectIO.loadTilesetProfiles(new FileHandle(dir));
@@ -74,10 +74,27 @@ public class RuntimeProjectIOTilesetProfilesTest {
     }
 
     @Test
+    public void globalPropertiesMustBeExplicitAndTilesetIdsUnambiguous() {
+        FileHandle root = new FileHandle(makeTempDir("global-properties"));
+        for (String invalid : new String[]{"{tilesetId:1}", "{tilesetId:1,properties:null}",
+                "{tilesetId:1,properties:[]}"}) {
+            root.child("tileset-profiles.json").writeString(
+                    "{format:pixscape.tileset-profiles,version:3,tilesets:[" + invalid + "]}", false);
+            Assert.assertThrows(GdxRuntimeException.class, () -> RuntimeProjectIO.loadTilesetProfiles(root));
+        }
+        root.child("tileset-profiles.json").writeString(
+                "{format:pixscape.tileset-profiles,version:3,tilesets:["
+                        + "{tilesetId:1,properties:{}},{tilesetId:1,properties:{}}]}", false);
+        GdxRuntimeException duplicate = Assert.assertThrows(GdxRuntimeException.class,
+                () -> RuntimeProjectIO.loadTilesetProfiles(root));
+        Assert.assertEquals("Duplicate tileset ID: 1", duplicate.getCause().getMessage());
+    }
+
+    @Test
     public void normalsRemainIndexedByAssetAndClearWithRegistry() throws Exception {
         FileHandle root = new FileHandle(makeTempDir("tile-normals"));
-        root.child("tileset-profiles.json").writeString("{format:pixscape.tileset-profiles,version:2,tilesets:["
-                + "{tilesetId:1,tileAssetIds:[2,3,4],normalMaps:[{tileAssetId:2,source:normals/2.png},"
+        root.child("tileset-profiles.json").writeString("{format:pixscape.tileset-profiles,version:3,tilesets:["
+                + "{tilesetId:1,properties:{},tileAssetIds:[2,3,4],normalMaps:[{tileAssetId:2,source:normals/2.png},"
                 + "{tileAssetId:3,source:normals/3.png}]}]}", false);
         RuntimeTilesetProfiles profiles = RuntimeProjectIO.loadTilesetProfiles(root);
         Assert.assertEquals("normals/2.png", profiles.normalMapSourceForTileAsset(2));
@@ -90,8 +107,8 @@ public class RuntimeProjectIOTilesetProfilesTest {
     @Test(expected = GdxRuntimeException.class)
     public void normalCannotClaimAnotherTile() {
         FileHandle root = new FileHandle(makeTempDir("invalid-tile-normal"));
-        root.child("tileset-profiles.json").writeString("{format:pixscape.tileset-profiles,version:2,tilesets:["
-                + "{tilesetId:1,tileAssetIds:[2],normalMaps:[{tileAssetId:3,source:normals/3.png}]}]}", false);
+        root.child("tileset-profiles.json").writeString("{format:pixscape.tileset-profiles,version:3,tilesets:["
+                + "{tilesetId:1,properties:{},tileAssetIds:[2],normalMaps:[{tileAssetId:3,source:normals/3.png}]}]}", false);
         RuntimeProjectIO.loadTilesetProfiles(root);
     }
 

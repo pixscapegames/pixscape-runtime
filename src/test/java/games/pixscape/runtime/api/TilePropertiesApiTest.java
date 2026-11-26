@@ -18,6 +18,55 @@ import static org.junit.Assert.*;
 
 public class TilePropertiesApiTest {
     @Test
+    public void globalPropertiesAreIndexedDeepSnapshotsWithExplicitAbsenceAndReplacement() {
+        PixscapeEngine engine = new PixscapeEngine();
+        var profiles = engine.getTilesetProfiles();
+        var api = engine.api().tiled();
+        var source = new PropertySet().putString("file", "../missing folder/script.lua")
+                .put("nested", PropertyValue.ofClass("Settings", new PropertySet().put("items",
+                        PropertyValue.ofList(com.badlogic.gdx.utils.Array.with(
+                                PropertyValue.ofClass("Entry", new PropertySet().putInt("cost", 4)),
+                                PropertyValue.ofEnum(new games.pixscape.runtime.property.EnumDefinition(
+                                        "Terrain", PropertyType.STRING, false, "water"), "water"))))));
+        var first = profile(10, 101, 7, new PropertySet().putString("file", "tile.lua"));
+        first.properties = source;
+        profiles.add(first);
+        profiles.add(profile(20, 201, 0, new PropertySet()));
+        CustomProperties snapshot = api.tilesetProperties(10);
+        assertEquals("../missing folder/script.lua", snapshot.getString("file", null));
+        assertEquals("tile.lua", api.tile(10, 7).properties().getString("file", null));
+        assertNotNull(api.tilesetProperties(20));
+        assertTrue(api.tilesetProperties(20).isEmpty());
+        assertNull(api.tilesetProperties(99));
+        assertNull(api.tilesetProperties(101)); // A tile asset ID is not its tileset ID.
+        assertFalse(PropertySet.class.isInstance(snapshot));
+        var nested = snapshot.getClassValue("nested").properties();
+        assertFalse(PropertySet.class.isInstance(nested));
+        assertEquals(4, nested.getListValue("items").getClassValue(0).properties().getInt("cost", 0));
+        assertFalse(PropertySet.class.isInstance(nested.getListValue("items").getClassValue(0).properties()));
+        assertEquals("water", nested.getListValue("items").getEnumValue(1).choiceAt(0));
+        source.putString("file", "changed").remove("nested");
+        first.properties = new PropertySet();
+        // Resolution uses published indexes even if the expert-facing source array is unavailable.
+        profiles.profiles().clear();
+        for (int i = 0; i < 100; i++) {
+            assertSame(snapshot, api.tilesetProperties(10));
+            assertNull(api.tilesetProperties(99));
+        }
+        assertEquals("../missing folder/script.lua", snapshot.getString("file", null));
+        assertEquals(4, nested.getListValue("items").getClassValue(0).properties().getInt("cost", 0));
+        assertThrows(IllegalArgumentException.class, () -> profiles.add(profile(10, 301, 0, new PropertySet())));
+        assertNull(profiles.profileForTileAsset(301));
+        assertSame(snapshot, api.tilesetProperties(10));
+        profiles.clear();
+        assertNull(api.tilesetProperties(10));
+        first.properties.putString("file", "replacement.lua");
+        profiles.add(first);
+        assertEquals("replacement.lua", api.tilesetProperties(10).getString("file", null));
+        assertEquals("../missing folder/script.lua", snapshot.getString("file", null));
+    }
+
+    @Test
     public void sparseLocalIdsAreScopedAndDefinitionsAreSharedReadOnlySnapshots() throws Exception {
         World world = new World();
         try {

@@ -1,14 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://pixscape.games/schemas/pixscape/tileset-profiles/2.schema.json",
-  "title": "Pixscape tileset profiles 2",
+  "$id": "https://pixscape.games/schemas/pixscape/tileset-profiles/3.schema.json",
+  "title": "Pixscape tileset profiles 3",
   "type": "object",
   "properties": {
     "format": {
       "const": "pixscape.tileset-profiles"
     },
     "version": {
-      "const": 2
+      "const": 3
     },
     "tilesets": {
       "type": "array",
@@ -64,6 +64,9 @@
               "minimum": 1
             }
           },
+          "properties": {
+            "$ref": "https://pixscape.games/schemas/pixscape/common/2.schema.json#/$defs/propertySet"
+          },
           "tiles": {
             "type": "array",
             "items": {
@@ -83,7 +86,10 @@
               }
             }
           }
-        }
+        },
+        "required": [
+          "properties"
+        ]
       }
     }
   },

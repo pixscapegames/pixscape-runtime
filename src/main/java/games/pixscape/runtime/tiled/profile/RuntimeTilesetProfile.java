@@ -1,6 +1,7 @@
 package games.pixscape.runtime.tiled.profile;
 
 import games.pixscape.runtime.tiled.TiledProjection;
+import games.pixscape.runtime.property.PropertySet;
 
 public final class RuntimeTilesetProfile {
     public int tilesetId;
@@ -15,6 +16,8 @@ public final class RuntimeTilesetProfile {
     public int offsetY;
     public RuntimeTilesetRenderSize renderSize = RuntimeTilesetRenderSize.NATIVE;
     public int[] tileAssetIds = new int[0];
+    /** Global tileset properties, independent of the properties of individual tiles. */
+    public PropertySet properties = new PropertySet();
     public final com.badlogic.gdx.utils.Array<TileDefinitionData> tiles = new com.badlogic.gdx.utils.Array<>();
     /**
      * Asset-owned, untrimmed PNG resources in original image coordinates; no lighting interpretation.

@@ -19,6 +19,20 @@ public interface TiledAPI {
     TileDefinition tile(int tilesetId, int localId);
 
     /**
+     * Resolves global tileset properties, independently of individual tile properties.
+     * Uses the same tileset asset ID as {@link #tile(int, int)}, never a map GID or list position.
+     * Returns null for a tileset absent from the export, and a non-null empty set for a
+     * present tileset without global properties. O(1) lookup with no allocation or data creation.
+     * The returned snapshot and all nested values are read-only. A retained snapshot remains
+     * readable after project replacement; resolve again to obtain the new project's values.
+     * <pre>{@code
+     * CustomProperties properties = engine.api().tiled().tilesetProperties(tilesetAssetId);
+     * String script = properties == null ? null : properties.getString("script", "");
+     * }</pre>
+     */
+    CustomProperties tilesetProperties(int tilesetId);
+
+    /**
      * Returns a tolerant tile-layer view bound to the current entity incarnation and World.
      */
     TiledLayerRef ofEntityId(int entityId);

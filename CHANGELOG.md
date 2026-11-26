@@ -3,10 +3,13 @@
 ## [0.2.5-SNAPSHOT]
 
 ### Custom properties
+* Added `TiledAPI.tilesetProperties(int)` for O(1), allocation-free access to global tileset properties using existing tileset asset IDs. Missing tilesets return null; present empty tilesets return an empty set. Published snapshots, including nested CLASS/LIST/ENUM values, are read-only and remain valid after replacement.
+* Tileset profiles format 3 carries global properties separately from tile definitions. The loader and public schemas reject previous profile versions without migration; re-export with the matching Studio. File properties converted to STRING by Studio retain their exact declared text.
+
 * Enum definition copies use GWT-compatible array copying so the HTML player can compile the current property model.
 * Added ordered heterogeneous LIST values, nested CLASS/LIST copies and recursive OBJECT remapping. Empty lists remain explicit overrides; validation rejects null items, invalid values and cycles without an arbitrary nesting/length limit.
 * Added portable Tiled enum definitions with string/integer storage and flag selection, plus read-only `ListProperty`/`EnumProperty` API views. FLOAT custom properties now retain double precision; `getFloat` explicitly narrows and `getDouble` preserves stored precision.
-* Scene schema 8, Game Object schema 7 and tileset profiles 2 encode these contracts. Updated generated schemas and export validation; previous versions are rejected without migration.
+* Scene schema 8, Game Object schema 7 and tileset profiles 3 encode these contracts. Updated generated schemas and export validation; previous versions are rejected without migration.
 
 ### Spatial participation
 * Shadow pivots now use projected-pixel offsets from the resolved footprint owner's origin, independently of the footprint center. Existing offsets load unchanged, so old shadow pivots may shift; no schema bump or migration is applied.

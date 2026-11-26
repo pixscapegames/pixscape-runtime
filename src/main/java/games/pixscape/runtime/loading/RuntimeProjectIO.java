@@ -320,6 +320,11 @@ public final class RuntimeProjectIO {
         JsonValue tiles = node.get("tiles");
         if (tiles != null && !tiles.isArray()) throw new GdxRuntimeException("tiles must be an array: " + path);
         com.badlogic.gdx.utils.Json json = new com.badlogic.gdx.utils.Json();
+        JsonValue properties = node.get("properties");
+        if (properties == null || !properties.isObject()) {
+            throw new GdxRuntimeException("Global properties must be an object for tileset " + profile.tilesetId + " in " + path);
+        }
+        profile.properties = json.readValue(games.pixscape.runtime.property.PropertySet.class, properties);
         for (JsonValue tile = tiles == null ? null : tiles.child; tile != null; tile = tile.next) {
             games.pixscape.runtime.tiled.profile.TileDefinitionData definition =
                     json.readValue(games.pixscape.runtime.tiled.profile.TileDefinitionData.class, tile);
