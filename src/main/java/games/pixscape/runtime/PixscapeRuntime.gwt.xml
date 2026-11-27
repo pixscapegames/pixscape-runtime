@@ -10,6 +10,7 @@
     <inherits name="com.badlogic.gdx.physics.box2d.box2d-gwt"/>
     <inherits name="com.artemis.backends.artemis_backends_gwt"/>
     <inherits name="com.artemis-json-libgdx"/>
+    <inherits name="com.github.tommyettinger.textratypist"/>
 
     <!-- Scene-wide rendering settings are also serialized by LibGDX Json. -->
     <extend-configuration-property name="gdx.reflect.include" value="games.pixscape.runtime.loading.SceneMetaRuntime"/>
