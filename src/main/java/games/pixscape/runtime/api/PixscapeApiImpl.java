@@ -28,6 +28,7 @@ import games.pixscape.runtime.engine.PixscapeEngine;
 import games.pixscape.runtime.hierarchy.GameObjectTopologyState;
 import games.pixscape.runtime.loading.SceneMetaRuntime;
 import games.pixscape.runtime.particle.ParticleEffectPath;
+import games.pixscape.runtime.particle.ParticleEffect;
 import games.pixscape.runtime.physics.PreparedPhysicsBodyCandidate;
 import games.pixscape.runtime.property.PropertySet;
 import games.pixscape.runtime.property.PropertyType;
@@ -2750,6 +2751,19 @@ public final class PixscapeApiImpl implements PixscapeAPI {
         @Override
         public boolean exists() {
             return emitter(false) != null;
+        }
+
+        @Override
+        public ParticleEffect prepareEffect() {
+            World world = handle.world();
+            if (world == null) {
+                return null;
+            }
+            RenderParticleSyncSystem particles = world.getSystem(RenderParticleSyncSystem.class);
+            if (particles == null) {
+                throw new IllegalStateException("Required Runtime particle system is missing.");
+            }
+            return particles.prepareEffect(handle.entityId);
         }
 
         @Override

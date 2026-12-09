@@ -13,6 +13,8 @@ import com.badlogic.gdx.utils.Array;
 import com.badlogic.gdx.utils.IntMap;
 import com.badlogic.gdx.utils.ObjectMap;
 import games.pixscape.runtime.api.ParticleFacade;
+import games.pixscape.runtime.api.ParticleRef;
+import games.pixscape.runtime.api.EntityRef;
 import games.pixscape.runtime.component.*;
 import games.pixscape.runtime.engine.PixscapeEngine;
 import games.pixscape.runtime.particle.ParticleEffect;
@@ -683,6 +685,134 @@ public class RenderParticleSyncSystemTest {
         Assert.assertNotSame(first, field(system, "effects", IntMap.class).get(entity));
         Assert.assertEquals(1, replacementPools.size);
         world.dispose();
+    }
+
+    @Test
+    public void nativeAccessIsImmediateIndexedAndIndependentWithoutSteppingWorld() throws Exception {
+        RenderParticleSyncSystem system = new RenderParticleSyncSystem(
+                new VfxRenderState(8), new OrthographicCamera(), 0, new AtlasRuntimeService(), null);
+        int[] layerVisits = {0};
+        system.setLayerVisitObserver(() -> layerVisits[0]++);
+        World world = new World(new WorldConfigurationBuilder().with(system).build());
+        try {
+            ObjectMap<String, ParticleEffectPool> pools = field(system.particleAvailability(), "pools");
+            pools.put("main|fire.p", particlePool(true));
+            PixscapeEngine engine = new PixscapeEngine();
+            setField(engine, "world", world);
+            ParticleRef first = engine.api().particles().oneshot("fire", 12, 34);
+            first.pause();
+            world.getMapper(VisibilityComponent.class).get(first.entityId()).visible = false;
+            ParticleEffect nativeFirst = first.particles().prepareEffect();
+            Assert.assertNotNull(nativeFirst);
+            Assert.assertEquals(1, nativeFirst.getEmitters().size);
+            Assert.assertEquals(12, nativeFirst.getEmitters().first().getX(), 0);
+            Assert.assertEquals(34, nativeFirst.getEmitters().first().getY(), 0);
+            Assert.assertFalse(nativeFirst.getEmitters().first().isContinuous());
+            nativeFirst.getEmitters().first().getAngle().setHigh(180);
+            for (int i = 0; i < 1000; i++) {
+                Assert.assertSame(nativeFirst, first.particles().prepareEffect());
+            }
+            Assert.assertEquals(0, layerVisits[0]);
+            Assert.assertEquals(1, (int) field(system.particleAvailability(), "obtainCount"));
+            Assert.assertEquals(0, (int) field(system.particleAvailability(), "fileParseCount"));
+            ParticleRef second = engine.api().particles().spawn("fire", 56, 78);
+            second.pause();
+            ParticleEffect nativeSecond = second.particles().prepareEffect();
+            Assert.assertNotSame(nativeFirst, nativeSecond);
+            Assert.assertEquals(0, nativeSecond.getEmitters().first().getAngle().getHighMin(), 0);
+            Assert.assertTrue(nativeSecond.getEmitters().first().isContinuous());
+            world.process();
+            Assert.assertSame(nativeFirst, first.particles().prepareEffect());
+            Assert.assertEquals(180, nativeFirst.getEmitters().first().getAngle().getHighMin(), 0);
+            World replacement = new World(new WorldConfigurationBuilder().build());
+            try {
+                setField(engine, "world", replacement);
+                Assert.assertNull(first.particles().prepareEffect());
+            } finally {
+                replacement.dispose();
+            }
+        } finally {
+            world.dispose();
+        }
+    }
+
+    @Test
+    public void nativeAccessCleansEarlyRemovalAndNeverRevivesRecycledHandles() throws Exception {
+        RenderParticleSyncSystem system = new RenderParticleSyncSystem(
+                new VfxRenderState(8), new OrthographicCamera(), 0, new AtlasRuntimeService(), null);
+        World world = new World(new WorldConfigurationBuilder().with(system).build());
+        try {
+            ObjectMap<String, ParticleEffectPool> pools = field(system.particleAvailability(), "pools");
+            ParticleEffectPool pool = particlePool(true);
+            pools.put("main|fire.p", pool);
+            PixscapeEngine engine = new PixscapeEngine();
+            setField(engine, "world", world);
+            ParticleRef first = engine.api().particles().spawn("fire", 0, 0);
+            first.particles().prepareEffect();
+            int id = first.entityId();
+            first.remove();
+            world.process();
+            Assert.assertEquals(1, pool.getFree());
+            Assert.assertNull(first.particles().prepareEffect());
+            ParticleRef second = engine.api().particles().spawn("fire", 0, 0);
+            Assert.assertEquals(id, second.entityId());
+            second.particles().prepareEffect();
+            Assert.assertNull(first.particles().prepareEffect());
+            // Remove capability before this entity ever joins the particle subscription.
+            world.getMapper(ParticleEmitterComponent.class).remove(second.entityId());
+            world.process();
+            Assert.assertEquals(1, pool.getFree());
+            Assert.assertThrows(IllegalStateException.class, () -> second.particles().prepareEffect());
+            Assert.assertFalse(second.particles().exists());
+            second.particles().setEffect("fire.p", "main").pause();
+            Assert.assertNotNull(second.particles().prepareEffect());
+            world.process();
+            world.getMapper(TransformComponent.class).remove(second.entityId());
+            world.process();
+            Assert.assertEquals(1, pool.getFree());
+        } finally {
+            world.dispose();
+        }
+    }
+
+    @Test
+    public void nativeReplacementFailurePreservesLiveEffectAndInvalidationReacquires() throws Exception {
+        RenderParticleSyncSystem system = new RenderParticleSyncSystem(
+                new VfxRenderState(8), new OrthographicCamera(), 0, new AtlasRuntimeService(), null);
+        World world = new World(new WorldConfigurationBuilder().with(system).build());
+        try {
+            ObjectMap<String, ParticleEffectPool> pools = field(system.particleAvailability(), "pools");
+            ParticleEffectPool poolA = particlePool(true), poolB = particlePool(false);
+            pools.put("main|a.p", poolA); pools.put("main|b.p", poolB);
+            PixscapeEngine engine = new PixscapeEngine();
+            setField(engine, "world", world);
+            EntityRef empty = engine.api().entities().ofEntityId(world.create());
+            for (int i = 0; i < 100; i++) {
+                Assert.assertThrows(IllegalStateException.class, () -> empty.particles().prepareEffect());
+            }
+            Assert.assertFalse(empty.particles().exists());
+            ParticleRef particle = engine.api().particles().spawn("a", 0, 0);
+            particle.pause();
+            ParticleEffect first = particle.particles().prepareEffect();
+            Assert.assertThrows(IllegalStateException.class, () -> particle.particles().setEffect("absent", "main"));
+            Assert.assertSame(first, particle.particles().prepareEffect());
+            ParticleEmitterComponent authored = world.getMapper(ParticleEmitterComponent.class).get(particle.entityId());
+            authored.effectPath = "absent.p";
+            Assert.assertThrows(IllegalStateException.class, () -> particle.particles().prepareEffect());
+            IntMap<ParticleEffectPool.PooledEffect> live = field(system, "effects");
+            Assert.assertSame(first, live.get(particle.entityId()));
+            Assert.assertEquals(0, poolA.getFree());
+            particle.particles().setEffect("b", "main");
+            Assert.assertNotSame(first, particle.particles().prepareEffect());
+            Assert.assertEquals(1, poolA.getFree());
+            system.invalidateAllEffects();
+            Assert.assertEquals(0, live.size);
+            Assert.assertThrows(IllegalStateException.class, () -> particle.particles().prepareEffect());
+            pools.put("main|b.p", particlePool(false));
+            Assert.assertNotNull(particle.particles().prepareEffect());
+        } finally {
+            world.dispose();
+        }
     }
 
     private static void writeEffect(FileHandle file) throws Exception {

@@ -16,6 +16,7 @@ import com.badlogic.gdx.math.collision.BoundingBox;
 import com.badlogic.gdx.utils.Array;
 import com.badlogic.gdx.utils.IntIntMap;
 import com.badlogic.gdx.utils.IntMap;
+import com.badlogic.gdx.utils.IntSet;
 import com.badlogic.gdx.utils.ObjectIntMap;
 import games.pixscape.runtime.component.*;
 import games.pixscape.runtime.particle.*;
@@ -51,6 +52,8 @@ public final class RenderParticleSyncSystem extends BaseSystem implements Profil
     private final IntMap<String> effectPaths = new IntMap<>();
     private final IntMap<String> effectAtlasTags = new IntMap<>();
     private final IntIntMap appliedLooping = new IntIntMap();
+    // Only explicit acquisitions before aspect insertion need this one-time capability check.
+    private final IntSet pendingPreparedEffects = new IntSet();
 
     private ComponentMapper<ParticleEmitterComponent> mEmitter;
     private ComponentMapper<TransformComponent> mTransform;
@@ -147,6 +150,39 @@ public final class RenderParticleSyncSystem extends BaseSystem implements Profil
         }
     }
 
+    /** INTERNAL synchronous native-access boundary; no file loading or World processing. */
+    public ParticleEffect prepareEffect(int entityId) {
+        ParticleEmitterComponent emitter = mEmitter.getSafe(entityId, null);
+        TransformComponent transform = mTransform.getSafe(entityId, null);
+        if (emitter == null || transform == null || !world.getEntityManager().isActive(entityId)) {
+            throw new IllegalStateException("Particle/transform capability is missing for entityId=" + entityId);
+        }
+        ParticleEffectPool.PooledEffect effect = effects.get(entityId);
+        if (effect == null || !matchesAuthoredEffect(entityId, emitter)) {
+            requirePrepared(emitter.atlasTag, emitter.effectPath);
+            effect = ensureEffect(entityId, emitter);
+        }
+        if (effect == null) {
+            throw new IllegalStateException("Cannot realize prepared particle for entityId=" + entityId);
+        }
+        positionEffect(effect, transform);
+        synchronizeLooping(entityId, effect, emitter.looping);
+        if (!subscription.getActiveEntityIds().get(entityId)) {
+            pendingPreparedEffects.add(entityId);
+        }
+        return effect;
+    }
+
+    private void releaseEffect(int entityId) {
+        ParticleEffectPool.PooledEffect effect = effects.remove(entityId);
+        effectPaths.remove(entityId);
+        effectAtlasTags.remove(entityId);
+        appliedLooping.remove(entityId, 0);
+        if (effect != null) {
+            effect.free();
+        }
+    }
+
     @Override
     protected void initialize() {
         subscription = world.getAspectSubscriptionManager().get(
@@ -155,7 +191,7 @@ public final class RenderParticleSyncSystem extends BaseSystem implements Profil
         layerSubscription = world.getAspectSubscriptionManager()
                 .get(Aspect.all(LayerComponent.class).exclude(EntityIndexComponent.class));
 
-        subscription.addSubscriptionListener(new EntitySubscription.SubscriptionListener() {
+        EntitySubscription.SubscriptionListener removalListener = new EntitySubscription.SubscriptionListener() {
             @Override
             public void inserted(IntBag entities) {
                 // Resources are prepared before READY or by an explicit authoring publication.
@@ -166,16 +202,13 @@ public final class RenderParticleSyncSystem extends BaseSystem implements Profil
                 int[] data = entities.getData();
                 for (int i = 0, n = entities.size(); i < n; i++) {
                     int e = data[i];
-                    ParticleEffectPool.PooledEffect fx = effects.remove(e);
-                    effectPaths.remove(e);
-                    effectAtlasTags.remove(e);
-                    appliedLooping.remove(e, 0);
-                    if (fx != null) {
-                        fx.free();
-                    }
+                    releaseEffect(e);
                 }
             }
-        });
+        };
+        subscription.addSubscriptionListener(removalListener);
+        // Aspect.all reports deletions even for entities created and deleted before insertion.
+        world.getAspectSubscriptionManager().get(Aspect.all()).addSubscriptionListener(removalListener);
     }
 
     @Override
@@ -194,6 +227,14 @@ public final class RenderParticleSyncSystem extends BaseSystem implements Profil
     }
 
     private void processSystemInternal() {
+        // A caller can remove capability again before the first aspect synchronization.
+        for (IntSet.IntSetIterator ids = pendingPreparedEffects.iterator(); ids.hasNext;) {
+            int id = ids.next();
+            if (!mEmitter.has(id) || !mTransform.has(id)) {
+                releaseEffect(id);
+            }
+        }
+        pendingPreparedEffects.clear();
         float dt = world.getDelta();
 
         vfxState.clearFrame();
@@ -212,23 +253,8 @@ public final class RenderParticleSyncSystem extends BaseSystem implements Profil
             if (comp == null || t == null) continue;
 
             ParticleEffectPool.PooledEffect fx = effects.get(e);
-            if (fx != null && !matchesAuthoredEffect(e, comp)) {
-                ParticleEffectPool.PooledEffect replacement = createEffect(comp);
-                if (replacement != null) {
-                    boolean preservePlaying = !comp.paused && !fx.isComplete();
-                    applyLooping(e, replacement, comp.looping);
-                    if (comp.autoStart) replacement.start();
-
-                    ParticleEffectPool.PooledEffect previous = fx;
-                    fx = replacement;
-                    effects.put(e, replacement);
-                    effectPaths.put(e, normalized(comp.effectPath));
-                    effectAtlasTags.put(e, normalized(comp.atlasTag));
-                    if (preservePlaying) {
-                        comp.playRequested = true;
-                    }
-                    previous.free();
-                }
+            if (fx != null) {
+                fx = ensureEffect(e, comp);
             }
 
             synchronizeLooping(e, fx, comp.looping);
@@ -241,14 +267,10 @@ public final class RenderParticleSyncSystem extends BaseSystem implements Profil
             ParticleOverridesComponent ov = (mOverrides != null) ? mOverrides.getSafe(e, null) : null;
 
             if (fx == null) {
-                fx = createEffect(comp);
-                if (fx == null) continue;
-                effects.put(e, fx);
-                effectPaths.put(e, normalized(comp.effectPath));
-                effectAtlasTags.put(e, normalized(comp.atlasTag));
-                applyLooping(e, fx, comp.looping);
-
-                if (comp.autoStart) fx.start();
+                fx = ensureEffect(e, comp);
+                if (fx == null) {
+                    continue;
+                }
             }
 
             positionEffect(fx, t);
@@ -318,6 +340,32 @@ public final class RenderParticleSyncSystem extends BaseSystem implements Profil
         return value != null ? value : "";
     }
 
+    private ParticleEffectPool.PooledEffect ensureEffect(int entityId, ParticleEmitterComponent emitter) {
+        ParticleEffectPool.PooledEffect previous = effects.get(entityId);
+        if (previous != null && matchesAuthoredEffect(entityId, emitter)) {
+            return previous;
+        }
+        ParticleEffectPool.PooledEffect replacement = createEffect(emitter);
+        if (replacement == null) {
+            return previous;
+        }
+        boolean preservePlaying = previous != null && !emitter.paused && !previous.isComplete();
+        applyLooping(entityId, replacement, emitter.looping);
+        if (emitter.autoStart) {
+            replacement.start();
+        }
+        effects.put(entityId, replacement);
+        effectPaths.put(entityId, normalized(emitter.effectPath));
+        effectAtlasTags.put(entityId, normalized(emitter.atlasTag));
+        if (preservePlaying) {
+            emitter.playRequested = true;
+        }
+        if (previous != null) {
+            previous.free();
+        }
+        return replacement;
+    }
+
     private ParticleEffectPool.PooledEffect createEffect(ParticleEmitterComponent emitter) {
         if (emitter.effectPath == null || emitter.effectPath.isEmpty()) return null;
 
@@ -376,6 +424,7 @@ public final class RenderParticleSyncSystem extends BaseSystem implements Profil
      * Invalidates particle instances and prepared pools without preparing resources.
      */
     public void invalidateAllEffects() {
+        pendingPreparedEffects.clear();
         for (IntMap.Entries<ParticleEffectPool.PooledEffect> it = effects.entries(); it.hasNext(); ) {
             IntMap.Entry<ParticleEffectPool.PooledEffect> entry = it.next();
             ParticleEffectPool.PooledEffect fx = entry.value;

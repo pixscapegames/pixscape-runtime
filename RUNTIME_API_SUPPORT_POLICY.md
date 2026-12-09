@@ -356,6 +356,19 @@ scaling and active particles are reset; entity-level looping, position and light
 applied for the new owner. Expert clients mutating native emitter configuration must restore
 their own changes under the existing LibGDX pool contract.
 
+`ParticleFacade.prepareEffect()` is an explicit supported expert acquisition of the live
+`games.pixscape.runtime.particle.ParticleEffect` (the LibGDX-compatible fork). It realizes only
+that entity from scene-prepared resources, before its first frame if needed, without loading
+files, stepping the World or advancing particles. Call outside World processing on the Runtime
+thread. A valid particle entity returns a usable effect immediately, including while hidden or
+paused; a stale entity handle returns null. Missing capability/resources fail explicitly.
+Repeated calls reuse the current instance through indexed lookup; acquisition costs are local
+to the effect. Do not update/draw/free/dispose the borrowed effect, change emitter/sprite
+collections, or dispose its textures. Configure native emitter parameters before emission and
+assign complete values on each acquisition because native configuration may survive pool reuse.
+Position, looping and playback remain facade-controlled. References expire on removal,
+automatic completion, replacement, invalidation, scene change or disposal; reacquire afterward.
+
 Game Object `despawn()` remains removal, not pool return. Artemis may reuse reset components,
 but old handles stay invalid through entity generations and World ownership. Complete Game Object
 pooling would need an explicit reset contract for animations, native physics/joints, callbacks,
