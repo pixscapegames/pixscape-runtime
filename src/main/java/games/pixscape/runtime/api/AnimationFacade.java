@@ -42,6 +42,20 @@ public interface AnimationFacade {
     AnimationFacade restart();
 
     /**
+     * Returns true if animationAssetId and clipName exists.
+     *
+     * @author BestDaemonDirect
+     */
+    boolean hasAnimation(int animationAssetId, String clipName);
+
+    /**
+     * Returns true if animationName and clipName exists.
+     *
+     * @author BestDaemonDirect
+     */
+    boolean hasAnimation(String animationName, String clipName);
+
+    /**
      * Atomically selects an animation owned by this entity, restoring the definition's authored
      * default clip and fps while preserving playback and loop state.
      *

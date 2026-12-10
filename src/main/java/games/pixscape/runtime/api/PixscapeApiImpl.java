@@ -2641,6 +2641,28 @@ public final class PixscapeApiImpl implements PixscapeAPI {
         }
 
         @Override
+        public boolean hasAnimation(int animationAssetId, String clipName) {
+            AnimationDef def = engine.getAnimationRegistry().getByAssetId(animationAssetId);
+
+            if (def == null){
+                return false;
+            }
+
+            return def.hasClip(clipName);
+        }
+
+        @Override
+        public boolean hasAnimation(String animationName, String clipName) {
+            AnimationDef def = engine.getAnimationRegistry().getByName(animationName);
+
+            if (def == null){
+                return false;
+            }
+
+            return def.hasClip(clipName);
+        }
+
+        @Override
         public float fps() {
             AnimationComponent a = anim();
             return a != null ? a.fps : 0f;
@@ -2690,8 +2712,7 @@ public final class PixscapeApiImpl implements PixscapeAPI {
             return def;
         }
 
-        private AnimationFacade applyAnimation(
-                AnimationDef def, String requestedClip, boolean startPlaying) {
+        private AnimationFacade applyAnimation(AnimationDef def, String requestedClip, boolean startPlaying) {
             World world = animationCapabilityWorld(handle);
             if (world == null) return this;
 

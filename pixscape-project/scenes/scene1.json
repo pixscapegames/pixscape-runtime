@@ -1,0 +1,21 @@
+{
+"metadata": { "version": 1 },
+"componentIdentifiers": {
+	"games.pixscape.runtime.component.VisibilityComponent": "VisibilityComponent",
+	"games.pixscape.runtime.component.PixscapeIdentityComponent": "PixscapeIdentityComponent",
+	"games.pixscape.runtime.component.LayerComponent": "LayerComponent",
+	"games.pixscape.runtime.component.LayerNameComponent": "LayerNameComponent"
+},
+"entities": {
+	"0": {
+		"archetype": 1,
+		"components": {
+			"PixscapeIdentityComponent": { "stableId": 1 },
+			"LayerNameComponent": { "name": "Main layer" }
+		}
+	}
+},
+"archetypes": {
+	"1": [ "LayerComponent", "PixscapeIdentityComponent", "VisibilityComponent", "LayerNameComponent" ]
+}
+}

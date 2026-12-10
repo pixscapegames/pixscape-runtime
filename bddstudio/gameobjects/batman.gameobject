@@ -1,0 +1,123 @@
+{
+"schemaVersion": 7,
+"rootSourceEntityId": 1,
+"entities": [
+	{
+		"sourceEntityId": 1,
+		"parentSourceEntityId": -1,
+		"transform": {
+			"x": 0,
+			"y": 0,
+			"rotationRad": 0,
+			"scaleX": 1,
+			"scaleY": 1,
+			"originX": 16.000008,
+			"originY": 16
+		},
+		"entityIndex": {
+			"zIndex": 0
+		},
+		"meta": {
+			"kind": "GAME_OBJECT"
+		},
+		"identity": {
+			"name": "Game Object"
+		},
+		"tags": null,
+		"customProperties": null,
+		"visibility": null,
+		"boundsFlags": null,
+		"dimensions": null,
+		"polygonVertices": null,
+		"polylineVertices": null,
+		"quadDeform": null,
+		"renderMaterial": null,
+		"assetRef": null,
+		"tint": null,
+		"animation": null,
+		"shaderParams": null,
+		"repeat": null,
+		"pointLight": null,
+		"surfaceLighting": null,
+		"coneLight": null,
+		"spatialRepresentation": null,
+		"spatialFootprint": null,
+		"physicsBody": null,
+		"physicsShapes": [],
+		"gameObject": {}
+	},
+	{
+		"sourceEntityId": 2,
+		"parentSourceEntityId": 1,
+		"transform": {
+			"x": 16.000015,
+			"y": 16,
+			"rotationRad": 0,
+			"scaleX": 4,
+			"scaleY": 4,
+			"originX": 16,
+			"originY": 16
+		},
+		"entityIndex": {
+			"zIndex": 0
+		},
+		"meta": {
+			"kind": "ANIMATION"
+		},
+		"identity": {
+			"name": "player"
+		},
+		"tags": null,
+		"customProperties": null,
+		"visibility": {
+			"visible": true
+		},
+		"boundsFlags": {
+			"hasAabb": true,
+			"hasObb": true
+		},
+		"dimensions": {
+			"width": 32,
+			"height": 32
+		},
+		"polygonVertices": null,
+		"polylineVertices": null,
+		"quadDeform": null,
+		"renderMaterial": {
+			"shaderIdx": 0,
+			"blendModeId": 1
+		},
+		"assetRef": {
+			"assetId": 7,
+			"atlasTag": "scene1"
+		},
+		"tint": {
+			"rgba": -1
+		},
+		"animation": {
+			"animationAssetIds": {
+				"items": [ 8, 10, 6, 9, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 ],
+				"size": 5,
+				"ordered": true
+			},
+			"fps": 12,
+			"playing": true,
+			"loop": true,
+			"stateTime": 25.84530373266898,
+			"frame": 2,
+			"currentClip": "default"
+		},
+		"shaderParams": null,
+		"repeat": null,
+		"pointLight": null,
+		"surfaceLighting": null,
+		"coneLight": null,
+		"spatialRepresentation": null,
+		"spatialFootprint": null,
+		"physicsBody": null,
+		"physicsShapes": [],
+		"gameObject": null
+	}
+],
+"joints": []
+}

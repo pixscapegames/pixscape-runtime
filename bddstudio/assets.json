@@ -1,0 +1,176 @@
+{
+"version": 4,
+"nextId": 11,
+"assets": [
+	{
+		"id": 1,
+		"type": "animation",
+		"logicalPath": "animations/basic-chr-idle",
+		"sourceRelPath": "orig/animations/basic-chr-idle__a1",
+		"scope": "USER",
+		"frameCount": 1,
+		"fps": 12,
+		"currentClip": "default",
+		"clips": {
+			"default": {
+				"start": 0,
+				"end": 0,
+				"flipX": false
+			}
+		}
+	},
+	{
+		"id": 2,
+		"type": "animation",
+		"logicalPath": "animations/basic-chr-walk",
+		"sourceRelPath": "orig/animations/basic-chr-walk__a2",
+		"scope": "USER",
+		"frameCount": 4,
+		"fps": 12,
+		"currentClip": "default",
+		"clips": {
+			"default": {
+				"start": 0,
+				"end": 3,
+				"flipX": false
+			}
+		}
+	},
+	{
+		"id": 3,
+		"type": "animation",
+		"logicalPath": "animations/basic-chr-run",
+		"sourceRelPath": "orig/animations/basic-chr-run__a3",
+		"scope": "USER",
+		"frameCount": 8,
+		"fps": 12,
+		"currentClip": "default",
+		"clips": {
+			"default": {
+				"start": 0,
+				"end": 7,
+				"flipX": false
+			}
+		}
+	},
+	{
+		"id": 4,
+		"type": "animation",
+		"logicalPath": "animations/basic-chr-stun",
+		"sourceRelPath": "orig/animations/basic-chr-stun__a4",
+		"scope": "USER",
+		"frameCount": 4,
+		"fps": 12,
+		"currentClip": "default",
+		"clips": {
+			"default": {
+				"start": 0,
+				"end": 3,
+				"flipX": false
+			}
+		}
+	},
+	{
+		"id": 5,
+		"type": "animation",
+		"logicalPath": "animations/basic-chr-dead",
+		"sourceRelPath": "orig/animations/basic-chr-dead__a5",
+		"scope": "USER",
+		"frameCount": 4,
+		"fps": 12,
+		"currentClip": "default",
+		"clips": {
+			"default": {
+				"start": 0,
+				"end": 3,
+				"flipX": false
+			}
+		}
+	},
+	{
+		"id": 6,
+		"type": "animation",
+		"logicalPath": "animations/fred-idle",
+		"sourceRelPath": "orig/animations/fred-idle__a6",
+		"scope": "USER",
+		"frameCount": 4,
+		"fps": 12,
+		"currentClip": "default",
+		"clips": {
+			"default": {
+				"start": 0,
+				"end": 3,
+				"flipX": false
+			}
+		}
+	},
+	{
+		"id": 7,
+		"type": "animation",
+		"logicalPath": "animations/fred-walk",
+		"sourceRelPath": "orig/animations/fred-walk__a7",
+		"scope": "USER",
+		"frameCount": 4,
+		"fps": 12,
+		"currentClip": "default",
+		"clips": {
+			"default": {
+				"start": 0,
+				"end": 3,
+				"flipX": false
+			}
+		}
+	},
+	{
+		"id": 8,
+		"type": "animation",
+		"logicalPath": "animations/fred-run",
+		"sourceRelPath": "orig/animations/fred-run__a8",
+		"scope": "USER",
+		"frameCount": 4,
+		"fps": 12,
+		"currentClip": "default",
+		"clips": {
+			"default": {
+				"start": 0,
+				"end": 3,
+				"flipX": false
+			}
+		}
+	},
+	{
+		"id": 9,
+		"type": "animation",
+		"logicalPath": "animations/fred-stun",
+		"sourceRelPath": "orig/animations/fred-stun__a9",
+		"scope": "USER",
+		"frameCount": 2,
+		"fps": 12,
+		"currentClip": "default",
+		"clips": {
+			"default": {
+				"start": 0,
+				"end": 1,
+				"flipX": false
+			}
+		}
+	},
+	{
+		"id": 10,
+		"type": "animation",
+		"logicalPath": "animations/fred-dead",
+		"sourceRelPath": "orig/animations/fred-dead__a10",
+		"scope": "USER",
+		"frameCount": 4,
+		"fps": 12,
+		"currentClip": "default",
+		"clips": {
+			"default": {
+				"start": 0,
+				"end": 3,
+				"flipX": false
+			}
+		}
+	}
+]
+}

@@ -1,0 +1,55 @@
+{
+"projectTitle": "BestDaemonTest",
+"projectFileName": "bdd-test-1",
+"projectDirectoryPath": "C:/Users/User/IdeaProjects/pixscape-runtime-bestdaemon-contrib/bddstudio",
+"projectKind": "pixscape-studio-project",
+"previewTarget": "DESKTOP",
+"version": "1",
+"exportRootPathDir": "C:\\Users\\User\\IdeaProjects\\pixscape-runtime-bestdaemon-contrib",
+"scenes": {
+	"MainScene": {
+		"sceneSchemaVersion": 8,
+		"name": "MainScene",
+		"file": "scene1.json",
+		"defaultHudScreenId": null,
+		"nextEntityStableId": 4,
+		"runtimeParticleEffectPaths": [],
+		"runtimeGameObjectIds": [],
+		"physicsEnabled": false,
+		"pixelsPerMeter": 100,
+		"gravityX": 0,
+		"gravityY": -9.81,
+		"doSleep": true,
+		"physicsParallaxX": "NaN",
+		"physicsParallaxY": "NaN",
+		"nextPhysicsShapeId": 1,
+		"lightingEnabled": false,
+		"ambientMulR": 1,
+		"ambientMulG": 1,
+		"ambientMulB": 1,
+		"useNormalMaps": true,
+		"forwardLighting": false,
+		"description": "",
+		"ambientColorR": 0.2,
+		"ambientColorG": 0.2,
+		"ambientColorB": 0.35,
+		"ambientIntensity": 0,
+		"runtimeAvailability": {
+			"spriteAssetIds": [],
+			"animationAssetIds": [],
+			"particleEffectPaths": [],
+			"gameObjectIds": [
+				"gameobjects/batman.gameobject"
+			],
+			"tiledTileAssetIds": [],
+			"tiledAnimationIds": []
+		}
+	}
+},
+"currentSceneName": "MainScene",
+"nextSceneIndex": 2,
+"glSamples": 0,
+"previewWidth": 1280,
+"previewHeight": 720,
+"previewLandscape": true
+}

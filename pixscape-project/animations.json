@@ -1,0 +1,54 @@
+{
+"animations": [
+	{
+		"assetId": 6,
+		"name": "fred-idle",
+		"fps": 12.0,
+		"currentClip": "default",
+		"frameCount": 4,
+		"clips": [
+			{ "name": "default", "start": 0, "end": 3, "flipX": false }
+		]
+	},
+	{
+		"assetId": 7,
+		"name": "fred-walk",
+		"fps": 12.0,
+		"currentClip": "default",
+		"frameCount": 4,
+		"clips": [
+			{ "name": "default", "start": 0, "end": 3, "flipX": false }
+		]
+	},
+	{
+		"assetId": 8,
+		"name": "fred-run",
+		"fps": 12.0,
+		"currentClip": "default",
+		"frameCount": 4,
+		"clips": [
+			{ "name": "default", "start": 0, "end": 3, "flipX": false }
+		]
+	},
+	{
+		"assetId": 9,
+		"name": "fred-stun",
+		"fps": 12.0,
+		"currentClip": "default",
+		"frameCount": 2,
+		"clips": [
+			{ "name": "default", "start": 0, "end": 1, "flipX": false }
+		]
+	},
+	{
+		"assetId": 10,
+		"name": "fred-dead",
+		"fps": 12.0,
+		"currentClip": "default",
+		"frameCount": 4,
+		"clips": [
+			{ "name": "default", "start": 0, "end": 3, "flipX": false }
+		]
+	}
+]
+}

@@ -6,7 +6,7 @@ The original 16 × 16 PNG was generated specifically for this example. The
 example files are distributed under the accompanying Apache-2.0 `LICENSE`.
 No `tiled-iso-demo` artwork is included.
 
-Copy this directory's contents into `assets/pixscape-project/` in a configured
+Copy this directory's contents into `../../pixscape-project` in a configured
 LibGDX game. Pass the parent, `assets/` (resolved through the game's internal
 file root), to `PixscapeEngine.loadProject(...)`, then call
 `engine.loadScene("Simple")`. See the site's Engine Lifecycle guide for the
