@@ -26,6 +26,7 @@ public class BestDaemonApplication extends ApplicationAdapter {
 
     @Override
     public void create() {
+        // Engine
         engine = new PixscapeEngine();
 
         FileHandle projectFile = Gdx.files.internal(PixscapeEngine.RUNTIME_DIR_NAME + "/bdd-test-1.json");
