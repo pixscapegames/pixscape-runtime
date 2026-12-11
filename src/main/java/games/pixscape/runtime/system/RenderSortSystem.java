@@ -146,7 +146,7 @@ public final class RenderSortSystem extends BaseSystem implements ProfiledSystem
         if (tiledState == null || source < 0 || source >= tiledState.getVisibleTileLayerCount()) {
             return;
         }
-        int[] visibleRefs = tiledState.getVisibleRefs();
+        int[] visibleRefs = tiledState.visibleTileLayerRefs(source);
         int start = tiledState.visibleTileLayerRefStart(source);
         int refCount = tiledState.visibleTileLayerRefCount(source);
         TiledRenderOrder prepared = tiledState.visibleTileLayerPreparedOrder(source);

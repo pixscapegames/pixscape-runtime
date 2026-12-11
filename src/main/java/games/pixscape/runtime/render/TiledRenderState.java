@@ -1,5 +1,7 @@
 package games.pixscape.runtime.render;
 
+import com.badlogic.gdx.utils.IntArray;
+
 /**
  * Runtime implementation detail. Public Java visibility does not make this type part of the
  * supported compatibility API.
@@ -68,6 +70,7 @@ public final class TiledRenderState {
     private int[] visibleTileLayerRefStart;
     private int[] visibleTileLayerRefCount;
     private TiledRenderOrder[] visibleTileLayerPreparedOrder;
+    private IntArray[] visibleTileLayerExtendedRefs;
     private int visibleTileLayerCount;
     private final com.badlogic.gdx.utils.IntIntMap visibleLayerByEntity =
             new com.badlogic.gdx.utils.IntIntMap();
@@ -155,7 +158,12 @@ public final class TiledRenderState {
 
     public void clearVisibleRefs() {
         visibleLayerByEntity.clear();
-        for (int i = 0; i < visibleTileLayerCount; i++) visibleTileLayerPreparedOrder[i] = null;
+        for (int i = 0; i < visibleTileLayerCount; i++) {
+            visibleTileLayerPreparedOrder[i] = null;
+            if (visibleTileLayerExtendedRefs[i] != null) {
+                visibleTileLayerExtendedRefs[i].clear();
+            }
+        }
         visibleRefCount = 0;
         visibleTileLayerCount = 0;
     }
@@ -191,10 +199,12 @@ public final class TiledRenderState {
                               long compositionKey,
                               int visibleRefStart,
                               int visibleRefCount) {
+        addPreparedVisibleTileLayer(tileLayerEntityId, layerIndex, zIndex, compositionKey, visibleRefStart, visibleRefCount, null);
         // A separate publisher may have added refs after Runtime preparation (Studio standalone textures).
         TiledRenderOrder order = preparedOrders.get(tileLayerEntityId);
-        if (order != null) order.invalidate();
-        addPreparedVisibleTileLayer(tileLayerEntityId, layerIndex, zIndex, compositionKey, visibleRefStart, visibleRefCount, null);
+        if (order != null) {
+            order.invalidate();
+        }
     }
 
     /**
@@ -202,6 +212,10 @@ public final class TiledRenderState {
      */
     public void addPreparedVisibleTileLayer(int tileLayerEntityId, int layerIndex, int zIndex, long compositionKey,
                                       int visibleRefStart, int visibleRefCount, TiledRenderOrder order) {
+        if (visibleLayerByEntity.containsKey(tileLayerEntityId)) {
+            throw new IllegalStateException("Tile layer entity " + tileLayerEntityId
+                    + " already has a visible group; append refs to that group instead.");
+        }
         if (tileLayerEntityId < 0 || visibleRefStart < 0 || visibleRefCount <= 0
                 || visibleRefStart + visibleRefCount > this.visibleRefCount) {
             throw new IllegalArgumentException("Visible Tiled Map group must reference a valid non-empty ref range.");
@@ -219,6 +233,44 @@ public final class TiledRenderState {
         visibleTileLayerRefCount[visibleTileLayerCount] = visibleRefCount;
         visibleTileLayerPreparedOrder[visibleTileLayerCount] = order;
         visibleTileLayerCount++;
+    }
+
+    /**
+     * Appends a newly emitted ref range to this frame's existing layer group, without publishing another group.
+     * Lookup is O(1). A noncontiguous extension copies only that layer's refs into reusable storage;
+     * subsequent appends are amortized O(added refs). Composition metadata and other layers are untouched.
+     */
+    public void appendVisibleTileLayerRefs(int tileLayerEntityId, int visibleRefStart, int addedRefCount) {
+        int group = visibleLayerForEntity(tileLayerEntityId);
+        if (group < 0) {
+            throw new IllegalStateException("Tile layer entity " + tileLayerEntityId + " has no visible group.");
+        }
+        if (visibleRefStart < 0 || addedRefCount <= 0
+                || visibleRefStart > visibleRefCount - addedRefCount) {
+            throw new IllegalArgumentException("Appended tile refs must reference a valid non-empty emitted range.");
+        }
+        int start = visibleTileLayerRefStart[group];
+        int count = visibleTileLayerRefCount[group];
+        IntArray extended = visibleTileLayerExtendedRefs[group];
+        if (extended != null && extended.size > 0) {
+            extended.addAll(visibleRefs, visibleRefStart, addedRefCount);
+        } else if (start + count != visibleRefStart) {
+            if (extended == null) {
+                extended = new IntArray(count + addedRefCount);
+                visibleTileLayerExtendedRefs[group] = extended;
+            }
+            extended.addAll(visibleRefs, start, count);
+            extended.addAll(visibleRefs, visibleRefStart, addedRefCount);
+        }
+        visibleTileLayerRefCount[group] = count + addedRefCount;
+        for (int i = visibleRefStart; i < visibleRefStart + addedRefCount; i++) {
+            refOwner[visibleRefs[i]] = tileLayerEntityId;
+        }
+        TiledRenderOrder order = preparedOrders.get(tileLayerEntityId);
+        if (order != null) {
+            order.invalidate();
+        }
+        visibleTileLayerPreparedOrder[group] = null;
     }
 
     public void setRenderDataForRef(int tiledRenderRef,
@@ -304,6 +356,7 @@ public final class TiledRenderState {
                 && textureHandle[tiledRenderRef] != 0;
     }
 
+    /** Emitted refs for publishers and frame-wide membership; render consumers use visibleTileLayerRefs. */
     public int[] getVisibleRefs() {
         return visibleRefs;
     }
@@ -332,8 +385,15 @@ public final class TiledRenderState {
         return visibleTileLayerCompositionKey[groupIndex];
     }
 
+    /** O(1) access to the layer's authoritative render slice, paired with visibleTileLayerRefStart/Count. */
+    public int[] visibleTileLayerRefs(int groupIndex) {
+        IntArray extended = visibleTileLayerExtendedRefs[groupIndex];
+        return extended != null && extended.size > 0 ? extended.items : visibleRefs;
+    }
+
     public int visibleTileLayerRefStart(int groupIndex) {
-        return visibleTileLayerRefStart[groupIndex];
+        IntArray extended = visibleTileLayerExtendedRefs[groupIndex];
+        return extended != null && extended.size > 0 ? 0 : visibleTileLayerRefStart[groupIndex];
     }
 
     public int visibleTileLayerRefCount(int groupIndex) {
@@ -481,6 +541,11 @@ public final class TiledRenderState {
         TiledRenderOrder[] orders = new TiledRenderOrder[next];
         if (visibleTileLayerPreparedOrder != null) System.arraycopy(visibleTileLayerPreparedOrder, 0, orders, 0, visibleTileLayerCount);
         visibleTileLayerPreparedOrder = orders;
+        IntArray[] extendedRefs = new IntArray[next];
+        if (visibleTileLayerExtendedRefs != null) {
+            System.arraycopy(visibleTileLayerExtendedRefs, 0, extendedRefs, 0, visibleTileLayerExtendedRefs.length);
+        }
+        visibleTileLayerExtendedRefs = extendedRefs;
     }
 
     private static int[] grow(int[] source, int capacity, int count) {
