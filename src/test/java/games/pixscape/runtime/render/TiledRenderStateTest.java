@@ -8,6 +8,55 @@ import org.junit.Test;
 public class TiledRenderStateTest {
 
     @Test
+    public void runtimeGroupsKeepInterleavedFallbackRangesAndInvalidateOnlyTheirOwnOrder() {
+        TiledRenderState state = new TiledRenderState(8);
+        state.registerRefs(5);
+        TiledRenderOrder orderA = state.prepareOrderForLayer(42, new TiledLayerData(1, 1, 16, 16, 1));
+        TiledRenderOrder orderB = state.prepareOrderForLayer(43, new TiledLayerData(1, 1, 16, 16, 1));
+        orderA.prepare(state);
+        orderB.prepare(state);
+        state.addVisibleRef(0);
+        state.addPreparedVisibleTileLayer(42, 3, 17, 99L, 0, 1, orderA);
+        state.addVisibleRef(1);
+        state.addPreparedVisibleTileLayer(43, 3, 18, 100L, 1, 1, orderB);
+
+        state.addVisibleRef(2);
+        state.addVisibleRef(3);
+        state.appendVisibleTileLayerRefs(42, 2, 2);
+
+        assertLayerRefs(state, 42, 0, 2, 3);
+        assertLayerRefs(state, 43, 1);
+        Assert.assertFalse(orderA.isPrepared());
+        Assert.assertNull(state.visibleTileLayerPreparedOrder(0));
+        Assert.assertTrue(orderB.isPrepared());
+        Assert.assertSame(orderB, state.visibleTileLayerPreparedOrder(1));
+
+        state.addVisibleRef(4);
+        state.appendVisibleTileLayerRefs(43, 4, 1);
+
+        assertLayerRefs(state, 42, 0, 2, 3);
+        assertLayerRefs(state, 43, 1, 4);
+        Assert.assertEquals(2, state.getVisibleTileLayerCount());
+        Assert.assertEquals(5, state.getVisibleRefCount());
+        Assert.assertEquals(0, state.visibleLayerForEntity(42));
+        Assert.assertEquals(1, state.visibleLayerForEntity(43));
+        Assert.assertEquals(3, state.visibleTileLayerLayerIndex(0));
+        Assert.assertEquals(3, state.visibleTileLayerLayerIndex(1));
+        Assert.assertEquals(17, state.visibleTileLayerZIndex(0));
+        Assert.assertEquals(18, state.visibleTileLayerZIndex(1));
+        Assert.assertEquals(99L, state.visibleTileLayerCompositionKey(0));
+        Assert.assertEquals(100L, state.visibleTileLayerCompositionKey(1));
+        for (int ref : new int[]{0, 2, 3}) {
+            Assert.assertEquals(42, state.entityForVisibleRef(ref));
+        }
+        for (int ref : new int[]{1, 4}) {
+            Assert.assertEquals(43, state.entityForVisibleRef(ref));
+        }
+        Assert.assertFalse(orderB.isPrepared());
+        Assert.assertNull(state.visibleTileLayerPreparedOrder(1));
+    }
+
+    @Test
     public void secondPublicationForSameLayerIsRejectedWithoutReplacingTheFirst() {
         TiledRenderState state = new TiledRenderState(4);
         state.registerRefs(2);
