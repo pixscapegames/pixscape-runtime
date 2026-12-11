@@ -25,6 +25,8 @@
 * Renamed tile-layer APIs: `TiledMapRef` becomes `TiledLayerRef`, `map()` becomes `layer()`, `TiledMapFacade` becomes `TiledLayerFacade`, and `TiledMapLayerData` becomes `TiledLayerData`.
 
 ### Added
+* Added `AnimationFacade.hasAnimation(int, String)` and `hasAnimation(String, String)` to check entity capability, animation ownership, exact clip resolution and entity-atlas availability without mutation. A null clip selects the authored default, matching the corresponding `play` overloads.
+* Added one-shot `PixscapeEngine.applyFilter(min, mag)` for current scene color atlas pages and an existing texture array after scene readiness, on the Runtime/GL thread. Both filters accept only `Nearest` or `Linear`; mipmap filters are unsupported. Publication/rebuild restores Linear; independent normal-map, font and HUD resources are unaffected.
 * Added `PixscapeEngine.hasScene(String)` to check exact scene declarations after project loading, without accessing files, loading a scene or changing the active scene.
 * SpriteFacade exposes per-instance `flipX()`, `flipY()` and idempotent `setFlip(x, y)` for sprites and animations. Runtime-only state survives asset/clip/frame and atlas binding changes, composes with signed scale, and mirrors UV content without changing transforms, children or physics. Spatial rectangles/shadows follow effective UVs; actor normal sampling and tangent directions now follow the same orientation in both lighting paths. Flip state is excluded from serialization.
 * EntityRef exposes the published composition parent, direct children and descendants, including prepared spawns. Navigation offers independent snapshots and reusable caller-owned arrays; spawn-time GameObjectInstance inventories retain their existing semantics.

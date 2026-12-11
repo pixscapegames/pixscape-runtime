@@ -603,15 +603,7 @@ public final class PixscapeApiImpl implements PixscapeAPI {
     private static AtlasAssetBinding requireSpriteBinding(PixscapeEngine engine,
                                                           int assetId,
                                                           String atlasTag) {
-        AtlasRuntimeService atlasService = engine.getAtlasRuntimeService();
-        if (atlasService == null) {
-            throw new IllegalArgumentException(
-                    "Asset #" + assetId + " is not available in current scene atlas. "
-                            + "Add it to Runtime Availability before export."
-            );
-        }
-
-        AtlasAssetBinding binding = atlasService.resolveBinding(assetId, atlasTag);
+        AtlasAssetBinding binding = findSpriteBinding(engine, assetId, atlasTag);
         if (binding == null) {
             throw new IllegalArgumentException(
                     "Asset #" + assetId + " is not available in current scene atlas. "
@@ -619,6 +611,13 @@ public final class PixscapeApiImpl implements PixscapeAPI {
             );
         }
         return binding;
+    }
+
+    private static AtlasAssetBinding findSpriteBinding(PixscapeEngine engine,
+                                                       int assetId,
+                                                       String atlasTag) {
+        AtlasRuntimeService atlasService = engine.getAtlasRuntimeService();
+        return atlasService != null ? atlasService.resolveBinding(assetId, atlasTag) : null;
     }
 
     private static void applySpriteBinding(
@@ -2502,6 +2501,33 @@ public final class PixscapeApiImpl implements PixscapeAPI {
             if (anim() == null) return false;
             AnimationDef def = activeDef();
             return def != null && def.clip(clipName) != null;
+        }
+
+        @Override
+        public boolean hasAnimation(int animationAssetId, String clipName) {
+            return canPlay(engine.getAnimationRegistry().getByAssetId(animationAssetId), clipName);
+        }
+
+        @Override
+        public boolean hasAnimation(String animationName, String clipName) {
+            return canPlay(engine.getAnimationRegistry().getByName(animationName), clipName);
+        }
+
+        private boolean canPlay(AnimationDef def, String requestedClip) {
+            World world = animationCapabilityWorld(handle);
+            if (world == null || def == null) {
+                return false;
+            }
+            AnimationComponent animation = world.getMapper(AnimationComponent.class).get(handle.entityId);
+            if (!animation.animationAssetIds.contains(def.assetId())) {
+                return false;
+            }
+            String clipName = requestedClip != null ? requestedClip : def.currentClip();
+            if (def.clip(clipName) == null) {
+                return false;
+            }
+            AssetRefComponent assetRef = world.getMapper(AssetRefComponent.class).get(handle.entityId);
+            return findSpriteBinding(engine, def.assetId(), assetRef.atlasTag) != null;
         }
 
         @Override

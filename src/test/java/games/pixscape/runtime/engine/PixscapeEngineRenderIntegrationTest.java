@@ -8,11 +8,20 @@ import com.badlogic.gdx.Graphics;
 import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.graphics.GL20;
 import com.badlogic.gdx.graphics.GL30;
+import com.badlogic.gdx.graphics.GLTexture;
+import com.badlogic.gdx.graphics.Pixmap;
+import com.badlogic.gdx.graphics.Texture;
+import com.badlogic.gdx.graphics.g2d.TextureAtlas;
+import com.badlogic.gdx.utils.Array;
 import com.badlogic.gdx.utils.GdxNativesLoader;
+import com.badlogic.gdx.utils.IntIntMap;
 import games.pixscape.runtime.component.LayerComponent;
 import games.pixscape.runtime.loading.SceneMetaRuntime;
 import games.pixscape.runtime.loading.WorldConfigFactory;
 import games.pixscape.runtime.render.*;
+import games.pixscape.runtime.service.AtlasRuntimeService;
+import games.pixscape.runtime.service.NormalMapAtlas;
+import games.pixscape.runtime.service.TextureArrayUploads;
 import games.pixscape.runtime.system.DirtyTrackerSystem;
 import games.pixscape.runtime.system.RenderSubmitSystem;
 import org.junit.*;
@@ -89,6 +98,8 @@ public class PixscapeEngineRenderIntegrationTest {
     private GL30 previousGl30;
     private Graphics previousGraphics;
     private com.badlogic.gdx.Files previousFiles;
+    private int filterWrites;
+    private int mipmapGenerations;
 
     @BeforeClass
     public static void loadNatives() {
@@ -112,8 +123,17 @@ public class PixscapeEngineRenderIntegrationTest {
         GL30 gl = (GL30) Proxy.newProxyInstance(
                 GL30.class.getClassLoader(),
                 new Class<?>[]{GL30.class},
-                (proxy, method, args) -> glDefaultValue(
-                        method.getName(), args, method.getReturnType(), nextHandle));
+                (proxy, method, args) -> {
+                    if ("glTexParameteri".equals(method.getName())
+                            && ((Integer) args[1] == GL20.GL_TEXTURE_MIN_FILTER
+                            || (Integer) args[1] == GL20.GL_TEXTURE_MAG_FILTER)) {
+                        filterWrites++;
+                    }
+                    if ("glGenerateMipmap".equals(method.getName())) {
+                        mipmapGenerations++;
+                    }
+                    return glDefaultValue(method.getName(), args, method.getReturnType(), nextHandle);
+                });
         Gdx.gl = gl;
         Gdx.gl20 = gl;
         Gdx.gl30 = gl;
@@ -147,6 +167,178 @@ public class PixscapeEngineRenderIntegrationTest {
         Gdx.gl30 = previousGl30;
         Gdx.graphics = previousGraphics;
         Gdx.files = previousFiles;
+    }
+
+    @Test
+    public void applyFilterUpdatesColorPagesAndExistingArrayOnly() throws Exception {
+        try (FilterFixture fixture = new FilterFixture(true)) {
+            // Borrowed atlases can expose region pages independently of the disposal-owner set.
+            fixture.atlas.getTextures().remove(fixture.second);
+            int before = filterWrites;
+            Assert.assertSame(fixture.engine, fixture.engine.applyFilter(
+                    Texture.TextureFilter.Nearest, Texture.TextureFilter.Linear));
+            assertFilters(fixture.first, Texture.TextureFilter.Nearest, Texture.TextureFilter.Linear);
+            assertFilters(fixture.second, Texture.TextureFilter.Nearest, Texture.TextureFilter.Linear);
+            assertFilters(fixture.service.bundle("main").textureArray,
+                    Texture.TextureFilter.Nearest, Texture.TextureFilter.Linear);
+            assertFilters(fixture.normal, Texture.TextureFilter.Linear, Texture.TextureFilter.Linear);
+            assertFilters(fixture.other, Texture.TextureFilter.Linear, Texture.TextureFilter.Linear);
+            Assert.assertEquals("Two pages and one array, one pair of GL writes each", 6, filterWrites - before);
+            Assert.assertEquals(0, mipmapGenerations);
+        }
+    }
+
+    @Test
+    public void applyFilterWithoutArrayDoesNotBuildOneAndPublicationResetsFilters() throws Exception {
+        try (FilterFixture fixture = new FilterFixture(false)) {
+            fixture.engine.applyFilter(Texture.TextureFilter.Nearest, Texture.TextureFilter.Nearest);
+            assertFilters(fixture.first, Texture.TextureFilter.Nearest, Texture.TextureFilter.Nearest);
+            assertFilters(fixture.second, Texture.TextureFilter.Nearest, Texture.TextureFilter.Nearest);
+            Assert.assertNull(fixture.service.bundle("main"));
+
+            fixture.service.loadBorrowed("main", fixture.atlas);
+            assertFilters(fixture.first, Texture.TextureFilter.Linear, Texture.TextureFilter.Linear);
+            assertFilters(fixture.second, Texture.TextureFilter.Linear, Texture.TextureFilter.Linear);
+            fixture.service.loadBorrowed("main", fixture.otherAtlas);
+            assertFilters(fixture.other, Texture.TextureFilter.Linear, Texture.TextureFilter.Linear);
+            fixture.installArray();
+            assertFilters(fixture.service.bundle("main").textureArray,
+                    Texture.TextureFilter.Linear, Texture.TextureFilter.Linear);
+            Assert.assertEquals(0, mipmapGenerations);
+        }
+    }
+
+    @Test
+    public void applyFilterRejectsAllInvalidFiltersBeforeAnyTextureMutation() throws Exception {
+        try (FilterFixture fixture = new FilterFixture(true)) {
+            int before = filterWrites;
+            for (Texture.TextureFilter filter : Texture.TextureFilter.values()) {
+                if (filter == Texture.TextureFilter.Nearest || filter == Texture.TextureFilter.Linear) {
+                    continue;
+                }
+                Assert.assertThrows(IllegalArgumentException.class,
+                        () -> fixture.engine.applyFilter(filter, Texture.TextureFilter.Nearest));
+                Assert.assertThrows(IllegalArgumentException.class,
+                        () -> fixture.engine.applyFilter(Texture.TextureFilter.Nearest, filter));
+            }
+            Assert.assertThrows(IllegalArgumentException.class,
+                    () -> fixture.engine.applyFilter(null, Texture.TextureFilter.Nearest));
+            Assert.assertThrows(IllegalArgumentException.class,
+                    () -> fixture.engine.applyFilter(Texture.TextureFilter.Nearest, null));
+            Assert.assertEquals(before, filterWrites);
+            assertFilters(fixture.first, Texture.TextureFilter.Linear, Texture.TextureFilter.Linear);
+            assertFilters(fixture.service.bundle("main").textureArray,
+                    Texture.TextureFilter.Linear, Texture.TextureFilter.Linear);
+            Assert.assertEquals(0, mipmapGenerations);
+        }
+    }
+
+    @Test
+    public void applyFilterRequiresReadyScenePublishedAtlasAndGlBeforeMutation() throws Exception {
+        Assert.assertThrows(IllegalStateException.class, () -> new PixscapeEngine().applyFilter(
+                Texture.TextureFilter.Nearest, Texture.TextureFilter.Nearest));
+        try (FilterFixture fixture = new FilterFixture(true)) {
+            int before = filterWrites;
+            setEngineField(fixture.engine, "sceneLoaded", false);
+            assertFilterUnavailable(fixture.engine);
+            setEngineField(fixture.engine, "sceneLoaded", true);
+            setEngineField(fixture.engine, "world", null);
+            assertFilterUnavailable(fixture.engine);
+            setEngineField(fixture.engine, "world", fixture.world);
+            setEngineField(fixture.engine, "atlasRuntimeService", null);
+            assertFilterUnavailable(fixture.engine);
+            setEngineField(fixture.engine, "atlasRuntimeService", fixture.service);
+            GL20 gl = Gdx.gl;
+            try {
+                Gdx.gl = null;
+                assertFilterUnavailable(fixture.engine);
+            } finally {
+                Gdx.gl = gl;
+            }
+            fixture.service.unload("main");
+            assertFilterUnavailable(fixture.engine);
+            Assert.assertEquals(before, filterWrites);
+            assertFilters(fixture.first, Texture.TextureFilter.Linear, Texture.TextureFilter.Linear);
+        }
+    }
+
+    private static void assertFilterUnavailable(PixscapeEngine engine) {
+        Assert.assertThrows(IllegalStateException.class,
+                () -> engine.applyFilter(Texture.TextureFilter.Nearest, Texture.TextureFilter.Nearest));
+    }
+
+    private static void assertFilters(GLTexture texture, Texture.TextureFilter min, Texture.TextureFilter mag) {
+        Assert.assertEquals(min, texture.getMinFilter());
+        Assert.assertEquals(mag, texture.getMagFilter());
+    }
+
+    private static void setEngineField(PixscapeEngine engine, String name, Object value) throws Exception {
+        java.lang.reflect.Field field = PixscapeEngine.class.getDeclaredField(name);
+        field.setAccessible(true);
+        field.set(engine, value);
+    }
+
+    private static final class FilterFixture implements AutoCloseable {
+        final PixscapeEngine engine = new PixscapeEngine();
+        final World world = new World();
+        final FilterAtlasService service = new FilterAtlasService();
+        final Pixmap pixels = new Pixmap(2, 2, Pixmap.Format.RGBA8888);
+        final Texture first = new Texture(pixels);
+        final Texture second = new Texture(pixels);
+        final Texture normal = new Texture(pixels);
+        final Texture other = new Texture(pixels);
+        final TextureAtlas atlas = new TextureAtlas();
+        final TextureAtlas normals = new TextureAtlas();
+        final TextureAtlas otherAtlas = new TextureAtlas();
+
+        FilterFixture(boolean withArray) throws Exception {
+            atlas.addRegion("first__a1", first, 0, 0, 2, 2);
+            atlas.addRegion("second__a2", second, 0, 0, 2, 2);
+            atlas.addRegion("shared__a3", first, 0, 0, 2, 2);
+            normals.addRegion("normal__a1", normal, 0, 0, 2, 2);
+            otherAtlas.addRegion("other__a4", other, 0, 0, 2, 2);
+            service.loadBorrowed("main", atlas, new NormalMapAtlas("main", normals, atlas, false));
+            service.loadBorrowed("other", otherAtlas);
+            if (withArray) {
+                installArray();
+            }
+            setEngineField(engine, "world", world);
+            setEngineField(engine, "sceneLoaded", true);
+            setEngineField(engine, "atlasRuntimeService", service);
+        }
+
+        void installArray() {
+            service.install(new AtlasRuntimeService.TextureArrayBundle(
+                    TextureArrayUploads.uploadBorrowed(Array.with(pixels)), new IntIntMap()));
+        }
+
+        @Override
+        public void close() {
+            service.unloadAll();
+            atlas.getTextures().add(first);
+            atlas.getTextures().add(second);
+            atlas.dispose();
+            normals.dispose();
+            otherAtlas.dispose();
+            pixels.dispose();
+            world.dispose();
+        }
+    }
+
+    private static final class FilterAtlasService extends AtlasRuntimeService {
+        void install(TextureArrayBundle bundle) {
+            bundles.put("main", bundle);
+        }
+
+        @Override
+        public TextureArrayBundle getOrBuildBundle(String tag) {
+            throw new AssertionError("Filtering must not build a texture array");
+        }
+
+        @Override
+        public TextureArrayBundle rebuildBundle(String tag) {
+            throw new AssertionError("Filtering must not rebuild a texture array");
+        }
     }
 
     @Test

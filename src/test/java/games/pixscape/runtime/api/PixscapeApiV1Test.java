@@ -2070,6 +2070,189 @@ public class PixscapeApiV1Test {
     }
 
     @Test
+    public void hasAnimationMatchesPlayValidationWithoutChangingStateOrDirtyMarkers() throws Exception {
+        PixscapeEngine engine = setupEngineWithWorld();
+        setField(engine, "atlasRuntimeService", new TwoAssetAtlasRuntimeService());
+        World world = engine.getWorld();
+        int entity = createMultiAnimationEntity(engine, world);
+        AnimationComponent state = world.getMapper(AnimationComponent.class).get(entity);
+        AnimationFacade facade = engine.api().entities().ofEntityId(entity).animation();
+        engine.getAnimationRegistry().put(singleClipAnimation(44, "unauthorized", 24f, "cast"));
+        engine.getAnimationRegistry().put(singleClipAnimation(45, "unavailable", 30f, "jump"));
+        state.animationAssetIds.add(45);
+        state.playing = false;
+        state.loop = false;
+        state.stateTime = 2f;
+        state.frame = 3;
+        DirtyTrackerSystem dirty = world.getSystem(DirtyTrackerSystem.class);
+        dirty.clearAll();
+
+        for (int pass = 0; pass < 2; pass++) {
+            int dirtyBefore = dirty.packedBits(entity);
+            for (int repeat = 0; repeat < 20; repeat++) {
+                assertAnimationProbe(facade, 42, "idle-animation", "idle", true);
+                assertAnimationProbe(facade, 43, "attack-animation", "attack_alt", true);
+                assertAnimationProbe(facade, 43, "attack-animation", null, true);
+                assertAnimationProbe(facade, 99, "missing", "idle", false);
+                assertAnimationProbe(facade, 0, "", "idle", false);
+                assertAnimationProbe(facade, -1, null, "idle", false);
+                assertAnimationProbe(facade, 44, "unauthorized", "cast", false);
+                assertAnimationProbe(facade, 45, "unavailable", "jump", false);
+                for (String clip : new String[]{"missing", "", " \t", "Attack", " attack", "attack "}) {
+                    assertAnimationProbe(facade, 43, "attack-animation", clip, false);
+                }
+                for (String name : new String[]{" \t", "Attack-animation", " attack-animation", "attack-animation "}) {
+                    Assert.assertFalse(facade.hasAnimation(name, "attack"));
+                }
+            }
+            assertAnimationState(world.getMapper(AssetRefComponent.class).get(entity), state,
+                    42, "idle", 6f, false, false, 2f, 3);
+            Assert.assertArrayEquals(new int[]{42, 43, 45}, state.animationAssetIds.toArray());
+            Assert.assertEquals(dirtyBefore, dirty.packedBits(entity));
+            dirty.material(entity);
+        }
+
+        // Strict failures still leave playback, asset selection and dirty state untouched.
+        int dirtyBefore = dirty.packedBits(entity);
+        for (int id : new int[]{44, 45, 99}) {
+            Assert.assertThrows(IllegalArgumentException.class, () -> facade.play(id, null));
+        }
+        for (String name : new String[]{"unauthorized", "unavailable", "missing", null, "", " \t"}) {
+            Assert.assertThrows(IllegalArgumentException.class, () -> facade.play(name, null));
+        }
+        for (String clip : new String[]{"missing", "", " \t", "Attack", " attack", "attack "}) {
+            Assert.assertThrows(IllegalArgumentException.class, () -> facade.play(43, clip));
+            Assert.assertThrows(IllegalArgumentException.class, () -> facade.play("attack-animation", clip));
+        }
+        assertAnimationState(world.getMapper(AssetRefComponent.class).get(entity), state,
+                42, "idle", 6f, false, false, 2f, 3);
+        Assert.assertEquals(dirtyBefore, dirty.packedBits(entity));
+
+        Assert.assertTrue(facade.hasAnimation(43, "attack_alt"));
+        facade.play(43, "attack_alt");
+        Assert.assertEquals("attack_alt", facade.clip());
+        Assert.assertTrue(facade.hasAnimation("idle-animation", "walk"));
+        facade.play("idle-animation", "walk");
+        Assert.assertEquals("walk", facade.clip());
+        Assert.assertFalse(facade.hasClip(null));
+        Assert.assertThrows(IllegalArgumentException.class, () -> facade.play((String) null));
+        Assert.assertTrue(facade.hasAnimation(42, null));
+        facade.play(42, null);
+        Assert.assertEquals("idle", facade.clip());
+        Assert.assertTrue(facade.hasAnimation("attack-animation", null));
+        facade.play("attack-animation", null);
+        Assert.assertEquals("attack", facade.clip());
+    }
+
+    @Test
+    public void hasAnimationUsesExactAuthoredNamesIncludingSurroundingWhitespace() throws Exception {
+        PixscapeEngine engine = setupEngineWithWorld();
+        setField(engine, "atlasRuntimeService", new TwoAssetAtlasRuntimeService());
+        int entity = createRenderableSprite(engine.getWorld());
+        AnimationComponent state = engine.getWorld().getMapper(AnimationComponent.class).create(entity);
+        state.animationAssetIds.add(43);
+        engine.getWorld().getMapper(AssetRefComponent.class).get(entity).atlasTag = "main";
+        engine.getAnimationRegistry().put(singleClipAnimation(43, " Attack ", 18f, " Hit "));
+        AnimationFacade facade = engine.api().entities().ofEntityId(entity).animation();
+
+        assertAnimationProbe(facade, 43, " Attack ", " Hit ", true);
+        assertAnimationProbe(facade, 43, " Attack ", null, true);
+        Assert.assertFalse(facade.hasAnimation("Attack", " Hit "));
+        Assert.assertFalse(facade.hasAnimation(" attack ", " Hit "));
+        assertAnimationProbe(facade, 43, " Attack ", "Hit", false);
+        facade.play(" Attack ", null);
+        Assert.assertEquals(" Hit ", facade.clip());
+    }
+
+    @Test
+    public void hasAnimationRequiresBindingInTheEntityAtlasWithoutLoadingIt() throws Exception {
+        PixscapeEngine engine = setupEngineWithWorld();
+        TwoAssetAtlasRuntimeService atlas = new TwoAssetAtlasRuntimeService();
+        setField(engine, "atlasRuntimeService", atlas);
+        World world = engine.getWorld();
+        int entity = createMultiAnimationEntity(engine, world);
+        AssetRefComponent asset = world.getMapper(AssetRefComponent.class).get(entity);
+        AnimationFacade facade = engine.api().entities().ofEntityId(entity).animation();
+        AnimationComponent state = world.getMapper(AnimationComponent.class).get(entity);
+        state.animationAssetIds.removeValue(43);
+        Assert.assertNotNull("The unowned animation is available in the atlas", atlas.resolveBinding(43, "main"));
+        assertAnimationProbe(facade, 43, "attack-animation", null, false);
+        Assert.assertThrows(IllegalArgumentException.class, () -> facade.play(43, null));
+        Assert.assertThrows(IllegalArgumentException.class, () -> facade.play("attack-animation", null));
+        state.animationAssetIds.add(43);
+        for (String tag : new String[]{null, "", " ", "other"}) {
+            asset.atlasTag = tag;
+            assertAnimationProbe(facade, 43, "attack-animation", null, false);
+            Assert.assertThrows(IllegalArgumentException.class, () -> facade.play(43, null));
+            Assert.assertThrows(IllegalArgumentException.class, () -> facade.play("attack-animation", null));
+            Assert.assertEquals(tag, asset.atlasTag);
+            Assert.assertEquals(42, asset.assetId);
+        }
+        asset.atlasTag = "main";
+        assertAnimationProbe(facade, 43, "attack-animation", null, true);
+        setField(engine, "atlasRuntimeService", null);
+        assertAnimationProbe(facade, 43, "attack-animation", null, false);
+        Assert.assertThrows(IllegalArgumentException.class, () -> facade.play(43, null));
+        Assert.assertThrows(IllegalArgumentException.class, () -> facade.play("attack-animation", null));
+        Assert.assertNull(atlas.bundle("main"));
+    }
+
+    @Test
+    public void hasAnimationRejectsEveryIncompleteCapabilityWithoutCreatingComponents() throws Exception {
+        for (Class<? extends com.artemis.Component> missing : java.util.Arrays.asList(
+                TransformComponent.class, DimensionsComponent.class, AssetRefComponent.class,
+                VisibilityComponent.class, EntityIndexComponent.class, TintComponent.class,
+                AnimationComponent.class, TextureRegionComponent.class, RenderMaterialComponent.class)) {
+            PixscapeEngine engine = setupEngineWithWorld();
+            setField(engine, "atlasRuntimeService", new TwoAssetAtlasRuntimeService());
+            World world = engine.getWorld();
+            int entity = createMultiAnimationEntity(engine, world);
+            AnimationFacade facade = engine.api().entities().ofEntityId(entity).animation();
+            world.getMapper(missing).remove(entity);
+            DirtyTrackerSystem dirty = world.getSystem(DirtyTrackerSystem.class);
+            dirty.clearAll();
+
+            assertAnimationProbe(facade, 43, "attack-animation", null, false);
+            Assert.assertFalse(facade.exists());
+            Assert.assertFalse(missing.getSimpleName(), world.getMapper(missing).has(entity));
+            Assert.assertEquals(0, dirty.packedBits(entity));
+            int bare = world.create();
+            assertAnimationProbe(engine.api().entities().ofEntityId(bare).animation(),
+                    43, "attack-animation", null, false);
+            Assert.assertFalse(world.getMapper(AnimationComponent.class).has(bare));
+        }
+    }
+
+    @Test
+    public void hasAnimationRejectsDeletedRecycledAndReplacedWorldHandles() throws Exception {
+        PixscapeEngine engine = setupEngineWithWorld();
+        setField(engine, "atlasRuntimeService", new TwoAssetAtlasRuntimeService());
+        World world = engine.getWorld();
+        int entity = createMultiAnimationEntity(engine, world);
+        world.process();
+        AnimationFacade stale = engine.api().entities().ofEntityId(entity).animation();
+        assertAnimationProbe(stale, 43, "attack-animation", null, true);
+        world.delete(entity);
+        world.process();
+        assertAnimationProbe(stale, 43, "attack-animation", null, false);
+        engine.getAnimationRegistry().clear();
+        int replacement = createMultiAnimationEntity(engine, world);
+        Assert.assertEquals(entity, replacement);
+        world.process();
+        assertAnimationProbe(stale, 43, "attack-animation", null, false);
+        AnimationFacade fresh = engine.api().entities().ofEntityId(replacement).animation();
+        assertAnimationProbe(fresh, 43, "attack-animation", null, true);
+        setField(engine, "world", new World());
+        assertAnimationProbe(fresh, 43, "attack-animation", null, false);
+    }
+
+    private static void assertAnimationProbe(AnimationFacade facade, int id, String name,
+                                             String clip, boolean expected) {
+        Assert.assertEquals("ID " + id + ", clip '" + clip + "'", expected, facade.hasAnimation(id, clip));
+        Assert.assertEquals("Name '" + name + "', clip '" + clip + "'", expected, facade.hasAnimation(name, clip));
+    }
+
+    @Test
     public void animationSwitchRejectsUnknownUnauthorizedAndUnavailableTargetsAtomically()
             throws Exception {
         PixscapeEngine engine = setupEngineWithWorld();

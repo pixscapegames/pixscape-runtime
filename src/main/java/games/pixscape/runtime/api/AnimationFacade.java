@@ -23,6 +23,31 @@ public interface AnimationFacade {
     boolean hasClip(String clipName);
 
     /**
+     * Returns whether this entity can play the requested animation and clip now.
+     * Requires a live handle, a complete animated-sprite capability, a registered definition,
+     * ownership in the entity's animation asset IDs, and a binding in the entity's atlas,
+     * using the same validation as {@link #play(int, String)}.
+     *
+     * <p>A null clip selects the definition's authored default, not the entity's current clip.
+     * Blank or unknown clips and unknown IDs return false. Names match exactly, including case
+     * and surrounding whitespace. Unlike this method, {@link #hasClip(String)} rejects null
+     * and checks only the selected definition's clip.</p>
+     *
+     * <p>This query does not load resources, create components, change playback or mark dirty
+     * state. Definition, clip and atlas lookups use existing indexes; ownership checks visit
+     * only this entity's animation IDs. The result is valid only while that state is unchanged.
+     * Missing capabilities and stale handles return false, even though play is inert on them.</p>
+     */
+    boolean hasAnimation(int animationAssetId, String clipName);
+
+    /**
+     * Name-based equivalent of {@link #hasAnimation(int, String)}.
+     * Null, blank or unknown animation names return false. Animation and clip names use exact,
+     * case-sensitive registry matching without trimming; a null clip selects the authored default.
+     */
+    boolean hasAnimation(String animationName, String clipName);
+
+    /**
      * Returns the resolved animation/atlas frame index held by Runtime, or
      * {@code -1} when no frame has been resolved.
      */
@@ -69,6 +94,7 @@ public interface AnimationFacade {
 
     /**
      * Atomically selects an owned animation and starts one of its clips.
+     * A null clip selects the definition's authored default; blank clips are rejected.
      *
      * @throws IllegalArgumentException when the animation or clip is unknown, the animation is
      *                                  unavailable, or the animation is not owned by this entity; previous state remains unchanged
@@ -77,6 +103,7 @@ public interface AnimationFacade {
 
     /**
      * Atomically selects an owned animation and starts one of its clips.
+     * A null clip selects the definition's authored default; blank clips are rejected.
      *
      * @throws IllegalArgumentException when the animation or clip is unknown, the animation is
      *                                  unavailable, or the animation is not owned by this entity; previous state remains unchanged

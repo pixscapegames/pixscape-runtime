@@ -9,6 +9,7 @@ import com.badlogic.gdx.assets.AssetManager;
 import com.badlogic.gdx.assets.loaders.FileHandleResolver;
 import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.graphics.OrthographicCamera;
+import com.badlogic.gdx.graphics.Texture;
 import com.badlogic.gdx.graphics.g2d.TextureAtlas;
 import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.utils.Array;
@@ -159,6 +160,57 @@ public final class PixscapeEngine {
 
     interface AssetManagerFactory {
         AssetManager create(FileHandleResolver resolver);
+    }
+
+    /**
+     * Applies filtering once to the current scene's color atlas pages and its existing texture
+     * array, if any. Call on the Runtime/GL thread, outside batch submission, after
+     * {@link #loadScene(String)} returns or a progressive load reaches {@link SceneLoadPhase#READY}.
+     * Normal scene preparation has already published the pages and built the array; this method
+     * never creates a missing array or loads resources.
+     *
+     * <p>Both filters must be {@link Texture.TextureFilter#Nearest} or
+     * {@link Texture.TextureFilter#Linear}. Runtime arrays have no mipmaps, so all mipmap filters
+     * are rejected, even if an individual borrowed page has mipmaps. No mipmaps are generated.
+     * Arguments, scene availability and GL availability are checked before any texture changes.</p>
+     *
+     * <p>No preference is retained for later loads/rebuilds. Atlas publication currently reapplies
+     * Linear to the color pages, and new Runtime arrays also start with Linear. Normal maps, fonts
+     * and independent HUD textures are not targeted. Any consumers sharing the same color pages
+     * or array (including borrowed textures and array layer zero) see the change.</p>
+     *
+     * @return this engine
+     * @throws IllegalArgumentException if either filter is null or is not Nearest or Linear
+     * @throws IllegalStateException if no scene is ready, its atlas is absent, or GL is unavailable
+     */
+    public PixscapeEngine applyFilter(Texture.TextureFilter minFilter, Texture.TextureFilter magFilter) {
+        if ((minFilter != Texture.TextureFilter.Nearest && minFilter != Texture.TextureFilter.Linear)
+                || (magFilter != Texture.TextureFilter.Nearest && magFilter != Texture.TextureFilter.Linear)) {
+            throw new IllegalArgumentException("Atlas minFilter and magFilter must be Nearest or Linear; "
+                    + "null and mipmap filters are unsupported.");
+        }
+        if (!sceneLoaded || world == null || atlasRuntimeService == null) {
+            throw new IllegalStateException("No scene is ready. Load a scene before applying atlas filters.");
+        }
+        String tag = getCurrentSceneAtlasTag();
+        TextureAtlas atlas = atlasRuntimeService.getAtlas(tag);
+        if (atlas == null) {
+            throw new IllegalStateException("No color atlas is published for scene: " + tag);
+        }
+        AtlasRuntimeService.TextureArrayBundle bundle = atlasRuntimeService.bundle(tag);
+        if (Gdx.gl == null) {
+            throw new IllegalStateException("Atlas filtering requires the Runtime/GL thread with an active GL context.");
+        }
+
+        // Use the same region-derived pages as atlas publication and texture-array preparation.
+        Array<Texture> pages = AtlasRuntimeService.getPageTextures(atlas);
+        for (int i = 0; i < pages.size; i++) {
+            pages.get(i).setFilter(minFilter, magFilter);
+        }
+        if (bundle != null && bundle.textureArray != null) {
+            bundle.textureArray.setFilter(minFilter, magFilter);
+        }
+        return this;
     }
 
     /**

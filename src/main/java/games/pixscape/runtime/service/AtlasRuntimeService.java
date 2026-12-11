@@ -14,6 +14,7 @@ import com.badlogic.gdx.utils.*;
 import games.pixscape.runtime.render.InternalTextures;
 import games.pixscape.runtime.render.batch.GLCaps;
 
+import java.util.IdentityHashMap;
 
 /**
  * {@code SUPPORTED_EXPERT} scene-atlas publication, indexed lookup, and texture-array service.
@@ -321,6 +322,7 @@ public class AtlasRuntimeService {
      * Returns unique page textures from the atlas, preserving first region encounter order.
      * TextureAtlas regions use the atlas-data order, so this avoids the unspecified iteration
      * order of {@link TextureAtlas#getTextures()}.
+     * This explicit cold collection visits the regions once, with identity-based deduplication.
      *
      * @param atlas source atlas
      * @return unique texture pages referenced by the atlas
@@ -328,11 +330,12 @@ public class AtlasRuntimeService {
     public static Array<Texture> getPageTextures(TextureAtlas atlas) {
         Array<Texture> out = new Array<>();
         if (atlas == null) return out;
+        IdentityHashMap<Texture, Boolean> seen = new IdentityHashMap<>();
         Array<AtlasRegion> regions = atlas.getRegions();
         for (int i = 0, n = regions.size; i < n; i++) {
             AtlasRegion r = regions.get(i);
             Texture t = r.getTexture();
-            if (!out.contains(t, true)) {
+            if (seen.put(t, Boolean.TRUE) == null) {
                 out.add(t);
             }
         }
