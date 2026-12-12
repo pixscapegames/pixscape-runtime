@@ -3,6 +3,7 @@ package games.pixscape.runtime.particle;
 import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.graphics.g2d.TextureAtlas;
 import com.badlogic.gdx.utils.ObjectMap;
+import com.badlogic.gdx.utils.ObjectSet;
 import games.pixscape.runtime.service.AtlasRuntimeService;
 
 /**
@@ -87,6 +88,27 @@ public final class ParticleRuntimeAvailability {
     public void clear() {
         for (ParticleEffectPool pool : pools.values()) pool.clear();
         pools.clear();
+    }
+
+    /** Visits only prepared pools at an explicit atlas publication boundary, never per frame. */
+    public void rebindAtlas(String atlasTag, ObjectSet<String> requiredPaths) {
+        TextureAtlas atlas = atlasRuntimeService.getAtlas(atlasTag);
+        if (atlas == null) {
+            return;
+        }
+        String prefix = requireText(atlasTag, "atlasTag") + "|";
+        ObjectMap.Entries<String, ParticleEffectPool> entries = pools.entries();
+        while (entries.hasNext()) {
+            ObjectMap.Entry<String, ParticleEffectPool> entry = entries.next();
+            if (entry.key.startsWith(prefix)) {
+                if (requiredPaths.contains(entry.key.substring(prefix.length()))) {
+                    entry.value.rebindAtlas(atlas);
+                } else {
+                    entry.value.clear();
+                    entries.remove();
+                }
+            }
+        }
     }
 
     private ParticleEffectPool pool(String atlasTag, String effectPath, int initialInstances) {

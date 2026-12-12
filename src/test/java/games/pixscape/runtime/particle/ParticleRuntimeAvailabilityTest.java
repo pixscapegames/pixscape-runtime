@@ -16,6 +16,40 @@ import java.lang.reflect.Proxy;
 import java.net.URL;
 
 public class ParticleRuntimeAvailabilityTest {
+    @Test
+    public void atlasReplacementRebindsRetainedPoolWithoutParsingOrRecreatingEffects() throws Exception {
+        FileHandle file = fixture("libgdx-standard.p");
+        AtlasRuntimeService atlases = new AtlasRuntimeService();
+        TextureAtlas first = atlasWithRegion("smoke");
+        TextureAtlas next = atlasWithRegion("smoke");
+        atlases.loadBorrowed("main", first);
+        atlases.loadBorrowed("other", first);
+        ParticleRuntimeAvailability availability = new ParticleRuntimeAvailability(atlases, file.parent());
+        availability.prepare("main", file.name(), 2);
+        availability.prepare("other", file.name(), 1);
+        ParticleEffectPool.PooledEffect dormant = availability.obtain("main", file.name());
+        dormant.free();
+        int constructions = availability.effectConstructionCount();
+        int parses = availability.fileParseCount();
+        atlases.loadBorrowed("main", next);
+        availability.rebindAtlas("main", com.badlogic.gdx.utils.ObjectSet.with(file.name()));
+        ParticleEffectPool.PooledEffect rebound = availability.obtain("main", file.name());
+        Assert.assertSame(dormant, rebound);
+        Assert.assertSame(next.findRegion("smoke").getTexture(), rebound.getEmitters().first().getSprites().first().getTexture());
+        Assert.assertSame(first.findRegion("smoke").getTexture(),
+                availability.obtain("other", file.name()).getEmitters().first().getSprites().first().getTexture());
+        Assert.assertEquals(constructions, availability.effectConstructionCount());
+        Assert.assertEquals(parses, availability.fileParseCount());
+        Assert.assertEquals(2, availability.poolConstructionCount());
+        rebound.free();
+        // A removed dependency must not try to resolve a region absent from the next atlas.
+        atlases.loadBorrowed("main", new TextureAtlas());
+        availability.rebindAtlas("main", new com.badlogic.gdx.utils.ObjectSet<>());
+        Assert.assertFalse(availability.isPrepared("main", file.name()));
+        Assert.assertTrue(availability.isPrepared("other", file.name()));
+        availability.clear();
+    }
+
     private GL20 previousGl;
 
     @Rule

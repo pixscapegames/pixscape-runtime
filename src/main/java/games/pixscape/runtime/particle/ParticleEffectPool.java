@@ -18,6 +18,7 @@ package games.pixscape.runtime.particle;
 
 import com.badlogic.gdx.utils.Array;
 import com.badlogic.gdx.utils.Pool;
+import com.badlogic.gdx.graphics.g2d.TextureAtlas;
 
 /*
  * Derived from libGDX ParticleEffectPool and modified by Pixscape only for
@@ -43,6 +44,25 @@ public class ParticleEffectPool extends Pool<ParticleEffectPool.PooledEffect> {
         PooledEffect pooledEffect = new PooledEffect(effect);
         pooledEffect.start();
         return pooledEffect;
+    }
+
+    /** Cold atlas publication: update the template and dormant instances, retaining storage. */
+    public void rebindAtlas(TextureAtlas atlas) {
+        effect.loadEmitterImages(atlas);
+        Array<PooledEffect> dormant = new Array<PooledEffect>(getFree());
+        while (getFree() > 0) {
+            dormant.add(obtain());
+        }
+        try {
+            for (int i = 0; i < dormant.size; i++) {
+                dormant.get(i).loadEmitterImages(atlas);
+            }
+        } finally {
+            // Reverse order preserves the pool's reuse order.
+            for (int i = dormant.size - 1; i >= 0; i--) {
+                free(dormant.get(i));
+            }
+        }
     }
 
     public void free(PooledEffect effect) {

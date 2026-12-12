@@ -18,6 +18,7 @@ import com.badlogic.gdx.utils.IntIntMap;
 import com.badlogic.gdx.utils.IntMap;
 import com.badlogic.gdx.utils.IntSet;
 import com.badlogic.gdx.utils.ObjectIntMap;
+import com.badlogic.gdx.utils.ObjectSet;
 import games.pixscape.runtime.component.*;
 import games.pixscape.runtime.particle.*;
 import games.pixscape.runtime.particle.ParticleEmitter.Particle;
@@ -438,6 +439,56 @@ public final class RenderParticleSyncSystem extends BaseSystem implements Profil
         effectAtlasTags.clear();
         appliedLooping.clear();
         particleAvailability.clear();
+        lastTex = null;
+        lastTexHandle = 0;
+    }
+
+    /**
+     * INTERNAL authoring publication boundary. Rebinds pools and existing effects without
+     * restarting emitters, advancing simulation, or changing their live particle storage.
+     */
+    public void rebindAtlas(String atlasTag, Array<String> declaredEffectPaths) {
+        if (atlasRuntimeService.getAtlas(atlasTag) == null) {
+            return;
+        }
+        ObjectSet<String> required = new ObjectSet<String>();
+        IntBag entities = subscription.getEntities();
+        for (int i = 0; i < entities.size(); i++) {
+            ParticleEmitterComponent emitter = mEmitter.get(entities.get(i));
+            if (atlasTag.equals(emitter.atlasTag) && emitter.effectPath != null && !emitter.effectPath.isEmpty()) {
+                required.add(ParticleEffectPath.normalize(emitter.effectPath));
+            }
+        }
+        if (declaredEffectPaths != null) {
+            for (String path : declaredEffectPaths) {
+                required.add(ParticleEffectPath.normalize(path));
+            }
+        }
+        particleAvailability.rebindAtlas(atlasTag, required);
+        for (IntMap.Entry<ParticleEffectPool.PooledEffect> entry : effects) {
+            if (atlasTag.equals(effectAtlasTags.get(entry.key))) {
+                entry.value.loadEmitterImages(atlasRuntimeService.getAtlas(atlasTag));
+            }
+        }
+        lastTex = null;
+        lastTexHandle = 0;
+    }
+
+    /** INTERNAL authoring boundary: transfers a live standalone preview without restarting it. */
+    public void adoptAtlasEffect(int entityId, ParticleEffectPool.PooledEffect effect) {
+        ParticleEmitterComponent emitter = mEmitter.getSafe(entityId, null);
+        if (emitter == null || effect == null) {
+            throw new IllegalArgumentException("A live particle emitter and effect are required.");
+        }
+        requirePrepared(emitter.atlasTag, emitter.effectPath);
+        effect.loadEmitterImages(atlasRuntimeService.getAtlas(emitter.atlasTag));
+        ParticleEffectPool.PooledEffect previous = effects.put(entityId, effect);
+        if (previous != null && previous != effect) {
+            previous.free();
+        }
+        effectPaths.put(entityId, normalized(emitter.effectPath));
+        effectAtlasTags.put(entityId, normalized(emitter.atlasTag));
+        applyLooping(entityId, effect, emitter.looping);
         lastTex = null;
         lastTexHandle = 0;
     }
