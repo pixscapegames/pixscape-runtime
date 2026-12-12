@@ -33,6 +33,7 @@ public class ForwardLightingRenderer {
     private static final int MATERIAL_OFFSET = 12, NORMAL_UV_OFFSET = 16, NORMAL_BASIS_OFFSET = 19, CURVE_NORMAL_OFFSET = 23;
     private float[] data;
     private final float[] quad = new float[8];
+    private final NormalMapBasis basis = new NormalMapBasis();
     private boolean useNormalMaps = true, preparedNormalMaps = true;
     private int vertexStride = VERTEX_STRIDE, curveNormalOffset = CURVE_NORMAL_OFFSET;
     private final ForwardWorldTarget target = new ForwardWorldTarget();
@@ -352,29 +353,13 @@ public class ForwardLightingRenderer {
         quad[5] = q.sourceY(i, 2);
         quad[6] = q.x4[i];
         quad[7] = q.sourceY(i, 3);
-        float ex = 1, ey = 0, ux = 0, uy = 1;
-        if (normal != null) {
-            float ax = (quad[6] - quad[0]) / normal.colorWidth, ay = (quad[7] - quad[1]) / normal.colorWidth, bx = (quad[2] - quad[0]) / normal.colorHeight, by = (quad[3] - quad[1]) / normal.colorHeight;
-            float det = ax * by - ay * bx;
-            if (Math.abs(det) > .000001f) {
-                float scale = (float) Math.sqrt(bx * bx + by * by) / det;
-                ex = by * scale;
-                ey = -bx * scale;
-                ux = -ay * scale;
-                uy = ax * scale;
-            }
-        }
-        // Match actor normal sampling and tangent directions to the effective color UVs.
         boolean mirrorNormalX = s != null && s.actor && q.u1[i] > q.u2[i];
         boolean mirrorNormalY = s != null && s.actor && q.atlasTopV(i) > q.atlasBottomV(i);
-        if (mirrorNormalX) {
-            ex = -ex;
-            ey = -ey;
+        boolean groundMap = normal != null && s.groundReceiver;
+        if (normal != null) {
+            basis.set(normal, quad, groundMap, false, mirrorNormalX, mirrorNormalY);
         }
-        if (mirrorNormalY) {
-            ux = -ux;
-            uy = -uy;
-        }
+        int encodedSlot = groundMap ? NormalMapBasis.GROUND_OFFSET : normal == null ? -1 : 0;
         ForwardTopology topology = s == null ? ForwardTopology.NATIVE : s.forwardTopology;
         games.pixscape.runtime.render.TileCornerSplit.Piece piece = q.tilePiece[i];
         if (piece != null) topology = piece.topology;
@@ -414,6 +399,9 @@ public class ForwardLightingRenderer {
             data[out + MATERIAL_OFFSET + 2] = s != null && s.receiveLight && !ShaderRegistry.isUnlit(q.shader[i]) && source >= 0 && mode != 3 && mode != 4 ? 1 : -1;
             data[out + MATERIAL_OFFSET + 3] = s == null ? 0 : s.receiverLightingMode(source);
             if (preparedNormalMaps) {
+                if (groundMap && k == 3) {
+                    basis.set(normal, quad, true, true, mirrorNormalX, mirrorNormalY);
+                }
                 float pu = source < 0 ? u : immutable != null ? immutable[cached + 6] : pa * physical[source + 3] + pb * physical[source + 11] + pc * physical[source + 19], pv = source < 0 ? v : immutable != null ? immutable[cached + 7] : pa * physical[source + 4] + pb * physical[source + 12] + pc * physical[source + 20];
                 if (mirrorNormalX) {
                     pu = 1f - pu;
@@ -423,11 +411,11 @@ public class ForwardLightingRenderer {
                 }
                 data[out + NORMAL_UV_OFFSET] = normal == null ? 0 : normal.u0 + normal.ux * pu + normal.uy * pv;
                 data[out + NORMAL_UV_OFFSET + 1] = normal == null ? 0 : normal.v0 + normal.vx * pu + normal.vy * pv;
-                data[out + NORMAL_UV_OFFSET + 2] = normal == null ? -1 : 0;
-                data[out + NORMAL_BASIS_OFFSET] = ex;
-                data[out + NORMAL_BASIS_OFFSET + 1] = ey;
-                data[out + NORMAL_BASIS_OFFSET + 2] = ux;
-                data[out + NORMAL_BASIS_OFFSET + 3] = uy;
+                data[out + NORMAL_UV_OFFSET + 2] = encodedSlot;
+                data[out + NORMAL_BASIS_OFFSET] = basis.ux;
+                data[out + NORMAL_BASIS_OFFSET + 1] = basis.uy;
+                data[out + NORMAL_BASIS_OFFSET + 2] = basis.vx;
+                data[out + NORMAL_BASIS_OFFSET + 3] = basis.vy;
             }
             int csource = source / 8 * 3;
             for (int c = 0; c < 3; c++)

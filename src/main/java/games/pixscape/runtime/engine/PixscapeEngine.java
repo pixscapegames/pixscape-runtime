@@ -1714,7 +1714,7 @@ public final class PixscapeEngine {
     // Scene loading
     // ---------------------------------------------------------------------
 
-    private void constructScene(SceneAvailabilityPlan candidate) {
+    private void constructScene(SceneAvailabilityPlan candidate, SceneLoader loader) {
         if (candidate == null || !candidate.isComplete()) {
             throw new IllegalStateException("Scene file availability is not complete.");
         }
@@ -1727,9 +1727,7 @@ public final class PixscapeEngine {
         rebuildWorld(cfg, runtimeProjectDir, meta);
         retireActiveSceneAvailability();
 
-        FileHandle sceneFile = runtimeProjectDir.child(cfg.scenesDir)
-                .child(RuntimeFs.withExt(candidate.sceneTag(), RuntimeFs.EXT_JSON));
-        SceneLoader.loadScene(world, sceneFile, false, meta);
+        loader.loadInto(world, false);
         SceneLoadingInvocationStrategy invocation =
                 (SceneLoadingInvocationStrategy) world.getInvocationStrategy();
         invocation.synchronizeEntitySubscriptions();
@@ -2438,8 +2436,12 @@ public final class PixscapeEngine {
                         }
                         return;
                     case SCENE:
+                        FileHandle file = runtimeProjectDir.child(cfg.scenesDir)
+                                .child(RuntimeFs.withExt(candidate.sceneTag(), RuntimeFs.EXT_JSON));
+                        SceneLoader loader = new SceneLoader(file, cfg.getSceneMeta(candidate.sceneName()));
+                        candidate.stageGameObjects();
                         constructionStarted = true;
-                        constructScene(candidate);
+                        constructScene(candidate, loader);
                         phase = SceneLoadPhase.RUNTIME;
                         setProgress(0.70f);
                         return;

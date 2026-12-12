@@ -35,6 +35,11 @@ import java.nio.ByteBuffer;
 
 public class NormalMapGlSmokeTest {
     @Test
+    public void groundLightingAcrossIndependentImages() {
+        GroundLightingGlCheck.verify();
+    }
+
+    @Test
     public void spriteAxesAliasesAndGeometricFacesRenderIndependently() {
         final Throwable[] failure = {null};
         Lwjgl3ApplicationConfiguration cfg = new Lwjgl3ApplicationConfiguration();

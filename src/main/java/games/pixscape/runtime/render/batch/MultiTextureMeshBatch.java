@@ -57,6 +57,7 @@ public final class MultiTextureMeshBatch implements MetricsBatch {
     // texture unit management
     private final int maxUnitsUsed;                // min(maxUnitsHW, 16) â€” must match size of u_textures[]
     private final IntIntMap texToUnit = new IntIntMap(); // key: GL handle, val: unit index
+    private final String[] samplerNames;
     private final int[] unitHandle;                // GL handle currently bound per unit, otherwise -1
     private int unitsInUse = 0;
 
@@ -74,6 +75,10 @@ public final class MultiTextureMeshBatch implements MetricsBatch {
         int maxUnitsHW = Math.max(1, ib.get(0));
         this.maxUnitsUsed = Math.min(maxUnitsHW, 16); // shaders expose max 16 samplers
         this.unitHandle = new int[this.maxUnitsUsed];
+        samplerNames = new String[maxUnitsUsed];
+        for (int i = 0; i < maxUnitsUsed; i++) {
+            samplerNames[i] = "u_textures[" + i + "]";
+        }
         Arrays.fill(this.unitHandle, -1);
 
         // Mesh: a_position (2), a_texCoord0 (2), a_color (4), a_texIndex (1)
@@ -117,11 +122,7 @@ public final class MultiTextureMeshBatch implements MetricsBatch {
         Arrays.fill(unitHandle, -1);
 
         if (shader != null) {
-            shader.bind();
-            shader.setUniformMatrix("u_projTrans", this.combined);
-            for (int i = 0; i < maxUnitsUsed; i++) {
-                shader.setUniformi("u_textures[" + i + "]", i);
-            }
+            bindShader();
         }
 
         Gdx.gl.glActiveTexture(GL20.GL_TEXTURE0);
@@ -160,14 +161,20 @@ public final class MultiTextureMeshBatch implements MetricsBatch {
 
         shader = newShader;
         if (shader != null) {
-            shader.bind();
-            shader.setUniformMatrix("u_projTrans", combined);
-            for (int i = 0; i < maxUnitsUsed; i++) {
-                shader.setUniformi("u_textures[" + i + "]", i);
+            bindShader();
+            if (stats != null) {
+                stats.shaderSwitches++;
             }
-            if (stats != null) stats.shaderSwitches++;
         }
         Gdx.gl.glActiveTexture(GL20.GL_TEXTURE0);
+    }
+
+    private void bindShader() {
+        shader.bind();
+        shader.setUniformMatrix("u_projTrans", combined);
+        for (int i = 0; i < maxUnitsUsed; i++) {
+            shader.setUniformi(samplerNames[i], i);
+        }
     }
 
     @Override

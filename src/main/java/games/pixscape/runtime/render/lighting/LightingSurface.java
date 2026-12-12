@@ -20,6 +20,8 @@ public final class LightingSurface {
      * Derived provenance: ordinary ECS image supports are actors; Tiled/compiled map supports are decor.
      */
     public boolean actor;
+    /** Native Ground quads keep actor UV provenance but receive light like a flat Tiled support. */
+    public boolean groundReceiver;
     /**
      * Prepared only for ordinary image actors; independent of the receiver vertices/normals.
      */
@@ -83,6 +85,9 @@ public final class LightingSurface {
     public float receiverLightingMode(int offset) {
         if (sourceReceiver != null) return sourceReceiver.receiverLightingMode(sourceTriangleOffsets[offset / 24]);
         if (offset >= 0 && receiverSpriteShading != null && receiverSpriteShading[offset / 24]) return -2f;
+        if (groundReceiver) {
+            return 0f;
+        }
         return twoSided ? 1f : actor ? -1f : 0f;
     }
 

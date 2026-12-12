@@ -8,6 +8,7 @@ import com.badlogic.gdx.utils.ObjectMap;
 import com.badlogic.gdx.utils.ObjectSet;
 import games.pixscape.runtime.configuration.RuntimeConfig;
 import games.pixscape.runtime.gameobject.GameObjectAssetId;
+import games.pixscape.runtime.gameobject.GameObjectAssetLoader;
 import games.pixscape.runtime.gameobject.GameObjectRuntimeFragmentSpawner;
 import games.pixscape.runtime.gameobject.GameObjectRuntimeFragmentSpawner.PreparedGameObject;
 import games.pixscape.runtime.helper.RuntimeFs;
@@ -48,8 +49,22 @@ public final class SceneAvailabilityPlan {
     private HudResources hudResources;
     private boolean hudPrepared;
     private final ObjectMap<String, PreparedGameObject> gameObjects = new ObjectMap<>();
+    private Array<GameObjectAssetLoader.Source> definitions;
     private boolean gameObjectsPrepared;
     private GameObjectRuntimeFragmentSpawner gameObjectSpawner;
+
+    /** Snapshot declared files before retiring the active World. Atlas bindings still wait for RUNTIME. */
+    public void stageGameObjects() {
+        requireActive();
+        if (gameObjectsPrepared || definitions != null) {
+            return;
+        }
+        Array<GameObjectAssetLoader.Source> sources = new Array<>(gameObjectPaths.size);
+        for (int i = 0; i < gameObjectPaths.size; i++) {
+            sources.add(new GameObjectAssetLoader.Source(availability.file(gameObjectPaths.get(i))));
+        }
+        definitions = sources;
+    }
 
     /**
      * Called after atlas publication and before READY. This plan owns the models until release.
@@ -58,12 +73,14 @@ public final class SceneAvailabilityPlan {
         requireActive();
         if (!isComplete()) throw new IllegalStateException("Scene files are not available: " + sceneName);
         if (gameObjectsPrepared) return;
+        stageGameObjects();
         ObjectMap<String, PreparedGameObject> candidates = new ObjectMap<>();
         for (int i = 0; i < gameObjectPaths.size; i++) {
             FileHandle file = availability.file(gameObjectPaths.get(i));
             String id = GameObjectAssetId.normalize(file.name());
-            candidates.put(id, spawner.prepare(file, id));
+            candidates.put(id, spawner.bindDefinition(definitions.get(i), id));
         }
+        definitions = null;
         gameObjects.putAll(candidates);
         gameObjectSpawner = spawner;
         gameObjectsPrepared = true;
@@ -239,6 +256,7 @@ public final class SceneAvailabilityPlan {
     public void release() {
         if (released) return;
         released = true;
+        definitions = null;
         gameObjects.clear();
         gameObjectsPrepared = false;
         gameObjectSpawner = null;

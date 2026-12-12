@@ -3,6 +3,7 @@ package games.pixscape.runtime.gameobject;
 import com.artemis.Aspect;
 import com.artemis.World;
 import com.artemis.WorldConfigurationBuilder;
+import games.pixscape.runtime.component.spatial.SpatialFootprintComponent;
 import games.pixscape.runtime.component.*;
 import games.pixscape.runtime.component.light.ConeLightComponent;
 import games.pixscape.runtime.component.light.PointLightComponent;
@@ -22,6 +23,45 @@ import org.junit.Assert;
 import org.junit.Test;
 
 public class GameObjectHierarchySpawnTest {
+    @Test
+    public void incompatibleFragmentCannotConsumeIdentitiesOrPublishMembership() {
+        World world = new World(new WorldConfigurationBuilder().with(new DirtyTrackerSystem(64)).build());
+        var identities = new IdentityRegistry();
+        var meta = new SceneMetaRuntime();
+        meta.nextEntityStableId = 50;
+        identities.bind(world, meta);
+        try {
+            var spawner = new GameObjectRuntimeFragmentSpawner(identities, meta, new AtlasRuntimeService());
+            var active = spawner.spawnAsset(world, hierarchy(), "old", 0, 0);
+            world.process();
+            int root = active.createdEntityIds().get(0);
+            int stable = world.getMapper(PixscapeIdentityComponent.class).get(root).stableId;
+            int next = meta.nextEntityStableId;
+            var all = world.getAspectSubscriptionManager().get(Aspect.all()).getEntities();
+            int count = all.size();
+            var fragment = GameObjectRuntimeFragment.fromAsset(hierarchy(), "ring");
+            fragment.entities.first().spatialFootprint = new SpatialFootprintComponent();
+            var lighting = fragment.entities.peek().surfaceLighting = new SurfaceLightingComponent();
+            lighting.surface = SurfaceLightingComponent.Surface.GROUND;
+            var failure = Assert.assertThrows(IllegalArgumentException.class, () -> spawner.spawn(world, fragment, 0, 0));
+            Assert.assertTrue(failure.getMessage(), failure.getMessage().contains("Cannot spawn Game Object 'ring'"));
+            Assert.assertTrue(failure.getMessage(), failure.getMessage().contains("inherited footprint, sourceEntityId 100"));
+            world.process();
+            Assert.assertEquals(next, meta.nextEntityStableId);
+            Assert.assertEquals(root, identities.findByStableId(stable));
+            Assert.assertEquals(-1, identities.findByStableId(next));
+            Assert.assertEquals(count, all.size());
+            Assert.assertEquals(0, world.getAspectSubscriptionManager().get(
+                    Aspect.all(SpatialFootprintComponent.class)).getEntities().size());
+            Assert.assertEquals(SurfaceLightingComponent.Surface.GROUND, lighting.surface);
+            fragment.entities.first().spatialFootprint = null;
+            Assert.assertEquals(4, spawner.spawn(world, fragment, 0, 0).createdEntityIds().size());
+        } finally {
+            identities.bind(null, null);
+            world.dispose();
+        }
+    }
+
     @Test
     public void incompleteSpatialVisualRejectsBeforePrepareOrSpawnAllocatesAnything() throws Exception {
         World world = new World(new WorldConfigurationBuilder().build());
@@ -52,6 +92,39 @@ public class GameObjectHierarchySpawnTest {
             Assert.assertEquals(0, world.getAspectSubscriptionManager().get(Aspect.all()).getEntities().size());
         } finally {
             file.delete();
+            identities.bind(null, null);
+            world.dispose();
+        }
+    }
+
+    @Test
+    public void groundSurvivesGameObjectSerializationAndIndependentFragmentMaterialization() {
+        GameObjectAsset asset = hierarchy();
+        SurfaceLightingComponent source = new SurfaceLightingComponent();
+        source.surface = SurfaceLightingComponent.Surface.GROUND;
+        source.altitude = -13.625f;
+        source.receiveLight = false;
+        source.anchorV = .25f;
+        asset.entities.get(1).surfaceLighting = source;
+        GameObjectAssetLoader loader = new GameObjectAssetLoader();
+        GameObjectAsset loaded = loader.fromJson(loader.toJson(asset));
+        GameObjectRuntimeFragment fragment = GameObjectRuntimeFragment.fromAsset(loaded, "ground.gameobject");
+        World world = new World(new WorldConfigurationBuilder().with(new DirtyTrackerSystem(64)).build());
+        IdentityRegistry identities = new IdentityRegistry();
+        try {
+            GameObjectRuntimeFragmentSpawner spawner = new GameObjectRuntimeFragmentSpawner(
+                    identities, new SceneMetaRuntime(), new AtlasRuntimeService());
+            SpawnResult result = spawner.spawn(world, fragment, 0, 0);
+            world.process();
+            SurfaceLightingComponent actual = world.getMapper(SurfaceLightingComponent.class)
+                    .get(result.createdEntityIds().get(1));
+            Assert.assertEquals(source.surface, actual.surface);
+            Assert.assertEquals(source.altitude, actual.altitude, 0);
+            Assert.assertFalse(actual.receiveLight);
+            Assert.assertEquals(source.anchorV, actual.anchorV, 0);
+            actual.surface = SurfaceLightingComponent.Surface.SPRITE;
+            Assert.assertEquals(source.surface, fragment.entities.get(1).surfaceLighting.surface);
+        } finally {
             identities.bind(null, null);
             world.dispose();
         }

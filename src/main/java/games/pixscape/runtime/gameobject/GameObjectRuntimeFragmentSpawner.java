@@ -66,7 +66,14 @@ public final class GameObjectRuntimeFragmentSpawner {
     public SpawnResult spawnAsset(
             World world, GameObjectAsset asset, String sourceAssetId,
             float rootWorldX, float rootWorldY) {
-        new GameObjectAssetLoader().validate(asset, null);
+        try {
+            new GameObjectAssetLoader().validate(asset, null);
+        } catch (IllegalArgumentException ex) {
+            if (sourceAssetId == null || sourceAssetId.isEmpty()) {
+                throw ex;
+            }
+            throw new IllegalArgumentException("Cannot spawn Game Object '" + sourceAssetId + "': " + ex.getMessage(), ex);
+        }
         return spawnPrepared(world, prepareValidated(asset, sourceAssetId), rootWorldX, rootWorldY);
     }
 
@@ -75,6 +82,10 @@ public final class GameObjectRuntimeFragmentSpawner {
      */
     public PreparedGameObject prepare(FileHandle file, String sourceAssetId) {
         return prepareValidated(new GameObjectAssetLoader().load(file), sourceAssetId);
+    }
+
+    public PreparedGameObject bindDefinition(GameObjectAssetLoader.Source source, String sourceAssetId) {
+        return prepareValidated(source.validated(), sourceAssetId);
     }
 
     private PreparedGameObject prepareValidated(GameObjectAsset asset, String sourceAssetId) {
@@ -529,17 +540,7 @@ public final class GameObjectRuntimeFragmentSpawner {
             repeat.repeatY = data.repeat.repeatY;
         }
         if (data.surfaceLighting != null) {
-            games.pixscape.runtime.component.SurfaceLightingComponent source = data.surfaceLighting;
-            games.pixscape.runtime.component.SurfaceLightingComponent target = world.getMapper(games.pixscape.runtime.component.SurfaceLightingComponent.class).create(entityId);
-            target.receiveLight = source.receiveLight;
-            target.shadowCaster = source.shadowCaster;
-            target.altitude = source.altitude;
-            target.anchorU = source.anchorU;
-            target.anchorV = source.anchorV;
-            target.directionX = source.directionX;
-            target.directionY = source.directionY;
-            target.alphaThreshold = source.alphaThreshold;
-            target.description = source.description == null ? null : source.description.copy();
+            world.getMapper(SurfaceLightingComponent.class).create(entityId).set(data.surfaceLighting);
         }
         if (data.pointLight != null) {
             PointLightComponent light = world.getMapper(PointLightComponent.class).create(entityId);

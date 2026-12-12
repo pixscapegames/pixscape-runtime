@@ -63,6 +63,11 @@ public final class GameObjectCompositionState {
         return entity >= 0 && entity < entityCapacity ? spatialOwner[entity] : -1;
     }
 
+    /** Structural rule for both authored graphs and runtime publication. IDs may be asset-local. */
+    public static int resolveSpatialOwner(int entity, boolean ownFootprint, int inheritedOwner) {
+        return ownFootprint ? entity : inheritedOwner;
+    }
+
     public void clearEntity(int entity) {
         if (entity < 0 || entity >= entityCapacity) {
             return;

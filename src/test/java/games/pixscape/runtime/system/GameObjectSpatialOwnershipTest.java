@@ -3,6 +3,11 @@ package games.pixscape.runtime.system;
 import com.artemis.World;
 import com.artemis.WorldConfigurationBuilder;
 import com.artemis.utils.IntBag;
+import games.pixscape.runtime.component.SurfaceLightingComponent;
+import games.pixscape.runtime.component.TextureRegionComponent;
+import games.pixscape.runtime.component.VisibilityComponent;
+import games.pixscape.runtime.component.spatial.SpatialRepresentationComponent;
+import games.pixscape.runtime.hierarchy.GameObjectHierarchyMutation;
 import games.pixscape.runtime.component.EntityIndexComponent;
 import games.pixscape.runtime.component.GameObjectComponent;
 import games.pixscape.runtime.component.GameObjectMemberComponent;
@@ -16,6 +21,89 @@ import org.junit.Assert;
 import org.junit.Test;
 
 public class GameObjectSpatialOwnershipTest {
+    @Test
+    public void reparentChecksAllGroundDescendantsBeforePromotionOrPoseWrites() {
+        try (Fixture f = new Fixture()) {
+            int ordinary = f.node(1, 0);
+            int subtree = f.node(2, 1);
+            int owner = f.node(3, 0);
+            int destination = f.node(4, 3);
+            int other = f.node(5, 0);
+            f.node(6, 2);
+            f.world.getMapper(GameObjectComponent.class).remove(destination);
+            f.world.getMapper(SpatialFootprintComponent.class).create(owner);
+            f.world.getMapper(PixscapeIdentityComponent.class).get(owner).name = "Player";
+            var surfaces = f.world.getMapper(SurfaceLightingComponent.class);
+            var poses = f.world.getMapper(TransformComponent.class);
+            poses.get(ordinary).x = 30;
+            poses.get(subtree).x = 7;
+            poses.get(destination).x = -10;
+            poses.get(other).x = 5;
+            int[] visuals = {f.node(7, 2), f.node(8, 6), f.node(9, 6)};
+            for (int visual : visuals) {
+                f.world.getMapper(VisibilityComponent.class).create(visual).visible = false;
+                f.world.getMapper(TextureRegionComponent.class).create(visual);
+                surfaces.create(visual).surface = SurfaceLightingComponent.Surface.GROUND;
+            }
+            f.process();
+            int rebuilds = f.hierarchy.rebuildCount();
+            var topology = f.hierarchy.topology();
+            int first = topology.firstChildEntityId[ordinary];
+            var membership = f.world.getMapper(GameObjectMemberComponent.class).get(subtree);
+            for (int operation = 0; operation < 2; operation++) {
+                Runnable mutation = operation == 0
+                        ? () -> GameObjectHierarchyMutation.reparent(f.world, subtree, destination)
+                        : () -> GameObjectHierarchyMutation.applyPreparedLocalPose(f.world, subtree, 4, new TransformComponent());
+                String error = Assert.assertThrows(IllegalArgumentException.class, mutation::run).getMessage();
+                Assert.assertTrue(error, error.contains("inherited footprint") && error.contains("Player"));
+                Assert.assertEquals(ordinary, topology.parentEntityId[subtree]);
+                Assert.assertEquals(first, topology.firstChildEntityId[ordinary]);
+                Assert.assertEquals(-1, topology.firstChildEntityId[destination]);
+                Assert.assertEquals(1, membership.parentStableId);
+                Assert.assertFalse(f.world.getMapper(GameObjectComponent.class).has(destination));
+                Assert.assertEquals(7, poses.get(subtree).x, 0);
+                Assert.assertEquals(-10, poses.get(destination).x, 0);
+                Assert.assertEquals(37, f.hierarchy.worldTransforms().x[subtree], 0);
+                Assert.assertEquals(rebuilds, f.hierarchy.rebuildCount());
+                Assert.assertEquals(owner, f.composition.spatialOwner(destination));
+                for (int i = 0; i < visuals.length; i++) {
+                    int id = visuals[i];
+                    Assert.assertTrue(error, error.contains("stableId=" + (i + 7)));
+                    Assert.assertEquals(id, f.identities.findByStableId(i + 7));
+                    Assert.assertEquals(-1, f.composition.spatialOwner(id));
+                    Assert.assertFalse(f.world.getMapper(SpatialRepresentationComponent.class).has(id));
+                    Assert.assertEquals(SurfaceLightingComponent.Surface.GROUND, surfaces.get(id).surface);
+                }
+            }
+            GameObjectHierarchyMutation.reparent(f.world, subtree, other);
+            Assert.assertEquals(32, poses.get(subtree).x, 0);
+            Assert.assertEquals(other, topology.parentEntityId[subtree]);
+            GameObjectHierarchyMutation.reparent(f.world, subtree, -1);
+            Assert.assertEquals(37, poses.get(subtree).x, 0);
+            Assert.assertFalse(f.world.getMapper(GameObjectMemberComponent.class).has(subtree));
+            Assert.assertEquals(-1, f.composition.spatialOwner(visuals[2]));
+        }
+    }
+
+    @Test
+    public void unaffectedFootprintBranchesAndOutsideSiblingsAreSkipped() {
+        try (Fixture f = new Fixture()) {
+            int owner = f.node(1, 0);
+            int moved = f.node(2, 0);
+            int nested = f.node(3, 2);
+            int nestedChild = f.node(4, 3);
+            int sibling = f.node(5, 0);
+            f.world.getMapper(SpatialFootprintComponent.class).create(owner);
+            f.world.getMapper(SpatialFootprintComponent.class).create(nested);
+            f.world.getMapper(SurfaceLightingComponent.class).create(sibling).surface = SurfaceLightingComponent.Surface.GROUND;
+            f.process();
+            GameObjectHierarchyMutation.reparent(f.world, moved, owner);
+            Assert.assertEquals(owner, f.composition.spatialOwner(moved));
+            Assert.assertEquals(nested, f.composition.spatialOwner(nestedChild));
+            Assert.assertEquals(-1, f.composition.spatialOwner(sibling));
+        }
+    }
+
     @Test
     public void nearestOwnerCrossesEmptyAndPhysicalNodesAndSurvivesRemoval() {
         try (Fixture f = new Fixture()) {

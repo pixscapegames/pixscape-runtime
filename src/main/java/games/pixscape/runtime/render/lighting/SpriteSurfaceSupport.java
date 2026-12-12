@@ -1,7 +1,7 @@
 package games.pixscape.runtime.render.lighting;
 
 /**
- * Existing anchored sprite-sheet geometry, independent of normal-map resources.
+ * Physical geometry of native image quads, independent of normal-map resources.
  */
 public final class SpriteSurfaceSupport {
     private SpriteSurfaceSupport() {
@@ -24,6 +24,16 @@ public final class SpriteSurfaceSupport {
             int c = corner(i), o = i * 8;
             float t = (q[c * 2] - sx) / den, px = x + dx * t, py = y + dy * t;
             write(vertices, o, px, py, q[c * 2 + 1] - (px + py) * .5f, c, nx, ny, 0);
+        }
+    }
+
+    /** Invert each pre-display corner at the shared absolute altitude, including a deformed TR. */
+    public static void ground(float[] vertices, float[] q, float altitude) {
+        for (int i = 0; i < 6; i++) {
+            int c = corner(i);
+            float sx = q[c * 2], sy = q[c * 2 + 1];
+            write(vertices, i * 8, LightingCoordinates.worldX(sx, sy, altitude),
+                    LightingCoordinates.worldY(sx, sy, altitude), altitude, c, 0, 0, 1);
         }
     }
 

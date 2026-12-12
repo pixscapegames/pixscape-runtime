@@ -43,6 +43,7 @@ final class LightingBatch {
     int uploads;
     private final int[] normalHandles = new int[4], boundNormals = new int[4];
     private int normalTextures;
+    private final NormalMapBasis basis = new NormalMapBasis();
     private boolean mapped;
     private final Mesh mesh;
     private Mesh mappedMesh;
@@ -302,33 +303,13 @@ final class LightingBatch {
                 normalHandles[normalTextures++] = normal.textureHandle;
             }
         }
-        float ex = 1, ey = 0, ux = 0, uy = 1;
-        if (normalSlot >= 0 && quad != null) {
-            float ax = (quad[6] - quad[0]) / normal.colorWidth, ay = (quad[7] - quad[1]) / normal.colorWidth;
-            float bx = (quad[2] - quad[0]) / normal.colorHeight, by = (quad[3] - quad[1]) / normal.colorHeight;
-            float determinant = ax * by - ay * bx, depthScale = (float) Math.sqrt(bx * bx + by * by);
-            // Normal covectors use the inverse transpose of the whole image transform.
-            // Image-up sets depth scale, matching LocalSurface transforms; uniform scale cancels.
-            if (Math.abs(determinant) > .000001f) {
-                float scale = depthScale / determinant;
-                ex = by * scale;
-                ey = -bx * scale;
-                ux = -ay * scale;
-                uy = ax * scale;
-            }
-        }
-        // Actor UV mirrors affect both the sampled normal and its tangent basis.
-        // Tiled retains its existing geometry/binding orientation.
         boolean mirrorNormalX = surface.actor && u1 > u2;
         boolean mirrorNormalY = surface.actor && v1 > v2;
-        if (mirrorNormalX) {
-            ex = -ex;
-            ey = -ey;
+        boolean groundMap = normalSlot >= 0 && quad != null && surface.groundReceiver;
+        if (normalSlot >= 0 && quad != null) {
+            basis.set(normal, quad, groundMap, false, mirrorNormalX, mirrorNormalY);
         }
-        if (mirrorNormalY) {
-            ux = -ux;
-            uy = -uy;
-        }
+        int encodedSlot = groundMap ? NormalMapBasis.GROUND_OFFSET + normalSlot : normalSlot;
         int packed = NumberUtils.floatToIntColor(color);
         float r = (packed & 255) / 255f, g = ((packed >>> 8) & 255) / 255f, b = ((packed >>> 16) & 255) / 255f, a = ((packed >>> 24) & 255) / 255f;
         float[] source = shadow && surface.shadowVertices != null ? surface.shadowVertices : !shadow && surface.receiverVertices != null ? surface.receiverVertices : surface.vertices;
@@ -385,15 +366,18 @@ final class LightingBatch {
             data[o + 3] = u1 + u * (u2 - u1);
             data[o + 4] = v2 + v * (v1 - v2);
             if (mapped) {
+                if (groundMap && i == 24) {
+                    basis.set(normal, quad, true, true, mirrorNormalX, mirrorNormalY);
+                }
                 float nu = mirrorNormalX ? 1f - u : u;
                 float nv = mirrorNormalY ? 1f - v : v;
                 data[o + 18] = normalSlot < 0 ? 0 : normal.u0 + normal.ux * nu + normal.uy * nv;
                 data[o + 19] = normalSlot < 0 ? 0 : normal.v0 + normal.vx * nu + normal.vy * nv;
-                data[o + 20] = normalSlot;
-                data[o + 21] = ex;
-                data[o + 22] = ey;
-                data[o + 23] = ux;
-                data[o + 24] = uy;
+                data[o + 20] = encodedSlot;
+                data[o + 21] = basis.ux;
+                data[o + 22] = basis.uy;
+                data[o + 23] = basis.vx;
+                data[o + 24] = basis.vy;
             }
             if (htmlVertexCopies) {
                 data[o + 5] = source[i + 5];

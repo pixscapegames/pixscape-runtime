@@ -11,7 +11,8 @@ public final class LightingShaderSources {
     private static final String FORWARD_COLOR_SAMPLE = "texture(u_array,vec3(uv,flags.x))";
 
     /**
-     * Sprite normal-map sample transformed into lighting space.
+     * NormalMapBasis encodes the horizontal frame in the high bank of the flat slot.
+     * Source +V is image-up. Atlas rotation only affects UVs, not the sampled channels.
      */
     static final String NORMAL_SAMPLE =
             "in vec2 normalUV;"
@@ -21,12 +22,17 @@ public final class LightingShaderSources {
                     + "vec3 lightingNormal(vec3 geometric){"
                     + "if(normalSlot<-.5)return geometric;"
                     + "vec3 s;"
-                    + "if(normalSlot<.5)s=texture(u_normal0,normalUV).rgb;"
-                    + "else if(normalSlot<1.5)s=texture(u_normal1,normalUV).rgb;"
-                    + "else if(normalSlot<2.5)s=texture(u_normal2,normalUV).rgb;"
+                    + "bool ground=normalSlot>=4.;"
+                    + "float slot=ground?normalSlot-4.:normalSlot;"
+                    + "if(slot<.5)s=texture(u_normal0,normalUV).rgb;"
+                    + "else if(slot<1.5)s=texture(u_normal1,normalUV).rgb;"
+                    + "else if(slot<2.5)s=texture(u_normal2,normalUV).rgb;"
                     + "else s=texture(u_normal3,normalUV).rgb;"
-                    + "s=normalize(s*2.-1.);"
+                    + "s=s*2.-1.;"
+                    + "if(ground&&dot(s,s)==0.)return geometric;"
+                    + "s=normalize(s);"
                     + "vec2 xy=normalBasis.xy*s.x+normalBasis.zw*s.y;"
+                    + "if(ground)return normalize(vec3(.7071067812*(xy.x+xy.y),.7071067812*(xy.y-xy.x),s.z));"
                     + "return normalize(xy.x*vec3(.7071067812,-.7071067812,0)+xy.y*vec3(.4082482905,.4082482905,.8164965809)+s.z*vec3(-.5773502692,-.5773502692,.5773502692));"
                     + "}";
 
@@ -144,7 +150,7 @@ public final class LightingShaderSources {
     private static final String DIRECT_LIGHT_CONE_ATTENUATION_HORIZON =
             "float cone=1.;"
                     + "if(u_cone.x>.5){"
-                    + "float angle=dot(normalize(delta),u_direction);"
+                    + "float angle=distance>0.?dot(normalize(delta),u_direction):0.;"
                     + "cone=u_cone.z<=u_cone.y+.00001?step(u_cone.y,angle):smoothstep(u_cone.y,u_cone.z,angle);"
                     + "}"
                     + "value=pow(max(0.,1.-distance/u_range),max(.001,u_falloff))*max(.1,cosine)*cone*visibility;"

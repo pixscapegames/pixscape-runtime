@@ -4,6 +4,8 @@ import com.artemis.Aspect;
 import com.artemis.World;
 import com.artemis.WorldConfiguration;
 import com.artemis.utils.IntBag;
+import games.pixscape.runtime.component.spatial.SpatialFootprintComponent;
+import games.pixscape.runtime.component.spatial.SpatialRepresentationComponent;
 import games.pixscape.runtime.component.*;
 import games.pixscape.runtime.component.physics.PhysicsBodyComponent;
 import games.pixscape.runtime.component.spatial.SpatialShapesComponent;
@@ -33,6 +35,53 @@ public class GameObjectHierarchyValidatorTest {
     public void tearDown() {
         identities.bind(null, null);
         world.dispose();
+    }
+
+    @Test
+    public void invisibleDescendantUsesNearestFootprintInBothValidationModesWithoutRendering() {
+        int root = gameObject(1);
+        int group = member(2, 1, true);
+        int leaf = member(3, 2, false);
+        world.getMapper(PixscapeIdentityComponent.class).get(root).name = "Outer";
+        world.getMapper(PixscapeIdentityComponent.class).get(group).name = "Inner";
+        world.getMapper(PixscapeIdentityComponent.class).get(leaf).name = "Ring";
+        world.getMapper(VisibilityComponent.class).create(leaf).visible = false;
+        world.getMapper(PhysicsBodyComponent.class).create(leaf);
+        world.getMapper(SpatialRepresentationComponent.class).create(leaf);
+        var light = world.getMapper(SurfaceLightingComponent.class).create(leaf);
+        light.surface = SurfaceLightingComponent.Surface.GROUND;
+        light.receiveLight = false;
+        validateAll();
+        var footprints = world.getMapper(SpatialFootprintComponent.class);
+        footprints.create(root);
+        Assert.assertTrue(validateAllFailure().getMessage().contains("inherited footprint, 'Outer' entityId=" + root));
+        footprints.create(group);
+        Assert.assertTrue(validateMemberFailure(leaf).getMessage().contains("inherited footprint, 'Inner' entityId=" + group));
+        footprints.create(leaf);
+        Assert.assertTrue(validateAllFailure().getMessage().contains("own footprint, 'Ring' entityId=" + leaf));
+        Assert.assertSame(light, world.getMapper(SurfaceLightingComponent.class).get(leaf));
+        Assert.assertEquals(SurfaceLightingComponent.Surface.GROUND, light.surface);
+        Assert.assertEquals(leaf, identities.findByStableId(3));
+    }
+
+    @Test
+    public void reverseOrderedBodyChainIsIterativeAndReusableAfterFailure() {
+        meta.nextEntityStableId = 5000;
+        int leaf = member(4096, 4095, false);
+        for (int id = 4095; id > 1; id--) {
+            world.getMapper(PhysicsBodyComponent.class).create(member(id, id - 1, true));
+        }
+        int root = gameObject(1);
+        world.getMapper(SpatialFootprintComponent.class).create(root);
+        var surface = world.getMapper(SurfaceLightingComponent.class).create(leaf);
+        surface.surface = SurfaceLightingComponent.Surface.GROUND;
+        processAndRebuild();
+        var validator = new GameObjectHierarchyValidator(world, identities);
+        IntBag all = world.getAspectSubscriptionManager().get(Aspect.all()).getEntities();
+        var failure = Assert.assertThrows(IllegalArgumentException.class, () -> validator.validateEntities(all));
+        Assert.assertTrue(failure.getMessage(), failure.getMessage().contains("inherited footprint"));
+        world.getMapper(SpatialFootprintComponent.class).remove(root);
+        validator.validateEntities(all);
     }
 
     @Test

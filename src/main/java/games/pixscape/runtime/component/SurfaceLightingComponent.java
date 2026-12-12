@@ -4,9 +4,19 @@ import com.artemis.PooledComponent;
 import games.pixscape.runtime.render.lighting.LocalSurfaceDescription;
 
 /**
- * Explicit sprite sheet placement; independent of Spatial actor sorting height.
+ * Authored lighting geometry of an image or animation, independent of display placement.
  */
 public final class SurfaceLightingComponent extends PooledComponent {
+    public enum Surface {
+        SPRITE, GROUND;
+
+        /** Only for an explicitly supplied field. An omitted field keeps the historical default. */
+        public static boolean accepts(String token) {
+            return SPRITE.name().equals(token) || GROUND.name().equals(token);
+        }
+    }
+
+    public Surface surface = Surface.SPRITE;
     public boolean receiveLight = true;
     public boolean shadowCaster = false;
     public float altitude = 0;
@@ -23,20 +33,49 @@ public final class SurfaceLightingComponent extends PooledComponent {
 
     public SurfaceLightingComponent copy() {
         SurfaceLightingComponent c = new SurfaceLightingComponent();
-        c.receiveLight = receiveLight;
-        c.shadowCaster = shadowCaster;
-        c.altitude = altitude;
-        c.anchorU = anchorU;
-        c.anchorV = anchorV;
-        c.directionX = directionX;
-        c.directionY = directionY;
-        c.alphaThreshold = alphaThreshold;
-        c.description = description == null ? null : description.copy();
+        c.set(this);
         return c;
+    }
+
+    public void set(SurfaceLightingComponent source) {
+        surface = source.surface;
+        receiveLight = source.receiveLight;
+        shadowCaster = source.shadowCaster;
+        altitude = source.altitude;
+        anchorU = source.anchorU;
+        anchorV = source.anchorV;
+        directionX = source.directionX;
+        directionY = source.directionY;
+        alphaThreshold = source.alphaThreshold;
+        description = source.description == null ? null : source.description.copy();
+    }
+
+    /** Returns null for a valid surface. The owner includes inherited footprints. */
+    public String incompatibility(int spatialOwner) {
+        if (surface == Surface.SPRITE) {
+            return null;
+        }
+        if (surface != Surface.GROUND) {
+            return "invalid surface (expected SPRITE or GROUND)";
+        }
+        if (shadowCaster) {
+            return "GROUND cannot have shadowCaster enabled";
+        }
+        if (description != null) {
+            return "GROUND cannot have a LocalSurfaceDescription";
+        }
+        if (spatialOwner >= 0) {
+            return "GROUND cannot have Spatial owner " + spatialOwner;
+        }
+        if (!Float.isFinite(altitude)) {
+            return "GROUND requires a finite altitude";
+        }
+        return null;
     }
 
     @Override
     protected void reset() {
+        surface = Surface.SPRITE;
         receiveLight = true;
         shadowCaster = false;
         altitude = 0;

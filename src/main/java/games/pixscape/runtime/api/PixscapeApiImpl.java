@@ -25,6 +25,7 @@ import games.pixscape.runtime.component.physics.PhysicsShapesComponent;
 import games.pixscape.runtime.component.spatial.SpatialBlocksComponent;
 import games.pixscape.runtime.component.spatial.SpatialRepresentationComponent;
 import games.pixscape.runtime.engine.PixscapeEngine;
+import games.pixscape.runtime.hierarchy.GameObjectHierarchyValidator;
 import games.pixscape.runtime.hierarchy.GameObjectTopologyState;
 import games.pixscape.runtime.loading.SceneMetaRuntime;
 import games.pixscape.runtime.particle.ParticleEffectPath;
@@ -1688,7 +1689,7 @@ public final class PixscapeApiImpl implements PixscapeAPI {
         public SpatialEntityFacade removeFootprint() {
             World world = handle.world();
             if (world != null && hasOwnFootprint()) {
-                requireFootprintPublication(world);
+                validateFootprintChange(world, false);
                 world.getMapper(games.pixscape.runtime.component.spatial.SpatialFootprintComponent.class)
                         .remove(handle.entityId);
                 publishFootprintOwnership(world);
@@ -1860,11 +1861,10 @@ public final class PixscapeApiImpl implements PixscapeAPI {
             ComponentMapper<games.pixscape.runtime.component.spatial.SpatialFootprintComponent> mapper =
                     world.getMapper(games.pixscape.runtime.component.spatial.SpatialFootprintComponent.class);
             if (create && !mapper.has(handle.entityId)) {
-                requireFootprintPublication(world);
-                GameObjectHierarchySystem hierarchy = world.getSystem(GameObjectHierarchySystem.class);
+                GameObjectTopologyState topology = validateFootprintChange(world, true);
                 games.pixscape.runtime.service.SpatialRepresentationAuthoring.PreparedSubtree representations =
                         games.pixscape.runtime.service.SpatialRepresentationAuthoring.prepareSubtree(world, handle.entityId,
-                                hierarchy == null ? null : hierarchy.topologyForRemoval());
+                                topology);
                 games.pixscape.runtime.component.spatial.SpatialFootprintComponent result = mapper.create(handle.entityId);
                 representations.apply();
                 publishFootprintOwnership(world);
@@ -1873,11 +1873,14 @@ public final class PixscapeApiImpl implements PixscapeAPI {
             return mapper.getSafe(handle.entityId, null);
         }
 
-        private void requireFootprintPublication(World world) {
+        private GameObjectTopologyState validateFootprintChange(World world, boolean adding) {
             GameObjectHierarchySystem hierarchy = world.getSystem(GameObjectHierarchySystem.class);
-            if (hierarchy != null) {
-                hierarchy.topologyForRemoval();
-            }
+            GameObjectTopologyState topology = hierarchy == null ? null : hierarchy.topologyForRemoval();
+            int entity = handle.entityId;
+            int parent = topology != null && entity < topology.getEntityCapacity() ? topology.parentEntityId[entity] : -1;
+            GameObjectHierarchyValidator.validateLightingChange(world, topology, entity, parent, adding,
+                    adding ? "add footprint" : "remove footprint");
+            return topology;
         }
 
         private void publishFootprintOwnership(World world) {

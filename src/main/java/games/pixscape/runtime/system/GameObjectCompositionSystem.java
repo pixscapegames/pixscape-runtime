@@ -185,8 +185,8 @@ public final class GameObjectCompositionSystem extends BaseSystem {
             Arrays.fill(observedBodyRoot, old, observedBodyRoot.length, -1);
         }
         int parent = topology.parentEntityId[entity];
-        state.spatialOwner[entity] = footprints.has(entity) ? entity
-                : parent >= 0 ? state.spatialOwner(parent) : -1;
+        state.spatialOwner[entity] = GameObjectCompositionState.resolveSpatialOwner(
+                entity, footprints.has(entity), state.spatialOwner(parent));
         int root = topology.rootEntityId[entity];
         int bodyRoot = bodies.has(entity) ? (root >= 0 ? root : entity) : -1;
         int oldRoot = observedBodyRoot[entity];

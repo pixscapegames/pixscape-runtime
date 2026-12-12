@@ -30,7 +30,9 @@ future compatibility promise.
 
 The additive 2.5D lighting fields keep these format versions. Missing light
 height/quality/resolution default to `128`, `1` and `512`; the map lighting
-plane defaults to `0`. Sprite shadow casting remains opt-in.
+plane defaults to `0`. An absent `SurfaceLightingComponent` or omitted `surface`
+selects `SPRITE`. `GROUND` uses the existing finite `altitude` (default `0`) and
+requires no shadow casting, local description or own/inherited Spatial footprint.
 
 ## Run the checks
 

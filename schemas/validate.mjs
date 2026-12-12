@@ -237,6 +237,13 @@ function invalidSelfTest() {
   check('project/1.schema.json', { projectFileName: 'x', version: '1', scenes: {
     main: { sceneSchemaVersion: 8, file: 'main.json', nextEntityStableId: 1, nextPhysicsShapeId: 1 }
   } }, 'current project');
+  const lighting = 'components/8.schema.json#/$defs/SurfaceLightingComponent';
+  for (const settings of [{}, { surface: 'SPRITE' }, { surface: 'GROUND', altitude: -0.5 }]) {
+    check(lighting, settings, 'lighting surface');
+  }
+  for (const mode of [null, 'ground', 'WALL', 0]) {
+    mustReject('invalid lighting surface', () => check(lighting, { surface: mode }, 'invalid surface'));
+  }
   for (const inclinationDeg of [-91, 91, null, '0', Infinity]) {
     mustReject('invalid cone inclination', () => check('components/8.schema.json#/$defs/ConeLightComponent',
       { inclinationDeg }, 'invalid cone'));

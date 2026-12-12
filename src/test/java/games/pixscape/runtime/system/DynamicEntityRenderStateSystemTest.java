@@ -12,9 +12,15 @@ import games.pixscape.runtime.component.*;
 import games.pixscape.runtime.component.light.ConeLightComponent;
 import games.pixscape.runtime.component.light.PointLightComponent;
 import games.pixscape.runtime.component.physics.PhysicsBodyComponent;
+import games.pixscape.runtime.component.spatial.SpatialFootprintComponent;
+import games.pixscape.runtime.component.spatial.SpatialRepresentationComponent;
 import games.pixscape.runtime.loading.SceneMetaRuntime;
 import games.pixscape.runtime.render.*;
 import games.pixscape.runtime.render.batch.performance.RenderStats;
+import games.pixscape.runtime.render.lighting.LightingAdmissionException;
+import games.pixscape.runtime.render.lighting.LightingCoordinates;
+import games.pixscape.runtime.spatial.ActorSpatialRectangleData;
+import games.pixscape.runtime.spatial.ActorSpatialRectangles;
 import games.pixscape.runtime.service.Box2dWorldService;
 import games.pixscape.runtime.service.IdentityRegistry;
 import games.pixscape.runtime.service.PhysicsService;
@@ -51,6 +57,83 @@ public class DynamicEntityRenderStateSystemTest {
     public void restoreGlProxy() {
         Gdx.gl = previousGl;
         Gdx.graphics = previousGraphics;
+    }
+
+    @Test
+    public void groundFollowsAllTransformedCornersUntilAnAncestorAcquiresAFootprint() {
+        DynamicEntityRenderState state = new DynamicEntityRenderState(4);
+        FrameRenderQueue queue = new FrameRenderQueue(4);
+        LightingGeometrySystem lighting = new LightingGeometrySystem(state, new TiledRenderState(4), queue, new LayerStateSOA(1));
+        GameObjectCompositionSystem composition = new GameObjectCompositionSystem(state);
+        DirtyTrackerSystem dirty = new DirtyTrackerSystem(16);
+        World world = new World(new WorldConfigurationBuilder()
+                .with(dirty, new GameObjectHierarchySystem(16), new UpdateWorldGeometrySystem(),
+                        new RenderSpriteSyncSystem(state), composition, lighting, new DirtyFlushSystem()).build());
+        IdentityRegistry identities = new IdentityRegistry();
+        try {
+            SceneMetaRuntime meta = new SceneMetaRuntime();
+            meta.nextEntityStableId = 100;
+            identities.bind(world, meta);
+            world.getMapper(LayerComponent.class).create(world.create()).spatialEnabled = true;
+            int root = world.create();
+            world.getMapper(PixscapeIdentityComponent.class).create(root).stableId = 10;
+            world.getMapper(GameObjectComponent.class).create(root);
+            world.getMapper(EntityIndexComponent.class).create(root);
+            TransformComponent parent = world.getMapper(TransformComponent.class).create(root);
+            parent.x = -123.125f;
+            parent.y = 31.5f;
+            parent.rotationRad = .61f;
+            parent.scaleX = parent.scaleY = 2;
+            int child = createRenderableSprite(world);
+            world.getMapper(PixscapeIdentityComponent.class).create(child).stableId = 11;
+            world.getMapper(GameObjectMemberComponent.class).create(child).parentStableId = 10;
+            TransformComponent t = world.getMapper(TransformComponent.class).get(child);
+            t.originX = 7.5f;
+            t.originY = 1.25f;
+            t.rotationRad = -.2f;
+            t.scaleX = .75f;
+            t.scaleY = 1.5f;
+            QuadDeformComponent deform = world.getMapper(QuadDeformComponent.class).create(child);
+            deform.trX = 2.5f;
+            deform.blY = -.75f;
+            ActorSpatialRectangles rectangles = new ActorSpatialRectangles();
+            rectangles.staticRectangle = new ActorSpatialRectangleData();
+            world.getMapper(SpatialRepresentationComponent.class).create(child).rectangles = rectangles;
+            SurfaceLightingComponent a = world.getMapper(SurfaceLightingComponent.class).create(child);
+            a.surface = SurfaceLightingComponent.Surface.GROUND;
+            a.altitude = 42.375f;
+            a.anchorU = .95f;
+            a.anchorV = .25f;
+            identities.rebuild();
+            world.process();
+            Assert.assertEquals(-1, composition.spatialOwner(child));
+            int slot = state.renderSlotForEntity(child);
+            float[] x = {state.x1[slot], state.x2[slot], state.x3[slot], state.x4[slot]};
+            float[] y = {state.y1[slot], state.y2[slot], state.y3[slot], state.y4[slot]};
+            Assert.assertTrue(x[0] < -100);
+            Assert.assertNotEquals(x[0], x[1], .01f);
+            float[] v = queue.lighting.entities.get(child).vertices;
+            int[] corners = {0, 1, 2, 0, 2, 3};
+            for (int i = 0; i < corners.length; i++) {
+                int o = i * 8;
+                Assert.assertEquals(a.altitude, v[o + 2], 0);
+                Assert.assertEquals(x[corners[i]], LightingCoordinates.screenX(v[o], v[o + 1]), .0001f);
+                Assert.assertEquals(y[corners[i]], LightingCoordinates.screenY(v[o], v[o + 1], v[o + 2]), .0001f);
+            }
+            world.getMapper(SpatialFootprintComponent.class).create(root);
+            composition.refreshSpatialOwners(root);
+            dirty.order(root);
+            Assert.assertEquals(root, composition.spatialOwner(child));
+            for (Runnable pass : new Runnable[]{lighting::prepareRuntimeAvailability, world::process}) {
+                LightingAdmissionException error = Assert.assertThrows(LightingAdmissionException.class, pass::run);
+                Assert.assertTrue(error.getMessage(), error.getMessage().contains("stableId 11"));
+                Assert.assertTrue(error.getMessage(), error.getMessage().contains("Spatial owner " + root));
+            }
+            Assert.assertEquals(SurfaceLightingComponent.Surface.GROUND, a.surface);
+        } finally {
+            identities.bind(null, null);
+            world.dispose();
+        }
     }
 
     @Test

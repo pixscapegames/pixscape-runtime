@@ -464,6 +464,13 @@
                     "type": "boolean",
                     "default": false
                   },
+                  "surface": {
+                    "enum": [
+                      "SPRITE",
+                      "GROUND"
+                    ],
+                    "default": "SPRITE"
+                  },
                   "description": {
                     "anyOf": [
                       {

@@ -27,6 +27,7 @@ import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.scenes.scene2d.ui.Label;
 import com.badlogic.gdx.utils.Array;
 import com.badlogic.gdx.utils.GdxNativesLoader;
+import games.pixscape.runtime.component.spatial.SpatialFootprintComponent;
 import games.pixscape.runtime.api.EntityRef;
 import games.pixscape.runtime.api.GameObjectInstance;
 import games.pixscape.runtime.component.*;
@@ -160,6 +161,91 @@ public class PixscapeEnginePhysicsLifecycleTest {
         Gdx.gl30 = previousGl30;
         Gdx.graphics = previousGraphics;
         Gdx.files = previousFiles;
+    }
+
+    @Test
+    public void incompatibleSceneOrDeclaredModelKeepsLiveWorldReferencesAndPreparedResources() throws Exception {
+        EngineFixture fixture = createEngineFixture();
+        PixscapeEngine engine = fixture.engine;
+        try {
+            fixture.sceneA.lightingEnabled = false;
+            engine.loadScene("A");
+            GameObjectInstance instance = engine.spawnGameObject("declared", 20, 30);
+            World active = engine.getWorld();
+            active.process();
+            EntityRef child = instance.requireMember("child");
+            int stable = child.stableId();
+            int parent = instance.root().stableId();
+            int builds = fixture.worldProbe.buildCount;
+            int next = fixture.sceneA.nextEntityStableId;
+            var resources = get(engine, "activeSceneAvailability");
+            var hierarchy = active.getSystem(GameObjectHierarchySystem.class);
+            int rebuilds = hierarchy.rebuildCount();
+            FileHandle scene = fixture.projectDir.child("scenes/a.json");
+            String original = scene.readString("UTF-8");
+            writeIncompatibleScene(scene);
+            RuntimeException failure = Assert.assertThrows(RuntimeException.class, () -> engine.loadScene("A"));
+            for (int attempt = 0; attempt < 2; attempt++) {
+                String message;
+                if (attempt == 0) {
+                    message = failure.getMessage();
+                    Assert.assertTrue(message, message.contains("a.json"));
+                } else {
+                    scene.writeString(original, false, "UTF-8");
+                    FileHandle model = fixture.projectDir.child("gameobjects/declared.gameobject");
+                    model.writeString("{schemaVersion:7,rootSourceEntityId:1,entities:["
+                            + "{sourceEntityId:1,transform:{scaleX:1,scaleY:1},gameObject:{},spatialFootprint:{}},"
+                            + "{sourceEntityId:2,parentSourceEntityId:1,transform:{scaleX:1,scaleY:1},"
+                            + "surfaceLighting:{surface:GROUND}}]}", false);
+                    SceneLoadHandle load = engine.beginLoadScene("A");
+                    while (!load.isReady() && !load.isFailed()) {
+                        load.update();
+                    }
+                    Assert.assertTrue(load.isFailed());
+                    message = load.failure().getMessage();
+                    Assert.assertTrue(message, message.contains("declared.gameobject"));
+                }
+                Assert.assertTrue(message, message.contains("inherited footprint"));
+                Assert.assertSame(active, engine.getWorld());
+                Assert.assertSame(fixture.sceneA, engine.getActiveSceneMeta());
+                Assert.assertSame(resources, get(engine, "activeSceneAvailability"));
+                Assert.assertEquals(builds, fixture.worldProbe.buildCount);
+                Assert.assertEquals(rebuilds, hierarchy.rebuildCount());
+                Assert.assertEquals(next, fixture.sceneA.nextEntityStableId);
+                Assert.assertTrue(child.exists());
+                Assert.assertEquals(child.entityId(), engine.findEntityByStableId(stable));
+                Assert.assertEquals(parent, active.getMapper(GameObjectMemberComponent.class)
+                        .get(child.entityId()).parentStableId);
+                Assert.assertEquals(instance.root().entityId(), hierarchy.topology().parentEntityId[child.entityId()]);
+            }
+            Assert.assertTrue(engine.spawnGameObject("declared", 0, 0).exists());
+        } finally {
+            engine.dispose();
+        }
+    }
+
+    private static void writeIncompatibleScene(FileHandle file) throws Exception {
+        World source = new World(new WorldConfiguration().setSystem(new WorldSerializationManager()));
+        try (OutputStream output = file.write(false)) {
+            int parent = source.create();
+            int child = source.create();
+            for (int id : new int[]{parent, child}) {
+                source.getMapper(TransformComponent.class).create(id);
+                source.getMapper(EntityIndexComponent.class).create(id);
+                source.getMapper(PixscapeIdentityComponent.class).create(id).stableId = id + 1;
+            }
+            source.getMapper(GameObjectComponent.class).create(parent);
+            source.getMapper(SpatialFootprintComponent.class).create(parent);
+            source.getMapper(GameObjectMemberComponent.class).create(child).parentStableId = parent + 1;
+            source.getMapper(SurfaceLightingComponent.class).create(child).surface = SurfaceLightingComponent.Surface.GROUND;
+            source.process();
+            var manager = source.getSystem(WorldSerializationManager.class);
+            manager.setSerializer(new JsonArtemisSerializer(source));
+            manager.save(output, new SaveFileFormat(source.getAspectSubscriptionManager()
+                    .get(com.artemis.Aspect.all()).getEntities()));
+        } finally {
+            source.dispose();
+        }
     }
 
     @Test

@@ -221,7 +221,10 @@ components = {
 }
 components["SpatialBlocksComponent"]["properties"]["links"] = {'type': 'array', 'default': [], 'items': {'type': 'object', 'required': ['firstBlockId', 'secondBlockId'], 'properties': {'firstBlockId': {'type': 'integer', 'minimum': 1}, 'secondBlockId': {'type': 'integer', 'minimum': 1}, 'firstFace': {'type': 'integer', 'enum': [0, 1, 2, 4, 8], 'default': 0}, 'secondFace': {'type': 'integer', 'enum': [0, 1, 2, 4, 8], 'default': 0}}}}
 components["AnimationComponent"]["properties"]["animationAssetIds"] = {"anyOf": [ref(COMMON + "#/$defs/intArray"), {"type": "null"}]}
-components["SurfaceLightingComponent"] = c({"n": "altitude anchorU anchorV directionX directionY alphaThreshold", "b": "receiveLight shadowCaster"}, {"description": {"anyOf": [ref(COMMON + "#/$defs/localLightingSurface"), {"type": "null"}]}})
+components["SurfaceLightingComponent"] = c(
+    {"n": "altitude anchorU anchorV directionX directionY alphaThreshold", "b": "receiveLight shadowCaster"},
+    {"surface": {"enum": ["SPRITE", "GROUND"]},
+     "description": {"anyOf": [ref(COMMON + "#/$defs/localLightingSurface"), {"type": "null"}]}})
 components["TiledLayerComponent"]["properties"]["lightingDescriptions"] = arr(ref(COMMON + "#/$defs/tileLightingSurface"))
 for name in ("PointLightComponent", "ConeLightComponent"):
     components[name]["properties"]["shadowQuality"] = {"type": "integer", "enum": [0, 1, 2], "default": 1}
@@ -233,7 +236,7 @@ components["ConeLightComponent"]["properties"]["inclinationDeg"] = {
 }
 
 component_defaults = {
-    "SurfaceLightingComponent": {"receiveLight": True, "shadowCaster": False, "altitude": 0,
+    "SurfaceLightingComponent": {"surface": "SPRITE", "receiveLight": True, "shadowCaster": False, "altitude": 0,
                                  "anchorU": 0.5, "anchorV": 0, "directionX": 1, "directionY": -1,
                                  "alphaThreshold": 0.5, "description": None},
     "PixscapeIdentityComponent": {"stableId": -1, "name": "unnamed"},

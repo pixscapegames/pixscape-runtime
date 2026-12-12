@@ -6,6 +6,13 @@ import com.artemis.io.JsonArtemisSerializer;
 import com.artemis.io.SaveFileFormat;
 import com.artemis.managers.WorldSerializationManager;
 import com.badlogic.gdx.files.FileHandle;
+import games.pixscape.runtime.component.EntityIndexComponent;
+import games.pixscape.runtime.component.GameObjectComponent;
+import games.pixscape.runtime.component.GameObjectMemberComponent;
+import games.pixscape.runtime.component.SurfaceLightingComponent;
+import games.pixscape.runtime.component.TransformComponent;
+import games.pixscape.runtime.component.VisibilityComponent;
+import games.pixscape.runtime.component.spatial.SpatialFootprintComponent;
 import games.pixscape.runtime.component.PixscapeIdentityComponent;
 import games.pixscape.runtime.component.physics.PhysicsShapesComponent;
 import games.pixscape.runtime.component.spatial.SpatialBlocksComponent;
@@ -19,6 +26,95 @@ import java.io.File;
 import java.io.OutputStream;
 
 public class SceneLoaderPersistentIdentityValidationTest {
+
+    @Test
+    public void invalidArtemisHierarchyAndExplicitBadTokensCannotClearTheWorld() throws Exception {
+        World authored = world();
+        int root = identityEntity(authored, 1);
+        int middle = identityEntity(authored, 2);
+        int leaf = identityEntity(authored, 3);
+        for (int id : new int[]{root, middle, leaf}) {
+            authored.getMapper(TransformComponent.class).create(id);
+            authored.getMapper(EntityIndexComponent.class).create(id);
+        }
+        authored.getMapper(GameObjectComponent.class).create(root);
+        authored.getMapper(GameObjectComponent.class).create(middle);
+        authored.getMapper(GameObjectMemberComponent.class).create(middle).parentStableId = 1;
+        authored.getMapper(GameObjectMemberComponent.class).create(leaf).parentStableId = 2;
+        authored.getMapper(PixscapeIdentityComponent.class).get(root).name = "Player";
+        authored.getMapper(PixscapeIdentityComponent.class).get(leaf).name = "Circle";
+        authored.getMapper(VisibilityComponent.class).create(leaf).visible = false;
+        authored.getMapper(SpatialFootprintComponent.class).create(root);
+        authored.getMapper(SurfaceLightingComponent.class).create(middle);
+        authored.getMapper(SurfaceLightingComponent.class).create(leaf).surface = SurfaceLightingComponent.Surface.GROUND;
+        FileHandle file = save(authored, root, middle, leaf);
+        SceneMetaRuntime meta = new SceneMetaRuntime();
+        meta.lightingEnabled = false;
+        meta.nextEntityStableId = 10;
+        World active = world();
+        int old = identityEntity(active, 8);
+        active.process();
+        try {
+            var original = active.getMapper(PixscapeIdentityComponent.class).get(old);
+            String data = file.readString("UTF-8");
+            for (String token : new String[]{"GROUND", "null", "WALL"}) {
+                file.writeString(data.replaceFirst("\"?GROUND\"?", token), false);
+                var failure = Assert.assertThrows(RuntimeException.class,
+                        () -> SceneLoader.loadScene(active, file, true, meta));
+                String reason = failure.getMessage();
+                Assert.assertTrue(reason, reason.contains(file.path()));
+                if (token.equals("GROUND")) {
+                    Assert.assertTrue(reason, reason.contains("Circle") && reason.contains("Player")
+                            && reason.contains("inherited footprint") && reason.contains("stableId=3"));
+                } else {
+                    Assert.assertTrue(reason, reason.contains("invalid surface"));
+                }
+                Assert.assertTrue(active.getEntityManager().isActive(old));
+                Assert.assertSame(original, active.getMapper(PixscapeIdentityComponent.class).get(old));
+                Assert.assertEquals(8, original.stableId);
+                Assert.assertEquals(10, meta.nextEntityStableId);
+            }
+        } finally {
+            active.dispose();
+            file.delete();
+        }
+    }
+
+    @Test
+    public void lightingDisabledLoadsGroundAndImplicitDefaultComponent() throws Exception {
+        World authored = world();
+        int historical = identityEntity(authored, 1);
+        int implicit = identityEntity(authored, 2);
+        int ground = identityEntity(authored, 3);
+        authored.getMapper(SurfaceLightingComponent.class).create(implicit);
+        var lighting = authored.getMapper(SurfaceLightingComponent.class).create(ground);
+        lighting.surface = SurfaceLightingComponent.Surface.GROUND;
+        lighting.altitude = -7;
+        lighting.receiveLight = false;
+        FileHandle file = save(authored, historical, implicit, ground);
+        SceneMetaRuntime meta = new SceneMetaRuntime();
+        meta.lightingEnabled = false;
+        meta.nextEntityStableId = 4;
+        World active = world();
+        try {
+            var doc = new com.badlogic.gdx.utils.JsonReader().parse(file);
+            String key = doc.get("componentIdentifiers").getString(SurfaceLightingComponent.class.getName());
+            var components = doc.get("entities").get(1).get("components");
+            components.remove(key);
+            file.writeString(doc.toJson(com.badlogic.gdx.utils.JsonWriter.OutputType.json), false);
+            var ids = SceneLoader.loadScene(active, file, false, meta).entities;
+            var surfaces = active.getMapper(SurfaceLightingComponent.class);
+            Assert.assertFalse(surfaces.has(ids.get(0)));
+            Assert.assertEquals(SurfaceLightingComponent.Surface.SPRITE, surfaces.get(ids.get(1)).surface);
+            var loaded = surfaces.get(ids.get(2));
+            Assert.assertEquals(SurfaceLightingComponent.Surface.GROUND, loaded.surface);
+            Assert.assertEquals(-7, loaded.altitude, 0);
+            Assert.assertFalse(loaded.receiveLight);
+        } finally {
+            active.dispose();
+            file.delete();
+        }
+    }
 
     @Test
     public void realSceneLoadRejectsDuplicateEntityStableIds() throws Exception {
