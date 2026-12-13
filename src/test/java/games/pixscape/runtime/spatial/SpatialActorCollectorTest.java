@@ -165,6 +165,32 @@ public class SpatialActorCollectorTest {
     }
 
     @Test
+    public void lightQuadInheritsFootprintWithoutBecomingASpatialVisual() {
+        Fixture f = new Fixture();
+        try {
+            int owner = f.createActor(10f, 20f, 2, true);
+            f.addCircle(owner, 8f, 0f, 0f);
+            int light = f.createActorWithoutHeight(10f, 20f, 2);
+            var composition = new games.pixscape.runtime.hierarchy.GameObjectCompositionState();
+            composition.spatialOwner[owner] = owner;
+            composition.spatialOwner[light] = owner;
+            f.collector.setCompositionState(composition);
+            f.state.light[f.renderSlotFor(light)] = 1;
+            f.addActorDrawSlot(light);
+            f.addActorDrawSlot(owner);
+
+            f.collector.collect(f.drawList, f.state, f.world.getEntityManager(),
+                    f.entityIndex, f.transform, f.height, f.shapes);
+
+            Assert.assertEquals(1, f.collector.actorCount());
+            Assert.assertEquals(f.renderSlotFor(owner), f.collector.actorSlot[0]);
+            Assert.assertEquals(1, f.state.light[f.renderSlotFor(light)]);
+        } finally {
+            f.world.dispose();
+        }
+    }
+
+    @Test
     public void missingRepresentationIsRejectedAndExplicitEmptyZoneEmitsNothing() {
         Fixture fixture = new Fixture();
         int missing = fixture.createActorWithoutHeight(10f, 20f, 2);
