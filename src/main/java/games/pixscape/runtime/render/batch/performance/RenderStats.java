@@ -99,6 +99,7 @@ public final class RenderStats {
     public int frameQueueQuads;
     public int frameQueuePeakCapacity;
     public int frameQueueGrowthCount;
+    public int vfxProposed;
     public int vfxActiveParticles;
     public int vfxOverflow;
     public int vfxRejectedHandle;
@@ -148,6 +149,7 @@ public final class RenderStats {
         frameQueueQuads = 0;
         frameQueuePeakCapacity = 0;
         frameQueueGrowthCount = 0;
+        vfxProposed = 0;
         vfxActiveParticles = 0;
         vfxOverflow = 0;
         vfxRejectedHandle = 0;
@@ -231,6 +233,7 @@ public final class RenderStats {
         frameQueueQuads += other.frameQueueQuads;
         frameQueuePeakCapacity = Math.max(frameQueuePeakCapacity, other.frameQueuePeakCapacity);
         frameQueueGrowthCount += other.frameQueueGrowthCount;
+        vfxProposed += other.vfxProposed;
         vfxActiveParticles += other.vfxActiveParticles;
         vfxOverflow += other.vfxOverflow;
         vfxRejectedHandle += other.vfxRejectedHandle;

@@ -138,7 +138,7 @@ public final class RenderBuildDrawListSystem extends BaseSystem implements Profi
                     ensureRootCapacity(entityId);
                     rootsWithRenderWork[entityId] = true;
                 } else {
-                    composition.add(RenderSourceDomain.SOURCE_ECS, slot, ecsState.sortKey[slot]);
+                    composition.capture(RenderSourceDomain.SOURCE_ECS, slot, ecsState.layerIndex[slot], ecsState.sortKey[slot]);
                 }
                 stats.ecsEmittedRenderSlots++;
                 extractedQuads++;
@@ -164,9 +164,10 @@ public final class RenderBuildDrawListSystem extends BaseSystem implements Profi
                 extractedQuads += tiledState.visibleTileLayerRefCount(group);
                 continue;
             }
-            composition.add(
+            composition.capture(
                     RenderSourceDomain.SOURCE_TILED,
                     group,
+                    tiledState.visibleTileLayerLayerIndex(group),
                     tiledState.visibleTileLayerCompositionKey(group)
             );
             extractedQuads += tiledState.visibleTileLayerRefCount(group);
@@ -292,10 +293,10 @@ public final class RenderBuildDrawListSystem extends BaseSystem implements Profi
                     || !layerState.enabled[index.layerIndex])) {
                 continue;
             }
-            long key = SortKey64.packOrdered(
+            long key = SortKey64.packLocalOrdered(
                     BlendMode.PASS_ORDERED, 0, 0, 0,
                     index.layerIndex, index.zIndex, identity.stableId);
-            composition.add(RenderSourceDomain.SOURCE_GAME_OBJECT, rootEntityId, key);
+            composition.capture(RenderSourceDomain.SOURCE_GAME_OBJECT, rootEntityId, index.layerIndex, key);
         }
     }
 

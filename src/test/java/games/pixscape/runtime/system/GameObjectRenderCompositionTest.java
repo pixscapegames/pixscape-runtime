@@ -512,17 +512,17 @@ public class GameObjectRenderCompositionTest {
             ecsState.z[slot] = z;
             ecsState.blend[slot] = BlendMode.ALPHA.id;
             ecsState.textureHandle[slot] = tie;
-            ecsState.sortKey[slot] = SortKey64.packOrdered(
+            ecsState.sortKey[slot] = SortKey64.packLocalOrdered(
                     BlendMode.PASS_ORDERED, 0, 0, 0, layer, z, tie);
             return slot;
         }
 
         int vfx(int layer, int z) {
             return vfxState.addParticleQuad(1, 0, BlendMode.ALPHA.id, layer, z,
-                    0, 0, SortKey64.packOrdered(BlendMode.PASS_ORDERED, 0, 0, 0,
+                    0, 0, SortKey64.packLocalOrdered(BlendMode.PASS_ORDERED, 0, 0, 0,
                             layer, z, 1),
                     0, 0, 1, 0, 1, 1, 0, 1,
-                    0, 0, 1, 1, 1, RenderRepeatFlags.NONE, 0);
+                    0, 0, 1, 1, 1, RenderRepeatFlags.NONE, 0, games.pixscape.runtime.render.VfxAdmission.Priority.EXPLICIT);
         }
 
         int[] tiledMap(int entityId, int layer, int z, long... internalKeys) {
@@ -537,7 +537,7 @@ public class GameObjectRenderCompositionTest {
                         0, 0, 1, 1, 1, 1, RenderRepeatFlags.NONE);
                 tiledState.addVisibleRef(ref);
             }
-            long key = SortKey64.packOrdered(BlendMode.PASS_ORDERED, 0, 0, 0,
+            long key = SortKey64.packLocalOrdered(BlendMode.PASS_ORDERED, 0, 0, 0,
                     layer, z, entityId);
             tiledState.addVisibleTileLayer(entityId, layer, z, key, start, refs.length);
             return refs;

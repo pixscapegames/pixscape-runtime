@@ -271,8 +271,8 @@ public class RenderBuildDrawListSystemDoubleExtractionTest {
                     1f,
                     1f,
                     RenderRepeatFlags.NONE,
-                    -1
-            );
+                    -1,
+                games.pixscape.runtime.render.VfxAdmission.Priority.EXPLICIT);
         }
     }
 }

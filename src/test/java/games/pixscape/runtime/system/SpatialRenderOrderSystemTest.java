@@ -1999,7 +1999,7 @@ public class SpatialRenderOrderSystemTest {
             SpatialRectangleTestData.imageQuad(ecsState, renderSlot, pose.x - 512, pose.y, 1024, 1024);
             ecsState.colorPacked[renderSlot] = 1f;
             ecsState.a[renderSlot] = 1f;
-            ecsState.sortKey[renderSlot] = SortKey64.packForBlend(
+            ecsState.sortKey[renderSlot] = SortKey64.packLocalForBlend(
                     ecsState.shader[renderSlot],
                     ecsState.blend[renderSlot],
                     ecsState.textureHandle[renderSlot],
@@ -2013,7 +2013,7 @@ public class SpatialRenderOrderSystemTest {
             state.layerIndex[slot] = layerIndex;
             state.z[slot] = z;
             state.runtimeOrder[slot] = runtimeOrder;
-            state.sortKey[slot] = SortKey64.packForBlend(
+            state.sortKey[slot] = SortKey64.packLocalForBlend(
                     state.shader[slot],
                     state.blend[slot],
                     state.textureHandle[slot],
@@ -2027,7 +2027,7 @@ public class SpatialRenderOrderSystemTest {
                 ecsState.layerIndex[slot] = layerIndex;
                 ecsState.z[slot] = z;
                 ecsState.runtimeOrder[slot] = runtimeOrder;
-                ecsState.sortKey[slot] = SortKey64.packForBlend(
+                ecsState.sortKey[slot] = SortKey64.packLocalForBlend(
                         ecsState.shader[slot],
                         ecsState.blend[slot],
                         ecsState.textureHandle[slot],

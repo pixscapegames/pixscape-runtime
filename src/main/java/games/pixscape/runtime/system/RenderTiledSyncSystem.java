@@ -389,7 +389,7 @@ public final class RenderTiledSyncSystem extends IteratingSystem implements Prof
         if (visibleRefCount > 0) {
             // Texture handle zero is an explicit sentinel: tile materials are internal to the
             // group and must not participate in global composition ordering.
-            long compositionKey = SortKey64.packForBlend(
+            long compositionKey = SortKey64.packLocalForBlend(
                     defaultShaderIdx,
                     BlendMode.ALPHA.id,
                     0,
@@ -1013,10 +1013,10 @@ public final class RenderTiledSyncSystem extends IteratingSystem implements Prof
             int rank = currentTileOrder.rank(gx, gy);
             if (rank < 0) throw missingRequiredRank(map, gx, gy, assetId, layerIndex,
                     "missing-during-slot-write");
-            sortKey = SortKey64.packForBlendOrder30(defaultShaderIdx, BlendMode.ALPHA.id,
+            sortKey = SortKey64.packLocalForBlendOrder30(defaultShaderIdx, BlendMode.ALPHA.id,
                     metadata.textureHandle(), layerIndex, rank);
         } else {
-            sortKey = SortKey64.packForBlend(defaultShaderIdx, BlendMode.ALPHA.id,
+            sortKey = SortKey64.packLocalForBlend(defaultShaderIdx, BlendMode.ALPHA.id,
                     metadata.textureHandle(), layerIndex, z, tie);
         }
 
@@ -1026,7 +1026,9 @@ public final class RenderTiledSyncSystem extends IteratingSystem implements Prof
                 : lighting.receiver(map, gx, gy, assetId, transformFlags, tmpQuad);
         games.pixscape.runtime.service.NormalMapBinding normal = lighting == null ? null
                 : atlasRuntimeService.resolveNormal(visualAssetId, atlasTag);
-        if (!tiledState.enabled[tiledRenderRef] || tiledState.sortKey[tiledRenderRef] != sortKey) {
+        if (!tiledState.enabled[tiledRenderRef] || tiledState.textureHandle[tiledRenderRef] != metadata.textureHandle()
+                || tiledState.layerIndex[tiledRenderRef] != layerIndex
+                || tiledState.sortKey[tiledRenderRef] != sortKey) {
             currentRenderOrder.invalidate();
         }
         tiledState.setRenderDataForRef(
@@ -1096,7 +1098,7 @@ public final class RenderTiledSyncSystem extends IteratingSystem implements Prof
 
     private static int clampSortTie(int value) {
         if (value < 0) return 0;
-        return Math.min(value, SortKey64.MAX_TIE);
+        return value;
     }
 
     private void refreshTileKeys(TiledLayerData map, int layerIndex, SpatialTileOrderCache order) {
@@ -1114,10 +1116,13 @@ public final class RenderTiledSyncSystem extends IteratingSystem implements Prof
                     throw missingRequiredRank(map, gx, gy, chunk.assetIds[local], layerIndex,
                             "missing-during-key-refresh");
                 }
-                long key = SortKey64.packForBlendOrder30(
+                long key = SortKey64.packLocalForBlendOrder30(
                         tiledState.shader[ref], tiledState.blend[ref], tiledState.textureHandle[ref],
                         layerIndex, rank);
-                if (key != tiledState.sortKey[ref]) currentRenderOrder.invalidate();
+                if (key != tiledState.sortKey[ref] || layerIndex != tiledState.layerIndex[ref]) {
+                    currentRenderOrder.invalidate();
+                }
+                tiledState.layerIndex[ref] = layerIndex;
                 tiledState.sortKey[ref] = key;
             }
         }

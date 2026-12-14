@@ -222,6 +222,9 @@ public final class FrameRenderQueue {
     }
 
     public void setCapacity(int newCapacity) {
+        if (newCapacity <= 0 || newCapacity > (1 << 27)) {
+            throw new IllegalArgumentException("Invalid frame capacity " + newCapacity);
+        }
         if (lighting != null) {
             lighting.entities.clear();
             lighting.tiles.clear();
@@ -232,15 +235,15 @@ public final class FrameRenderQueue {
             lighting.timer = null;
             lighting.casterIndex.rebuild(lighting, 0);
         }
-        if (newCapacity <= 0) {
-            throw new IllegalArgumentException("FrameRenderQueue capacity must be > 0");
-        }
         allocate(newCapacity, false);
         clear();
         growthCount = 0;
     }
 
     public void ensureCapacity(int required) {
+        if (required < 0 || required > (1 << 27)) {
+            throw new IllegalArgumentException("Unsafe column growth " + required);
+        }
         if (required <= capacity) {
             return;
         }
@@ -324,6 +327,9 @@ public final class FrameRenderQueue {
             throw new IndexOutOfBoundsException();
         }
         int base = size;
+        if (count > (1 << 27) - base) {
+            throw new IllegalArgumentException("Unsafe frame range " + count);
+        }
         int end = base + count;
         ensureCapacity(end);
 
@@ -425,6 +431,9 @@ public final class FrameRenderQueue {
     }
 
     private void allocate(int newCapacity, boolean copyExisting) {
+        if (newCapacity < 0 || newCapacity > (1 << 27)) {
+            throw new IllegalArgumentException("Unsafe column size " + newCapacity);
+        }
         int[] oldTextureHandle = textureHandle;
         int[] oldShader = shader;
         int[] oldBlend = blend;

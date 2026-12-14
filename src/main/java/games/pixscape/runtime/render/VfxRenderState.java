@@ -78,6 +78,9 @@ public final class VfxRenderState {
     }
 
     public void ensureCapacity(int required) {
+        if (required < 0 || required > (1 << 27)) {
+            throw new IllegalArgumentException("Unsafe column growth " + required);
+        }
         if (required <= capacity) {
             return;
         }
@@ -90,6 +93,7 @@ public final class VfxRenderState {
         growthCount++;
     }
 
+    /** Direct slots require AUTOMATIC or EXPLICIT. The returned slot remains editable until list build. */
     public int addParticleQuad(
             int textureHandle,
             int shader,
@@ -113,9 +117,10 @@ public final class VfxRenderState {
             float v2,
             float colorPacked,
             byte repeatFlags,
-            int sourceEmitter) {
+            int sourceEmitter,
+            VfxAdmission.Priority priority) {
         return addParticleQuad(textureHandle, shader, blend, layerIndex, z, paramsId, customParamsId, sortKey,
-                x1, y1, x2, y2, x3, y3, x4, y4, u1, v1, u2, v2, colorPacked, repeatFlags, sourceEmitter, null, null, -1, 1f);
+                x1, y1, x2, y2, x3, y3, x4, y4, u1, v1, u2, v2, colorPacked, repeatFlags, sourceEmitter, null, null, -1, 1f, priority);
     }
 
     /**
@@ -150,11 +155,16 @@ public final class VfxRenderState {
             float[] vertices,
             Color uniform,
             int tintRgba,
-            float alphaMul) {
+            float alphaMul,
+            VfxAdmission.Priority priority) {
+        if (vertices != null && vertices.length < 20) {
+            throw new IllegalArgumentException("Expected four Batch vertices");
+        }
+        SortKey64.validateVfx(layerIndex, z, shader, blend, textureHandle, sortKey);
+        admission.checkInsertion(priority);
         ensureCapacity(activeCount + 1);
 
-        int index = activeCount++;
-        admission.added(index);
+        int index = activeCount;
         this.textureHandle[index] = textureHandle;
         this.shader[index] = shader;
         this.blend[index] = blend;
@@ -189,10 +199,15 @@ public final class VfxRenderState {
         this.repeatFlags[index] = RenderRepeatFlags.sanitize(repeatFlags);
         this.sourceEmitter[index] = sourceEmitter;
         this.ignoreAmbientLighting[index] = false;
+        admission.added(index, priority);
+        activeCount++;
         return index;
     }
 
     private void allocate(int newCapacity, boolean copyExisting) {
+        if (newCapacity < 0 || newCapacity > (1 << 27)) {
+            throw new IllegalArgumentException("Unsafe column size " + newCapacity);
+        }
         admission.resize(newCapacity, copyExisting ? activeCount : 0);
         colors.grow(newCapacity, copyExisting ? activeCount : 0);
         uvs.resize(newCapacity, copyExisting ? activeCount : 0);

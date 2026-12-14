@@ -52,7 +52,9 @@ public class RenderMapCompositionSystemTest {
 
         fixture.tiledState.clearVisibleSlots();
         int[] firstCollision = fixture.addMap(1, 20, 9L, 10L);
-        int[] secondCollision = fixture.addMap(1 + SortKey64.MAX_TIE + 1, 20, 1L, 2L);
+        Assert.assertThrows(IllegalArgumentException.class,
+                () -> SortKey64.packLocalForBlend(1, 1, 0, 0, 20, SortKey64.MAX_TIE + 1));
+        int[] secondCollision = fixture.addMapAtRank(2, 1, 20, 1L, 2L);
         fixture.process();
         fixture.assertTiledOrder(firstCollision[0], firstCollision[1],
                 secondCollision[0], secondCollision[1]);
@@ -139,12 +141,16 @@ public class RenderMapCompositionSystemTest {
             ecsState.layerIndex[slot] = 0;
             ecsState.z[slot] = zIndex;
             ecsState.runtimeOrder[slot] = entityId;
-            ecsState.sortKey[slot] = SortKey64.packForBlend(
+            ecsState.sortKey[slot] = SortKey64.packLocalForBlend(
                     1, blendMode.id, texture, 0, zIndex, entityId);
             return slot;
         }
 
         int[] addMap(int mapEntityId, int zIndex, long... internalKeys) {
+            return addMapAtRank(mapEntityId, mapEntityId, zIndex, internalKeys);
+        }
+
+        int[] addMapAtRank(int mapEntityId, int rank, int zIndex, long... internalKeys) {
             int start = tiledState.getVisibleRefCount();
             int[] refs = new int[internalKeys.length];
             for (int i = 0; i < internalKeys.length; i++) {
@@ -156,8 +162,8 @@ public class RenderMapCompositionSystemTest {
                         0f, 0f, 1f, 1f, 1f, 1f, RenderRepeatFlags.NONE);
                 tiledState.addVisibleRef(ref);
             }
-            long groupKey = SortKey64.packForBlend(
-                    1, BlendMode.ALPHA.id, 0, 0, zIndex, mapEntityId);
+            long groupKey = SortKey64.packLocalForBlend(
+                    1, BlendMode.ALPHA.id, 0, 0, zIndex, rank);
             tiledState.addVisibleTileLayer(mapEntityId, 0, zIndex, groupKey, start, refs.length);
             return refs;
         }

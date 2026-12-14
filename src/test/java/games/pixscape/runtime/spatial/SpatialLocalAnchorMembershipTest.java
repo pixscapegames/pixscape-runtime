@@ -252,7 +252,7 @@ public final class SpatialLocalAnchorMembershipTest {
         int write = 0;
         for (int i = 0; i < ranks.length; i++)
             if (ranks[i] >= 0) {
-                keys[write++] = SortKey64.packForBlendOrder30(0, BlendMode.ALPHA.id, 1, 2, ranks[i]);
+                keys[write++] = SortKey64.packLocalForBlendOrder30(0, BlendMode.ALPHA.id, 1, 2, ranks[i]);
             }
         return keys;
     }

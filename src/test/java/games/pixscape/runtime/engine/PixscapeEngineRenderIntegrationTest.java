@@ -468,7 +468,7 @@ public class PixscapeEngineRenderIntegrationTest {
                     1, 0, BlendMode.ALPHA.id, 0, 0, 0, 0, 0L,
                     0f, 0f, 0f, 1f, 1f, 1f, 1f, 0f,
                     0f, 0f, 1f, 1f, 1f,
-                    RenderRepeatFlags.NONE, -1);
+                    RenderRepeatFlags.NONE, -1, games.pixscape.runtime.render.VfxAdmission.Priority.EXPLICIT);
         }
     }
 

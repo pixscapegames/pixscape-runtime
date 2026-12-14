@@ -85,7 +85,7 @@ Changes to `SUPPORTED_EXPERT` APIs may occur more often, especially when require
 
 `INTERNAL` APIs carry no compatibility guarantee.
 
-TA5.3 migration for expert renderers. Recompile custom batch implementations and callers of the long `MetricsBatch.draw` overload. Its binary signature changed. Keep the four material bounds, then pass eight floats in Batch corner order. Replace the former vertical cuts `blV, tlV, trV, brV` with `u, blV, u, tlV, u2, trV, u2, brV` for the same rectangle. An implementation handling VFX must consume all four pairs independently. The default method rejects unsupported mappings. The short rectangle overload and `VfxRenderState.addParticleQuad` remain available. Direct edits of material bounds alone do not update a slot's initialized corners. Populate the intended bounds at insertion.
+TA5.3 migration for expert renderers. Recompile custom batch implementations and callers of the long `MetricsBatch.draw` overload. Its binary signature changed. Keep the four material bounds, then pass eight floats in Batch corner order. Replace the former vertical cuts `blV, tlV, trV, brV` with `u, blV, u, tlV, u2, trV, u2, brV` for the same rectangle. An implementation handling VFX must consume all four pairs independently. The default method rejects unsupported mappings. The short rectangle overload remains available. VFX insertion now requires a priority mode. Direct edits of material bounds alone do not update a slot's initialized corners. Populate the intended bounds at insertion.
 
 After Runtime 1.0:
 
@@ -456,3 +456,54 @@ Live getters throw for missing current settings; rectangle getters also require 
 Stale getters return zero and setters are inert. Static entries are per entity; animated
 entries are keyed by asset ID and clip, not frame. Clip changes never create missing settings.
 Geometry updates at normal publication and changed influence may grow shadow replay capacity.
+
+
+## Render order and VFX migration
+
+Recompile all producers and consumers together, including GWT sources. Old packers,
+the single-word layer decoder, the ambiguous composition append and both
+mode-less VFX overloads were removed. Compiled Java clients may have inlined
+`TIE_BITS`, `MAX_TIE` and `DEFAULT_VFX_BUDGET`. Invalidate stored order caches
+and rebuild from authored fields. An old global word cannot serve as a local key.
+
+A structured reference captures the effective layer (0 through 511) and a
+nonnegative 61-bit local key. Compare both values with `SortKey64.compareGlobal`.
+Retain both when detaching or caching. Handle lifetime is independent of the
+captured order. A recycled handle cannot make an old command drawable again.
+
+```java
+long k = SortKey64.packLocalForBlend(shader, blend, handle, layer, z, rank);
+composition.capture(domain, slot, layer, k);
+```
+
+Local keys sort by signed Z and pass. Ordered pass 1 puts the rank before
+shader, blend and the full 12-bit handle. Passes 0 and 2 put the rank last.
+Code 3 is reserved. The material-first primitive can represent it for low-level
+tests. Rank is 0 through 1,048,575. Tiled canonical order still splits at 14 bits.
+One stable, global radix sort precedes group expansion and Spatial constraints.
+A group's layer orders the block. Each child retains its own drawing metadata.
+The extracted queue owns independent snapshots in final order. Do not resort it.
+
+`addRaw(domain, slot, raw)` is only for opaque unsigned numbers. Zero extension
+yields the same order as the pair `(raw >>> 61, raw & SortKey64.LOCAL_MAX)`.
+This defines mixed ordering including ties in arrival order. In a flat expert
+list, layer zero and an unassigned ECS layer use this numeric convention.
+Structured capture always requires a valid layer. No bit pattern selects a format.
+
+For each direct `VfxRenderState.addParticleQuad` supply the final argument
+`VfxAdmission.Priority.AUTOMATIC` or `EXPLICIT`. Supply a valid local key in
+both cases. Use a placeholder rank of zero for automatic draws. The engine
+counts proposals across producers including rejections. Never mask a slot
+number to derive a rank. Explicit ranks remain exact even at zero or when
+equal to the physical slot. Controlled emitters alone use `PARTICLE` immediately
+after a successful visibility check. Mutable direct slots are checked at list
+build. Update local order fields consistently when editing a slot. Keep slot
+IDs only within the producer frame and reacquire array references after growth.
+
+16,384 is the initial VFX reserve. Storage grows on demand. A configured
+budget counts only eligible commands, in proposal order. An admitted automatic
+rank outside the encoding fails before frame extraction. Discard the failed
+workspace and start a fresh frame. Never submit an incomplete composition.
+The debugger counters distinguish proposed, rejected, over-budget and admitted
+commands. Order capture and comparison are O(1), admission and stable radix
+sorting are linear with reusable primitive buffers.

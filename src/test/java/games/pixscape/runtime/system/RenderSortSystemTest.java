@@ -23,7 +23,7 @@ public class RenderSortSystemTest {
                 0f, 0f, 1f, 1f, 1f, 1f, (byte) 0);
         vfxState.addParticleQuad(1, 1, 1, 0, 0, 0, 0, 20L,
                 0f, 0f, 1f, 0f, 1f, 1f, 0f, 1f,
-                0f, 0f, 1f, 1f, 1f, (byte) 0, -1);
+                0f, 0f, 1f, 1f, 1f, (byte) 0, -1, games.pixscape.runtime.render.VfxAdmission.Priority.EXPLICIT);
 
         drawList.addEcsSlot(ecsSlot);
         drawList.addTiledSlot(tiledRef);

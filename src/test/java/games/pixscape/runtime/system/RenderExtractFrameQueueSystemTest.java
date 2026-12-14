@@ -227,7 +227,7 @@ public class RenderExtractFrameQueueSystemTest {
         state.addParticleQuad(
                 base + 1,
                 base + 2,
-                base + 3,
+                base / 10 + 3,
                 base + 4,
                 base + 6,
                 base + 5,
@@ -247,8 +247,8 @@ public class RenderExtractFrameQueueSystemTest {
                 base + 1.3f,
                 base + 1.4f,
                 RenderRepeatFlags.REPEAT_X,
-                99
-        );
+                99,
+                games.pixscape.runtime.render.VfxAdmission.Priority.EXPLICIT);
     }
 
     private static void writeTiled(TiledRenderState state, int ref, int base) {
@@ -289,7 +289,7 @@ public class RenderExtractFrameQueueSystemTest {
                                          byte sourceDomain) {
         Assert.assertEquals(base + 1, queue.textureHandle[index]);
         Assert.assertEquals(base + 2, queue.shader[index]);
-        Assert.assertEquals(base + 3, queue.blend[index]);
+        Assert.assertEquals(sourceDomain == FrameRenderQueue.SOURCE_VFX ? base / 10 + 3 : base + 3, queue.blend[index]);
         Assert.assertEquals(base + 4, queue.layerIndex[index]);
         Assert.assertEquals(base + 5, queue.paramsId[index]);
         Assert.assertEquals(base + 6, queue.customParamsId[index]);

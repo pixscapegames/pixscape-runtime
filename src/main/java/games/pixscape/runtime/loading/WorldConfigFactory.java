@@ -27,7 +27,8 @@ import java.util.function.Supplier;
  */
 public final class WorldConfigFactory {
 
-    public static final int DEFAULT_VFX_BUDGET = 16384;
+    private static final int INITIAL_VFX_CAPACITY = 16384;
+    public static final int DEFAULT_VFX_BUDGET = Integer.MAX_VALUE;
     public static final int DEFAULT_ECS_ENTITY_CAPACITY_HINT = 150_000;
     public static final int DEFAULT_DYNAMIC_ECS_RENDER_CAPACITY = 4096;
     public static final int DEFAULT_FRAME_QUEUE_CAPACITY = 4096;
@@ -430,7 +431,7 @@ public final class WorldConfigFactory {
         dynamicEntityState.setEntityCapacity(Math.min(DEFAULT_ECS_ENTITY_CAPACITY_HINT, Math.max(1024, ecsCapacity)));
         drawList.setCapacity(ecsCapacity);
         frameQueue.setCapacity(DEFAULT_FRAME_QUEUE_CAPACITY);
-        vfxState.setCapacity(DEFAULT_VFX_BUDGET);
+        vfxState.setCapacity(INITIAL_VFX_CAPACITY);
         tiledState.setCapacity(DEFAULT_TILED_VISIBLE_SLOTS_CAPACITY);
     }
 

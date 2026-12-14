@@ -12,7 +12,7 @@ public class VfxRenderStateTest {
         state.ensureCapacity(2);
         Assert.assertTrue(state.ignoreAmbientLighting[0]);
         state.clearFrame();
-        addParticle(state, 20);
+        addParticle(state, 11);
         Assert.assertFalse(state.ignoreAmbientLighting[0]);
     }
 
@@ -67,22 +67,22 @@ public class VfxRenderStateTest {
     public void addParticleQuadWritesAllFields() {
         VfxRenderState state = new VfxRenderState(1);
 
-        addParticle(state, 20);
+        addParticle(state, 11);
 
-        assertParticle(state, 0, 20);
+        assertParticle(state, 0, 11);
     }
 
     @Test
     public void ensureCapacityGrowsAndPreservesExistingParticles() {
         VfxRenderState state = new VfxRenderState(1);
-        addParticle(state, 30);
+        addParticle(state, 12);
 
         int oldCapacity = state.getCapacity();
         state.ensureCapacity(2);
 
         Assert.assertTrue(state.getCapacity() > oldCapacity);
         Assert.assertEquals(1, state.activeCount);
-        assertParticle(state, 0, 30);
+        assertParticle(state, 0, 12);
         Assert.assertEquals(1, state.getGrowthCount());
     }
 
@@ -115,8 +115,8 @@ public class VfxRenderStateTest {
                 base + 1.3f,
                 base + 1.4f,
                 (byte) (RenderRepeatFlags.REPEAT_X | RenderRepeatFlags.REPEAT_Y),
-                base + 9
-        );
+                base + 9,
+                games.pixscape.runtime.render.VfxAdmission.Priority.EXPLICIT);
     }
 
     private static void assertParticle(VfxRenderState state, int index, int base) {

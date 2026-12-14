@@ -22,7 +22,7 @@ public class VfxVertexColorsTest {
         vertices[18] = source.activeCount;
         int slot = source.addParticleQuad(7, 0, blend, 0, 0, 0, 0, 0L,
                 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 1, 1, 0, (byte) 3, 5,
-                vertices, null, tint, opacity);
+                vertices, null, tint, opacity, games.pixscape.runtime.render.VfxAdmission.Priority.EXPLICIT);
         queue.addQuad(7, 0, blend, 0, 0, 0, 0L, 0, 0, 0, 1, 1, 1, 1, 0,
                 0, 0, 1, 1, source.colorPacked[slot], (byte) 3, FrameRenderQueue.SOURCE_VFX, slot, 5);
     }

@@ -374,10 +374,10 @@ public final class RenderSpriteSyncSystem extends BaseSystem implements Profiled
 
                 state.layerIndex[renderSlot] = layerIndex;
                 state.z[renderSlot] = z;
-                state.runtimeOrder[renderSlot] = e; // stable-ish (tie = e & 2047)
+                state.runtimeOrder[renderSlot] = e;
 
                 if (orderDirty || matDirty) {
-                    state.sortKey[renderSlot] = SortKey64.packForBlend(
+                    state.sortKey[renderSlot] = SortKey64.packLocalForBlend(
                             state.shader[renderSlot],
                             state.blend[renderSlot],
                             state.textureHandle[renderSlot],

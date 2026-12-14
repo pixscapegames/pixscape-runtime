@@ -97,7 +97,7 @@ public class RenderTiledSyncCanonicalRankTest {
 
         fixture.world.process();
 
-        Assert.assertEquals(SortKey64.packForBlend(1, BlendMode.ALPHA.id, 16, 3, -2, 1),
+        Assert.assertEquals(SortKey64.packLocalForBlend(1, BlendMode.ALPHA.id, 16, 3, -2, 1),
                 fixture.key(1, 1));
     }
 
@@ -111,7 +111,7 @@ public class RenderTiledSyncCanonicalRankTest {
     }
 
     private static long canonicalKey(int rank) {
-        return SortKey64.packForBlendOrder30(1, BlendMode.ALPHA.id, 16, 3, rank);
+        return SortKey64.packLocalForBlendOrder30(1, BlendMode.ALPHA.id, 16, 3, rank);
     }
 
     private static void removeRank(SpatialTileOrderCache order, int gx, int gy, int mapWidth)

@@ -10,7 +10,7 @@ public class FrameRenderQueueTest {
         FrameRenderQueue q = new FrameRenderQueue(1);
         float[] vertices = new float[20];
         for (int i = 0; i < 2; i++) {
-            vfx.addParticleQuad(1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 1, 1, 1, (byte) 0, -1);
+            vfx.addParticleQuad(1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 1, 1, 1, (byte) 0, -1, games.pixscape.runtime.render.VfxAdmission.Priority.EXPLICIT);
             for (int k = 0; k < 4; k++) {
                 vertices[k * 5 + 3] = (2 * k + i) / 8f;
                 vertices[k * 5 + 4] = (7 - k - i) / 8f;

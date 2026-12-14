@@ -44,7 +44,7 @@ public class VfxRangeExtractionTest {
     }
 
     private static long key(int i) {
-        return SortKey64.packForBlend(i % 5, 1, i % 7 + 1, i / 48, 3, 0);
+        return SortKey64.packLocalForBlend(i % 5, 1, i % 7 + 1, i / 48, 3, 0);
     }
 
     private void populate(int size, int first) {
@@ -59,7 +59,7 @@ public class VfxRangeExtractionTest {
             }
             int slot = vfx.addParticleQuad(i % 7 + 1, i % 5, 1, i / 48, 3, i + 10, i + 20, key(i),
                     i, -i, i + 1, 1 - i, i + 2, 2 - i, i + 3, 3 - i,
-                    0.125f, 0.25f, 0.75f, 0.875f, 0, (byte) 0, i, vertices, null, -1, 1f);
+                    0.125f, 0.25f, 0.75f, 0.875f, 0, (byte) 0, i, vertices, null, -1, 1f, games.pixscape.runtime.render.VfxAdmission.Priority.EXPLICIT);
             vfx.ignoreAmbientLighting[slot] = (i & 1) != 0;
             vfx.repeatFlags[slot] = (byte) (i | 64);
             list.addVfxSlot(slot);
