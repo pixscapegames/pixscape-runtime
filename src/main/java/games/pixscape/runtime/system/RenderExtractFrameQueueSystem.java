@@ -13,6 +13,9 @@ import games.pixscape.runtime.render.batch.performance.RenderStats;
  * Copies finalized draw-list source slots into draw-ready frame queue data.
  */
 public final class RenderExtractFrameQueueSystem extends BaseSystem implements ProfiledSystem {
+    // Short runs do not reliably amortize the fixed cost of copying separate columns.
+    private static final int MIN_VFX_RANGE = 32;
+
     private com.artemis.ComponentMapper<games.pixscape.runtime.component.ShaderParamsComponent> mShaderParams;
     private final DynamicEntityRenderState ecsState;
     private final TiledRenderState tiledState;
@@ -123,10 +126,23 @@ public final class RenderExtractFrameQueueSystem extends BaseSystem implements P
 
         int[] slots = drawList.data();
         byte[] domains = drawList.domainData();
+        // Only these final engine resolvers read stable layer/camera state during extraction.
+        boolean shareOffset = displayOffsetResolver instanceof IdentityLayerDisplayOffsetResolver
+                || displayOffsetResolver instanceof LayerParallaxDisplayOffsetResolver;
         for (int i = 0; i < drawList.size; i++) {
             int slot = slots[i];
             byte domain = domains[i];
             if (domain == RenderSourceDomain.SOURCE_VFX) {
+                if (shareOffset && i <= drawList.size - MIN_VFX_RANGE
+                        && slots[i + MIN_VFX_RANGE - 1] == slot + MIN_VFX_RANGE - 1) {
+                    int count = consecutiveVfxCount(domains, slots, i, slot);
+                    if (count >= MIN_VFX_RANGE) {
+                        resolveLayerDisplayOffset(vfxState.layerIndex[slot]);
+                        frameQueue.addVfxRange(vfxState, slot, count, displayOffset.x, displayOffset.y);
+                        i += count - 1;
+                        continue;
+                    }
+                }
                 addVfxQuad(slot);
                 continue;
             }
@@ -224,6 +240,20 @@ public final class RenderExtractFrameQueueSystem extends BaseSystem implements P
         );
         games.pixscape.runtime.render.TileCornerSplit split = tiledState.cornerSplits.get(tiledRenderRef);
         if (split != null) frameQueue.setTilePiece(frameQueue.size - 1, front ? split.front : split.back);
+    }
+
+    private int consecutiveVfxCount(byte[] domains, int[] slots, int start, int first) {
+        if (vfxState == null || first < 0 || first >= vfxState.activeCount) {
+            return 0;
+        }
+        int limit = Math.min(drawList.size - start, vfxState.activeCount - first);
+        int layer = vfxState.layerIndex[first];
+        int count = 1;
+        while (count < limit && domains[start + count] == RenderSourceDomain.SOURCE_VFX
+                && slots[start + count] == first + count && vfxState.layerIndex[first + count] == layer) {
+            count++;
+        }
+        return count;
     }
 
     private void addVfxQuad(int index) {

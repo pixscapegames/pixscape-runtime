@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+* Extract contiguous VFX runs column by column while preserving frame snapshots and draw order.
+
 * Added `games.pixscape.runtime.api.Quad` for reusable CPU geometry with local UVs, per-corner colors, pivot transforms and twenty-float import and export.
 
 * Sprite animations and native particles use indexed atlas frames. Compatible repacks keep the active frame and live particles. Explicit LibGDX sprite access remains available.

@@ -1,5 +1,7 @@
 package games.pixscape.runtime.render;
 
+import java.util.Arrays;
+
 /**
  * {@code SUPPORTED_EXPERT} engine-owned frame-local queue containing draw-ready render data.
  * <p>
@@ -311,6 +313,62 @@ public final class FrameRenderQueue {
         this.ambientMaterial[index] = 0;
         this.shaderParameters[index] = null;
         tilePiece[index] = null;
+    }
+
+    /**
+     * Internal extraction of a validated run of consecutive VFX slots with one display offset.
+     * The frame owns its copies. UVs and vertex colors still use the frame's slot snapshots.
+     */
+    public void addVfxRange(VfxRenderState source, int first, int count, float dx, float dy) {
+        if (first < 0 || count < 0 || first > source.activeCount - count) {
+            throw new IndexOutOfBoundsException();
+        }
+        int base = size;
+        int end = base + count;
+        ensureCapacity(end);
+
+        // Stream one column at a time to avoid competing accesses to many aligned arrays.
+        System.arraycopy(source.textureHandle, first, textureHandle, base, count);
+        System.arraycopy(source.shader, first, shader, base, count);
+        System.arraycopy(source.blend, first, blend, base, count);
+        System.arraycopy(source.layerIndex, first, layerIndex, base, count);
+        System.arraycopy(source.paramsId, first, paramsId, base, count);
+        System.arraycopy(source.customParamsId, first, customParamsId, base, count);
+        System.arraycopy(source.sortKey, first, sortKey, base, count);
+        System.arraycopy(source.u1, first, u1, base, count);
+        System.arraycopy(source.v1, first, v1, base, count);
+        System.arraycopy(source.u2, first, u2, base, count);
+        System.arraycopy(source.v2, first, v2, base, count);
+        System.arraycopy(source.colorPacked, first, colorPacked, base, count);
+        System.arraycopy(source.ignoreAmbientLighting, first, ignoreAmbientLighting, base, count);
+
+        translate(source.x1, first, x1, base, count, dx);
+        translate(source.y1, first, y1, base, count, dy);
+        translate(source.x2, first, x2, base, count, dx);
+        translate(source.y2, first, y2, base, count, dy);
+        translate(source.x3, first, x3, base, count, dx);
+        translate(source.y3, first, y3, base, count, dy);
+        translate(source.x4, first, x4, base, count, dx);
+        translate(source.y4, first, y4, base, count, dy);
+
+        // A reused entry may previously have held ECS lighting or a split tile.
+        Arrays.fill(light, base, end, (byte) 0);
+        Arrays.fill(ambientMaterial, base, end, (byte) 0);
+        Arrays.fill(shaderParameters, base, end, null);
+        Arrays.fill(tilePiece, base, end, null);
+        Arrays.fill(sourceDomain, base, end, SOURCE_VFX);
+        Arrays.fill(sourceEntity, base, end, -1);
+        for (int i = 0; i < count; i++) {
+            sourceSlot[base + i] = first + i;
+            repeatFlags[base + i] = RenderRepeatFlags.sanitize(source.repeatFlags[first + i]);
+        }
+        size = end;
+    }
+
+    private static void translate(float[] source, int first, float[] target, int base, int count, float offset) {
+        for (int i = 0; i < count; i++) {
+            target[base + i] = source[first + i] + offset;
+        }
     }
 
     public void swap(int a, int b) {
