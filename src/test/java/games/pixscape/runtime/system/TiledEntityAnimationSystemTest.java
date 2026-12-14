@@ -180,6 +180,29 @@ public class TiledEntityAnimationSystemTest {
         Assert.assertEquals(96f, dimensions.height, 0f);
     }
 
+    @Test
+    public void equalFrameAndUvsStillRebindAfterPageReplacement() {
+        Fixture f = fixture(new int[]{101, 102}, new int[]{500, 500});
+        try {
+            int id = f.createEntity();
+            f.world.setDelta(.125f);
+            f.world.process();
+            RenderMaterialComponent material = f.world.getMapper(RenderMaterialComponent.class).get(id);
+            Assert.assertEquals(1001, material.textureHandle);
+            int elapsed = f.animation(id).frameElapsedMs;
+            f.atlas.put(101, .1f, 1040, 11, 13);
+            f.atlas.loadBorrowed("scene", new com.badlogic.gdx.graphics.g2d.TextureAtlas());
+            f.world.setDelta(0f);
+            f.world.process();
+            Assert.assertEquals(1040, material.textureHandle);
+            Assert.assertEquals(101, f.animation(id).appliedFrameAssetId);
+            Assert.assertEquals(elapsed, f.animation(id).frameElapsedMs);
+        } finally {
+            f.atlas.unloadAll();
+            f.dispose();
+        }
+    }
+
     private static Fixture fixture(int[] assets, int[] durations) {
         TileAnimationRegistry registry = new TileAnimationRegistry();
         TileAnimationDefData definition = new TileAnimationDefData();

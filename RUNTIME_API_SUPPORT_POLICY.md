@@ -85,6 +85,8 @@ Changes to `SUPPORTED_EXPERT` APIs may occur more often, especially when require
 
 `INTERNAL` APIs carry no compatibility guarantee.
 
+TA5.3 migration for expert renderers. Recompile custom batch implementations and callers of the long `MetricsBatch.draw` overload. Its binary signature changed. Keep the four material bounds, then pass eight floats in Batch corner order. Replace the former vertical cuts `blV, tlV, trV, brV` with `u, blV, u, tlV, u2, trV, u2, brV` for the same rectangle. An implementation handling VFX must consume all four pairs independently. The default method rejects unsupported mappings. The short rectangle overload and `VfxRenderState.addParticleQuad` remain available. Direct edits of material bounds alone do not update a slot's initialized corners. Populate the intended bounds at insertion.
+
 After Runtime 1.0:
 
 | Level | Compatibility |
@@ -103,6 +105,7 @@ The following table summarizes the intended API surface. It is not an exhaustive
 |---|---|
 | `PixscapeEngine`, `PixscapeAPI`, scene lifecycle and loading handles | `HIGH_LEVEL` |
 | Domain APIs, facades, factories, refs and views under `runtime.api` | `HIGH_LEVEL` |
+| `runtime.api.Quad`, its corner order, local UVs, packed colors and twenty-float layout | `HIGH_LEVEL` |
 | `ECSAPI` and direct Artemis World/component/system access exposed by the engine | `SUPPORTED_EXPERT` |
 | Custom system and render integration hooks exposed by `PixscapeEngine` | `SUPPORTED_EXPERT` |
 | Authored ECS components and authored physics, Tiled and Spatial data | `SUPPORTED_EXPERT` |
@@ -368,6 +371,11 @@ collections, or dispose its textures. Configure native emitter parameters before
 assign complete values on each acquisition because native configuration may survive pool reuse.
 Position, looping and playback remain facade-controlled. References expire on removal,
 automatic completion, replacement, invalidation, scene change or disposal; reacquire afterward.
+
+Particle slots and their geometry are borrowed only while active in the current effect.
+`ParticleEmitter.Particle` no longer extends LibGDX `Sprite` or `TextureRegion`. Review and
+recompile clients relying on inherited methods or assignability. Explicit classic drawing
+requires a real, live texture. See [Particle migration](PARTICLE_MIGRATION.md).
 
 Game Object `despawn()` remains removal, not pool return. Artemis may reuse reset components,
 but old handles stay invalid through entity generations and World ownership. Complete Game Object

@@ -32,6 +32,15 @@ public final class NormalMapAtlas {
     }
 
     public NormalMapAtlas(String tag, TextureAtlas preparedAtlas, TextureAtlas colors, boolean ownsPages) {
+        this(tag, preparedAtlas, colors, null, ownsPages);
+    }
+
+    static NormalMapAtlas withCatalogue(String tag, FileHandle file, AtlasAssetIndex colors) {
+        return new NormalMapAtlas(tag, new TextureAtlas(file), null, colors, true);
+    }
+
+    private NormalMapAtlas(String tag, TextureAtlas preparedAtlas, TextureAtlas colors,
+                           AtlasAssetIndex catalogue, boolean ownsPages) {
         atlas = preparedAtlas;
         this.ownsPages = ownsPages;
         for (Texture texture : atlas.getTextures()) {
@@ -40,7 +49,7 @@ public final class NormalMapAtlas {
         }
         try {
             AtlasAssetIndex normalIndex = AtlasAssetIndexBuilder.build(tag + SUFFIX, atlas);
-            AtlasAssetIndex colorIndex = colors == null ? null : AtlasAssetIndexBuilder.build(tag, colors);
+            AtlasAssetIndex colorIndex = colors == null ? catalogue : AtlasAssetIndexBuilder.build(tag, colors);
             for (Texture texture : atlas.getTextures()) {
                 texture.setFilter(Texture.TextureFilter.Linear, Texture.TextureFilter.Linear);
                 texture.setWrap(Texture.TextureWrap.ClampToEdge, Texture.TextureWrap.ClampToEdge);
@@ -55,17 +64,12 @@ public final class NormalMapAtlas {
                 if (colorIndex != null && color == null)
                     throw new IllegalArgumentException("Normal has no scene color binding: asset " + id);
                 if (bindings.containsKey(id)) throw new IllegalArgumentException("Duplicate normal asset: " + id);
-                TextureAtlas.AtlasRegion n = normalIndex.get(id).firstRegion(), c;
-                if (color != null) c = color.firstRegion();
-                else {
-                    // Standalone authoring draws the original full color image, without trim.
-                    c = new TextureAtlas.AtlasRegion(n.getTexture(), 0, 0, n.originalWidth, n.originalHeight);
-                    c.originalWidth = n.originalWidth;
-                    c.originalHeight = n.originalHeight;
-                }
-                if (n.originalWidth != c.originalWidth || n.originalHeight != c.originalHeight)
+                TextureAtlas.AtlasRegion n = normalIndex.get(id).firstRegion();
+                AtlasRegionMetadata c = color == null ? null : color.metadata();
+                if (c != null && (n.originalWidth != c.originalWidth || n.originalHeight != c.originalHeight)) {
                     throw new IllegalArgumentException("Normal/color original dimensions differ: asset " + id);
-                bindings.put(id, new NormalMapBinding(c, n));
+                }
+                bindings.put(id, NormalMapBinding.fromFrame(c, n));
             }
         } catch (RuntimeException failure) {
             dispose();

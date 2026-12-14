@@ -100,6 +100,12 @@ public final class RenderStats {
     public int frameQueuePeakCapacity;
     public int frameQueueGrowthCount;
     public int vfxActiveParticles;
+    public int vfxOverflow;
+    public int vfxRejectedHandle;
+    public int vfxRejectedLayer;
+    public int vfxRejectedCamera;
+    public int vfxDirect;
+    public int vfxAdmitted;
     public int vfxPeakCapacity;
     public int vfxGrowthCount;
 
@@ -143,6 +149,12 @@ public final class RenderStats {
         frameQueuePeakCapacity = 0;
         frameQueueGrowthCount = 0;
         vfxActiveParticles = 0;
+        vfxOverflow = 0;
+        vfxRejectedHandle = 0;
+        vfxRejectedLayer = 0;
+        vfxRejectedCamera = 0;
+        vfxDirect = 0;
+        vfxAdmitted = 0;
         vfxPeakCapacity = 0;
         vfxGrowthCount = 0;
 
@@ -220,6 +232,12 @@ public final class RenderStats {
         frameQueuePeakCapacity = Math.max(frameQueuePeakCapacity, other.frameQueuePeakCapacity);
         frameQueueGrowthCount += other.frameQueueGrowthCount;
         vfxActiveParticles += other.vfxActiveParticles;
+        vfxOverflow += other.vfxOverflow;
+        vfxRejectedHandle += other.vfxRejectedHandle;
+        vfxRejectedLayer += other.vfxRejectedLayer;
+        vfxRejectedCamera += other.vfxRejectedCamera;
+        vfxDirect += other.vfxDirect;
+        vfxAdmitted += other.vfxAdmitted;
         vfxPeakCapacity = Math.max(vfxPeakCapacity, other.vfxPeakCapacity);
         vfxGrowthCount += other.vfxGrowthCount;
     }

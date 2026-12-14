@@ -17,7 +17,7 @@ public interface AssetsAPI {
      * disambiguate. Present and absent names use the index built at atlas publication.</p>
      *
      * @param name asset name to resolve
-     * @return resolved region metadata and texture region
+     * @return shared immutable view of the first frame
      * @throws IllegalArgumentException when the asset is not available in the current scene atlas
      */
     AssetRegionRef region(String name);
@@ -26,10 +26,16 @@ public interface AssetsAPI {
      * Resolves an exported atlas region by asset id.
      *
      * @param assetId asset id to resolve
-     * @return resolved region metadata and texture region
+     * @return shared immutable view of the first frame
      * @throws IllegalArgumentException when the asset is not available in the current scene atlas
      */
     AssetRegionRef region(int assetId);
+
+    /**
+     * Resolves a zero-based ordinal after ordering by declared packer index.
+     * Throws IllegalArgumentException for an absent asset or an invalid ordinal.
+     */
+    AssetRegionRef region(int assetId, int frameIndex);
 
     /**
      * Returns whether an asset name can be resolved in the current scene atlas.

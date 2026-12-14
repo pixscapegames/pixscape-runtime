@@ -3,8 +3,6 @@ package games.pixscape.runtime.system;
 import com.artemis.Aspect;
 import com.artemis.ComponentMapper;
 import com.artemis.systems.IteratingSystem;
-import com.badlogic.gdx.graphics.Texture;
-import com.badlogic.gdx.graphics.g2d.TextureAtlas;
 import games.pixscape.runtime.animation.AnimationClipDef;
 import games.pixscape.runtime.animation.AnimationDef;
 import games.pixscape.runtime.component.AnimationComponent;
@@ -19,7 +17,7 @@ import games.pixscape.runtime.render.DirtyBits;
 import games.pixscape.runtime.service.AnimationRegistry;
 import games.pixscape.runtime.service.AtlasAssetBinding;
 import games.pixscape.runtime.service.AtlasRuntimeService;
-import games.pixscape.runtime.service.TextureRegistry;
+import games.pixscape.runtime.service.AtlasRegionMetadata;
 
 /**
  * Updates animated sprite UVs using pre-indexed atlas frame groups.
@@ -37,6 +35,9 @@ public final class AnimationSystem extends IteratingSystem implements ProfiledSy
     private final AnimationRegistry animationRegistry;
 
     private SystemProfiler profiler = SystemProfilers.DISABLED;
+    private String lastTag;
+    private int lastStamp;
+    private int lastRevision;
     private boolean profiling;
     private long profileStartNs;
 
@@ -57,6 +58,7 @@ public final class AnimationSystem extends IteratingSystem implements ProfiledSy
 
     @Override
     protected void begin() {
+        lastTag = null;
         profiling = profiler.enabled();
         if (profiling) {
             profileStartNs = profiler.begin(SystemProfilePhases.ANIMATION);
@@ -68,12 +70,32 @@ public final class AnimationSystem extends IteratingSystem implements ProfiledSy
         return animationRegistry.getByAssetId(assetId);
     }
 
+    // Identity is only a fast hit. Equal but distinct tags use the normal lookup.
+    private int revisionFor(String tag) {
+        int stamp = atlasRuntimeService.publicationReadStamp();
+        if (stamp != 0 && tag != null && tag == lastTag && stamp == lastStamp) {
+            return lastRevision;
+        }
+        int revision = atlasRuntimeService.publicationRevision(tag);
+        lastTag = tag;
+        lastStamp = stamp;
+        lastRevision = revision;
+        return revision;
+    }
+
     @Override
     protected void process(int e) {
         AnimationComponent a = mAnim.get(e);
-        if (a.fps <= 0f || (!a.playing && a.frame >= 0)) return;
+        if (a.fps <= 0f) {
+            return;
+        }
 
         AssetRefComponent src = mSrc.get(e);
+        int revision = revisionFor(src.atlasTag);
+        boolean rebound = mTR.get(e).animationRevision != revision;
+        if (!a.playing && a.frame >= 0 && !rebound) {
+            return;
+        }
         AnimationDef def = animationRegistry.getByAssetId(src.assetId);
         AnimationClipDef clip = def != null ? def.clip(a.currentClip) : null;
         if (clip == null) return;
@@ -96,13 +118,14 @@ public final class AnimationSystem extends IteratingSystem implements ProfiledSy
         int local = (int) (a.stateTime / frameDur);
         local = a.loop ? (local % count) : Math.min(local, count - 1);
 
-        int frameIndex = start + local * dir;
+        int frameIndex = !a.playing && a.frame >= 0 ? a.frame : start + local * dir;
         if (frameIndex < 0) frameIndex = 0;
         if (frameIndex >= regionCount) frameIndex = regionCount - 1;
 
-        if (frameIndex != a.frame) {
+        if (frameIndex != a.frame || rebound) {
             a.frame = frameIndex;
-            applyFrame(e, clip, binding.regionAt(frameIndex));
+            applyFrame(e, clip, binding.frameAt(frameIndex));
+            mTR.get(e).animationRevision = revision;
         }
     }
 
@@ -127,15 +150,15 @@ public final class AnimationSystem extends IteratingSystem implements ProfiledSy
         return Math.abs(Math.max(0, clip.end()) - Math.max(0, clip.start())) + 1;
     }
 
-    private void applyFrame(int e, AnimationClipDef clip, TextureAtlas.AtlasRegion region) {
+    private void applyFrame(int e, AnimationClipDef clip, AtlasRegionMetadata region) {
         TextureRegionComponent tr = mTR.get(e);
         RenderMaterialComponent mat = mMat.get(e);
         if (region == null) return;
 
-        float u1 = region.getU();
-        float v1 = region.getV();
-        float u2 = region.getU2();
-        float v2 = region.getV2();
+        float u1 = region.u1();
+        float v1 = region.v1();
+        float u2 = region.u2();
+        float v2 = region.v2();
 
         if (clip != null && clip.flipX()) {
             float tmp = u1;
@@ -147,18 +170,18 @@ public final class AnimationSystem extends IteratingSystem implements ProfiledSy
         tr.v1 = v1;
         tr.u2 = u2;
         tr.v2 = v2;
-        tr.pixW = region.getRegionWidth();
-        tr.pixH = region.getRegionHeight();
+        tr.pixW = region.pixelWidth();
+        tr.pixH = region.pixelHeight();
         tr.valid = true;
 
-        Texture pageTex = region.getTexture();
-        mat.textureHandle = TextureRegistry.handleOf(pageTex);
+        mat.textureHandle = region.textureHandle();
 
         if (dirty != null) dirty.mark(e, DirtyBits.MATERIAL);
     }
 
     @Override
     protected void end() {
+        lastTag = null;
         if (profiling) {
             profiler.end(SystemProfilePhases.ANIMATION, profileStartNs);
             profiling = false;

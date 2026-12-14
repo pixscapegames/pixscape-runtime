@@ -19,15 +19,27 @@ public final class NormalMapBinding {
     }
 
     NormalMapBinding(AtlasRegion color, AtlasRegion normal) {
+        this(color.rotate ? color.getRegionHeight() : color.getRegionWidth(),
+                color.rotate ? color.getRegionWidth() : color.getRegionHeight(), color.offsetX, color.offsetY, normal);
+    }
+
+    static NormalMapBinding fromFrame(AtlasRegionMetadata color, AtlasRegion normal) {
+        if (color == null) {
+            // Standalone authoring uses the original untrimmed color image.
+            return new NormalMapBinding(normal.originalWidth, normal.originalHeight, 0, 0, normal);
+        }
+        return new NormalMapBinding(color.rotate ? color.pixelHeight() : color.pixelWidth(),
+                color.rotate ? color.pixelWidth() : color.pixelHeight(), color.offsetX, color.offsetY, normal);
+    }
+
+    private NormalMapBinding(float cw, float ch, float offsetX, float offsetY, AtlasRegion normal) {
         textureHandle = TextureRegistry.handleOf(normal.getTexture());
-        float cw = color.rotate ? color.getRegionHeight() : color.getRegionWidth();
-        float ch = color.rotate ? color.getRegionWidth() : color.getRegionHeight();
         colorWidth = cw;
         colorHeight = ch;
         float nw = normal.rotate ? normal.getRegionHeight() : normal.getRegionWidth();
         float nh = normal.rotate ? normal.getRegionWidth() : normal.getRegionHeight();
-        float x = (color.offsetX - normal.offsetX) / nw;
-        float y = (color.offsetY - normal.offsetY) / nh;
+        float x = (offsetX - normal.offsetX) / nw;
+        float y = (offsetY - normal.offsetY) / nh;
         float sx = cw / nw, sy = ch / nh;
         float du = normal.getU2() - normal.getU(), dv = normal.getV2() - normal.getV();
         if (normal.rotate) {

@@ -114,6 +114,18 @@ public final class SortKey64 {
         return packOrdered(passId, shaderIdx, blendModeId, textureHandle, layer, z, tie);
     }
 
+    /** Read the tie of a validated VFX admission. The two layouts share the pass bits. */
+    static int tie(long key) {
+        int shift = unpackPassOrdered(key) == BlendMode.PASS_ORDERED ? ORD_TIE_SHIFT : MAT_TIE_SHIFT;
+        return (int) ((key >>> shift) & TIE_MASK);
+    }
+
+    /** The caller supplies a representable tie. Preserve all remaining fields. */
+    static long withTie(long key, int rank) {
+        int shift = unpackPassOrdered(key) == BlendMode.PASS_ORDERED ? ORD_TIE_SHIFT : MAT_TIE_SHIFT;
+        return (key & ~(TIE_MASK << shift)) | ((long) rank << shift);
+    }
+
     // Unpack debug
     public static int unpackLayerOrdered(long k) {
         return (int) ((k >>> ORD_LAYER_SHIFT) & LAYER_MASK);

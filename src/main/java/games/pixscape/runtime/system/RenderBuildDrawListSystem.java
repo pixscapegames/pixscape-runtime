@@ -88,6 +88,13 @@ public final class RenderBuildDrawListSystem extends BaseSystem implements Profi
         allEntities = world.getAspectSubscriptionManager().get(Aspect.all());
         hierarchySystem = world.getSystem(GameObjectHierarchySystem.class);
         compositionSystem = world.getSystem(GameObjectCompositionSystem.class);
+        if (vfxState != null) {
+            CullingSystem culling = world.getSystem(CullingSystem.class);
+            RenderExtractFrameQueueSystem extraction = world.getSystem(RenderExtractFrameQueueSystem.class);
+            vfxState.admission.configure(culling == null ? null : culling.frameView(),
+                    extraction == null ? null : extraction.layerOffsets(), layerState,
+                    vfxEndExclusive - vfxStartInclusive);
+        }
     }
 
     @Override
@@ -167,14 +174,7 @@ public final class RenderBuildDrawListSystem extends BaseSystem implements Profi
         emitGameObjectBlocks(composition);
 
         if (vfxState != null && vfxStartInclusive >= 0 && vfxEndExclusive > vfxStartInclusive) {
-            int count = Math.min(vfxState.activeCount, vfxEndExclusive - vfxStartInclusive);
-
-            for (int i = 0; i < count; i++) {
-                if (isRenderableVfxIndex(i)) {
-                    composition.add(RenderSourceDomain.SOURCE_VFX, i, vfxState.sortKey[i]);
-                    extractedQuads++;
-                }
-            }
+            extractedQuads += vfxState.admission.append(vfxState, composition, stats);
         }
 
         stats.buildDrawListScannedTiledSlots = tiledVisibleRefCount;
@@ -306,25 +306,6 @@ public final class RenderBuildDrawListSystem extends BaseSystem implements Profi
         boolean[] expanded = new boolean[next];
         System.arraycopy(rootsWithRenderWork, 0, expanded, 0, rootsWithRenderWork.length);
         rootsWithRenderWork = expanded;
-    }
-
-    private boolean isRenderableVfxIndex(int index) {
-        if (vfxState == null || index < 0 || index >= vfxState.activeCount) return false;
-        if (vfxState.textureHandle[index] == 0) return false;
-
-        if (layerState != null) {
-            int layerIdx = vfxState.layerIndex[index];
-
-            if (layerIdx < 0 || layerIdx >= layerState.enabled.length) {
-                return false;
-            }
-
-            if (!layerState.enabled[layerIdx]) {
-                return false;
-            }
-        }
-
-        return true;
     }
 
     public DynamicEntityRenderState getDynamicEntityRenderState() {

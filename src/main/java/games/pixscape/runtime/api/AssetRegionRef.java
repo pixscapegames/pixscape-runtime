@@ -16,8 +16,28 @@ public interface AssetRegionRef {
      */
     String name();
 
+    /** Zero-based ordinal in the ordered group. */
+    int frameIndex();
+
+    /** Packer index, possibly sparse, or -1 for an unindexed image. */
+    int declaredIndex();
+
+    int frameCount();
+
+    float u1();
+
+    float v1();
+
+    float u2();
+
+    float v2();
+
+    /** Snapshot values remain readable after retirement. Reacquire before use. */
+    boolean isCurrent();
+
     /**
-     * Returns this reference's defensive texture-region snapshot.
+     * Creates a fresh defensive snapshot for classic consumers until TA6.
+     * @throws IllegalStateException for a retired or descriptor-only reference
      *
      * <p>Mutating the returned object does not modify the indexed atlas binding. The
      * underlying texture is borrowed: reacquire the reference after atlas replacement

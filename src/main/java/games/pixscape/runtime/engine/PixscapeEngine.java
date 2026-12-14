@@ -2027,9 +2027,7 @@ public final class PixscapeEngine {
         if (sceneTag == null || isBlank(sceneTag)) {
             throw new IllegalStateException("Scene tag must not be null or blank.");
         }
-        TextureAtlas atlas = atlasRuntimeService.getAtlas(sceneTag);
-
-        if (atlas == null) {
+        if (!atlasRuntimeService.hasCatalogue(sceneTag)) {
             throw new IllegalStateException("No atlas loaded for scene: " + sceneTag);
         }
         AtlasRuntimeService.TextureArrayBundle previous = atlasRuntimeService.bundle(sceneTag);
@@ -2066,7 +2064,6 @@ public final class PixscapeEngine {
     }
 
     private void rebuildSceneAssets(String sceneTag) {
-
         ComponentMapper<AssetRefComponent> mSrc = world.getMapper(AssetRefComponent.class);
         ComponentMapper<TextureRegionComponent> mTR = world.getMapper(TextureRegionComponent.class);
         ComponentMapper<RenderMaterialComponent> mMat = world.getMapper(RenderMaterialComponent.class);
@@ -2108,6 +2105,9 @@ public final class PixscapeEngine {
             }
             AtlasRegionMetadata region = binding.metadata();
 
+            // Initial scene hydration uses the authored base image until playback advances.
+            // Only a subsequent publication invalidates an unchanged animation ordinal.
+            tr.animationRevision = atlasRuntimeService.publicationRevision(atlasTag);
             tr.u1 = region.u1();
             tr.v1 = region.v1();
             tr.u2 = region.u2();

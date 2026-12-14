@@ -7,7 +7,6 @@ import com.artemis.utils.IntBag;
 import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.OrthographicCamera;
-import com.badlogic.gdx.graphics.g2d.TextureRegion;
 import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.physics.box2d.Body;
 import com.badlogic.gdx.utils.IntArray;
@@ -468,21 +467,6 @@ public final class PixscapeApiImpl implements PixscapeAPI {
     private static String currentAtlasTag(PixscapeEngine engine) {
         String tag = engine != null ? engine.getCurrentSceneAtlasTag() : null;
         return isBlank(tag) ? "main" : tag;
-    }
-
-    private static String normalizedName(String regionName) {
-        if (regionName == null) return "";
-        int marker = regionName.lastIndexOf("__a");
-        String base = marker >= 0 ? regionName.substring(0, marker) : regionName;
-        int slash = Math.max(base.lastIndexOf('/'), base.lastIndexOf('\\'));
-        if (slash >= 0 && slash + 1 < base.length()) {
-            base = base.substring(slash + 1);
-        }
-        int dot = base.lastIndexOf('.');
-        if (dot > 0) {
-            base = base.substring(0, dot);
-        }
-        return base;
     }
 
     private static int createSpriteEntity(PixscapeEngine engine,
@@ -3410,12 +3394,17 @@ public final class PixscapeApiImpl implements PixscapeAPI {
 
         @Override
         public AssetRegionRef region(String name) {
-            return new AssetRegionRefImpl(requireByName(name));
+            return requireByName(name).reference(0);
         }
 
         @Override
         public AssetRegionRef region(int assetId) {
-            return new AssetRegionRefImpl(requireById(assetId));
+            return region(assetId, 0);
+        }
+
+        @Override
+        public AssetRegionRef region(int assetId, int frameIndex) {
+            return requireById(assetId).reference(frameIndex);
         }
 
         @Override
@@ -3463,47 +3452,6 @@ public final class PixscapeApiImpl implements PixscapeAPI {
                 );
             }
             return binding;
-        }
-    }
-
-    static final class AssetRegionRefImpl implements AssetRegionRef {
-        private final int assetId;
-        private final String name;
-        private final TextureRegion region;
-        private final float width;
-        private final float height;
-
-        AssetRegionRefImpl(AtlasAssetBinding binding) {
-            this.assetId = binding.assetId();
-            this.name = normalizedName(binding.regionGroup());
-            this.region = new TextureRegion(binding.firstRegion());
-            this.width = binding.metadata().pixelWidth();
-            this.height = binding.metadata().pixelHeight();
-        }
-
-        @Override
-        public int assetId() {
-            return assetId;
-        }
-
-        @Override
-        public String name() {
-            return name;
-        }
-
-        @Override
-        public TextureRegion region() {
-            return region;
-        }
-
-        @Override
-        public float width() {
-            return width;
-        }
-
-        @Override
-        public float height() {
-            return height;
         }
     }
 

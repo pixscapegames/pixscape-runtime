@@ -1,5 +1,7 @@
 package games.pixscape.runtime.render.lighting;
 
+import com.badlogic.gdx.utils.NumberUtils;
+
 import com.artemis.World;
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.graphics.*;
@@ -189,6 +191,7 @@ public class ForwardLightingRenderer {
 
     public void render(FrameRenderQueue queue, LayerStateSOA layers, OrthographicCamera camera,
                        LightingRenderer shadows, float ambientR, float ambientG, float ambientB, RenderStats stats) {
+        shadows.checkForwardPublication(bundle);
         admitQueue(queue, bundle, preparedNormalMaps);
         this.stats = stats;
         worldDraws = presentationDraws = normalFlushes = blendFlushes = capacityFlushes = endFlushes = 0;
@@ -206,8 +209,11 @@ public class ForwardLightingRenderer {
             if (queue.lighting.timer != null) queue.lighting.timer.begin(LightingPassTimer.RECEIVERS);
             receiverShader = packedShader;
             bindReceiverUniforms(queue, camera, shadows, ambientR, ambientG, ambientB);
-            bundle.textureArray.bind(0);
-            stats.textureBinds++;
+            // Studio can admit a standalone-only queue before the first snapshot exists.
+            if (bundle != null) {
+                bundle.textureArray.bind(0);
+                stats.textureBinds++;
+            }
             Gdx.gl.glEnable(GL20.GL_BLEND);
             Gdx.gl.glBlendEquation(GL20.GL_FUNC_ADD);
             renderEntries(queue, layers, camera, shadows, ambientR, ambientG, ambientB);
@@ -380,14 +386,21 @@ public class ForwardLightingRenderer {
             data[out + SCREEN_OFFSET + 1] = ca * quad[c0 * 2 + 1] + cb * quad[c1 * 2 + 1] + cc * quad[c2 * 2 + 1];
             float u = ca * (c0 >= 2 ? 1 : 0) + cb * (c1 >= 2 ? 1 : 0) + cc * (c2 >= 2 ? 1 : 0), v = ca * (c0 == 1 || c0 == 2 ? 1 : 0) + cb * (c1 == 1 || c1 == 2 ? 1 : 0) + cc * (c2 == 1 || c2 == 2 ? 1 : 0);
             int cached = k * 11;
-            data[out + UV_OFFSET] = q.u1[i] + u * (q.u2[i] - q.u1[i]);
-            data[out + UV_OFFSET + 1] = q.atlasBottomV(i) + v * (q.atlasTopV(i) - q.atlasBottomV(i));
+            if (q.hasVfxUvs(i)) {
+                // Use the same triangle and barycentric weights as the screen position.
+                data[out + UV_OFFSET] = ca * q.drawU(i, c0) + cb * q.drawU(i, c1) + cc * q.drawU(i, c2);
+                data[out + UV_OFFSET + 1] = ca * q.drawV(i, c0) + cb * q.drawV(i, c1) + cc * q.drawV(i, c2);
+            } else {
+                data[out + UV_OFFSET] = q.u1[i] + u * (q.u2[i] - q.u1[i]);
+                data[out + UV_OFFSET + 1] = q.atlasBottomV(i) + v * (q.atlasTopV(i) - q.atlasBottomV(i));
+            }
             for (int c = 0; c < 3; c++) {
                 data[out + PHYSICAL_OFFSET + c] = source < 0 ? 0 : immutable != null ? immutable[cached + c] : pa * physical[source + c] + pb * physical[source + 8 + c] + pc * physical[source + 16 + c];
                 data[out + NORMAL_OFFSET + c] = source < 0 ? 0 : immutable != null ? immutable[cached + 3 + c] : pa * physical[source + 5 + c] + pb * physical[source + 13 + c] + pc * physical[source + 21 + c];
             }
             data[out + PHYSICAL_OFFSET + 3] = s == null ? 0 : s.receiverShadowGroup(source);
-            data[out + COLOR_OFFSET] = q.colorPacked[i];
+            data[out + COLOR_OFFSET] = q.hasVertexColors(i)
+                    ? vertexColor(q, i, c0, c1, c2, ca, cb, cc) : q.colorPacked[i];
             data[out + vertexStride - 6] = material;
             data[out + vertexStride - 5] = parameterRows.currentId();
             data[out + vertexStride - 4] = Math.min(q.u1[i], q.u2[i]);
@@ -471,5 +484,27 @@ public class ForwardLightingRenderer {
         receiverShader = null;
         bundle = null;
         admittedWorld = null;
+    }
+
+    static float vertexColor(FrameRenderQueue queue, int i, int a, int b, int c, float wa, float wb, float wc) {
+        if (wa == 1f) {
+            return queue.drawColor(i, a);
+        }
+        if (wb == 1f) {
+            return queue.drawColor(i, b);
+        }
+        if (wc == 1f) {
+            return queue.drawColor(i, c);
+        }
+        int x = NumberUtils.floatToRawIntBits(queue.drawColor(i, a));
+        int y = NumberUtils.floatToRawIntBits(queue.drawColor(i, b));
+        int z = NumberUtils.floatToRawIntBits(queue.drawColor(i, c));
+        int bits = 0;
+        for (int shift = 0; shift <= 24; shift += 8) {
+            float value = wa * ((x >>> shift) & 255) + wb * ((y >>> shift) & 255) + wc * ((z >>> shift) & 255);
+            int channel = shift == 24 ? 2 * Math.round(value * 0.5f) : Math.round(value);
+            bits |= channel << shift;
+        }
+        return NumberUtils.intToFloatColor(bits);
     }
 }

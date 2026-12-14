@@ -7,12 +7,8 @@ import com.artemis.EntitySubscription;
 import com.artemis.annotations.All;
 import com.artemis.utils.IntBag;
 import com.badlogic.gdx.files.FileHandle;
-import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.OrthographicCamera;
-import com.badlogic.gdx.graphics.Texture;
 import com.badlogic.gdx.graphics.g2d.Batch;
-import com.badlogic.gdx.graphics.g2d.Sprite;
-import com.badlogic.gdx.math.collision.BoundingBox;
 import com.badlogic.gdx.utils.Array;
 import com.badlogic.gdx.utils.IntIntMap;
 import com.badlogic.gdx.utils.IntMap;
@@ -32,21 +28,15 @@ import games.pixscape.runtime.render.SortKey64;
 import games.pixscape.runtime.render.VfxRenderState;
 import games.pixscape.runtime.service.AtlasRuntimeService;
 import games.pixscape.runtime.service.PhysicsService;
-import games.pixscape.runtime.service.TextureRegistry;
 
 /**
  * SOA version of particles: updates ParticleEffect and
  * injects each active particle Sprite into VfxRenderState.
  */
 @All({ParticleEmitterComponent.class, TransformComponent.class})
-public final class RenderParticleSyncSystem extends BaseSystem implements ProfiledSystem {
+public final class RenderParticleSyncSystem extends BaseSystem implements ProfiledSystem, AtlasRuntimeService.ParticleImageGuard {
 
-    private final OrthographicCamera camera;
     private final VfxRenderState vfxState;
-
-    // perf cache: avoids TextureRegistry.handleOf(tex) for each particle
-    private Texture lastTex = null;
-    private int lastTexHandle = 0;
 
     // cache : entityId -> ParticleEffect
     private final IntMap<ParticleEffectPool.PooledEffect> effects = new IntMap<>();
@@ -84,7 +74,6 @@ public final class RenderParticleSyncSystem extends BaseSystem implements Profil
                                     AtlasRuntimeService atlasRuntimeService,
                                     FileHandle effectsRoot) {
         this.vfxState = vfxState;
-        this.camera = camera;
         this.defaultShaderIdx = defaultShaderIdx;
         this.atlasRuntimeService = atlasRuntimeService;
         this.particleAvailability =
@@ -185,7 +174,27 @@ public final class RenderParticleSyncSystem extends BaseSystem implements Profil
     }
 
     @Override
+    public void collectImageNames(String tag, ObjectSet<String> required) {
+        for (IntMap.Entry<ParticleEffectPool.PooledEffect> entry : effects) {
+            if (tag != null && tag.equals(effectAtlasTags.get(entry.key))) {
+                ParticleRuntimeAvailability.collectImageNames(entry.value, required);
+            }
+        }
+    }
+
+    @Override
+    protected void dispose() {
+        if (atlasRuntimeService != null) {
+            atlasRuntimeService.removeParticleImageGuard(this);
+        }
+        invalidateAllEffects();
+    }
+
+    @Override
     protected void initialize() {
+        if (atlasRuntimeService != null) {
+            atlasRuntimeService.addParticleImageGuard(this);
+        }
         subscription = world.getAspectSubscriptionManager().get(
                 Aspect.all(ParticleEmitterComponent.class, TransformComponent.class)
         );
@@ -307,11 +316,6 @@ public final class RenderParticleSyncSystem extends BaseSystem implements Profil
                 continue;
             }
 
-            // culling effect-level : bounding box vs camera
-            if (!isEffectVisible(fx)) {
-                continue;
-            }
-
             // enabled=false => the effect lives but nothing is rendered
             if (ov != null && !ov.enabled) {
                 continue;
@@ -396,31 +400,6 @@ public final class RenderParticleSyncSystem extends BaseSystem implements Profil
         appliedLooping.put(entityId, looping ? 1 : 0);
     }
 
-    private boolean isEffectVisible(ParticleEffect fx) {
-        BoundingBox box = fx.getBoundingBox();
-        if (!box.isValid()) return false;
-
-        float halfW = camera.viewportWidth * 0.5f * camera.zoom;
-        float halfH = camera.viewportHeight * 0.5f * camera.zoom;
-        float camX = camera.position.x;
-        float camY = camera.position.y;
-
-        float viewMinX = camX - halfW;
-        float viewMaxX = camX + halfW;
-        float viewMinY = camY - halfH;
-        float viewMaxY = camY + halfH;
-
-        float minX = box.min.x;
-        float maxX = box.max.x;
-        float minY = box.min.y;
-        float maxY = box.max.y;
-
-        boolean overlapX = maxX >= viewMinX && minX <= viewMaxX;
-        boolean overlapY = maxY >= viewMinY && minY <= viewMaxY;
-
-        return overlapX && overlapY;
-    }
-
     /**
      * Invalidates particle instances and prepared pools without preparing resources.
      */
@@ -439,8 +418,6 @@ public final class RenderParticleSyncSystem extends BaseSystem implements Profil
         effectAtlasTags.clear();
         appliedLooping.clear();
         particleAvailability.clear();
-        lastTex = null;
-        lastTexHandle = 0;
     }
 
     /**
@@ -448,7 +425,7 @@ public final class RenderParticleSyncSystem extends BaseSystem implements Profil
      * restarting emitters, advancing simulation, or changing their live particle storage.
      */
     public void rebindAtlas(String atlasTag, Array<String> declaredEffectPaths) {
-        if (atlasRuntimeService.getAtlas(atlasTag) == null) {
+        if (!atlasRuntimeService.hasCatalogue(atlasTag)) {
             return;
         }
         ObjectSet<String> required = new ObjectSet<String>();
@@ -464,14 +441,13 @@ public final class RenderParticleSyncSystem extends BaseSystem implements Profil
                 required.add(ParticleEffectPath.normalize(path));
             }
         }
-        particleAvailability.rebindAtlas(atlasTag, required);
+        Array<ParticleEffect> live = new Array<>();
         for (IntMap.Entry<ParticleEffectPool.PooledEffect> entry : effects) {
             if (atlasTag.equals(effectAtlasTags.get(entry.key))) {
-                entry.value.loadEmitterImages(atlasRuntimeService.getAtlas(atlasTag));
+                live.add(entry.value);
             }
         }
-        lastTex = null;
-        lastTexHandle = 0;
+        particleAvailability.rebindAtlas(atlasTag, required, live);
     }
 
     /** INTERNAL authoring boundary: transfers a live standalone preview without restarting it. */
@@ -481,7 +457,7 @@ public final class RenderParticleSyncSystem extends BaseSystem implements Profil
             throw new IllegalArgumentException("A live particle emitter and effect are required.");
         }
         requirePrepared(emitter.atlasTag, emitter.effectPath);
-        effect.loadEmitterImages(atlasRuntimeService.getAtlas(emitter.atlasTag));
+        particleAvailability.bindImages(emitter.atlasTag, effect);
         ParticleEffectPool.PooledEffect previous = effects.put(entityId, effect);
         if (previous != null && previous != effect) {
             previous.free();
@@ -489,8 +465,6 @@ public final class RenderParticleSyncSystem extends BaseSystem implements Profil
         effectPaths.put(entityId, normalized(emitter.effectPath));
         effectAtlasTags.put(entityId, normalized(emitter.atlasTag));
         applyLooping(entityId, effect, emitter.looping);
-        lastTex = null;
-        lastTexHandle = 0;
     }
 
     private void collectEffect(ParticleEffect fx,
@@ -527,7 +501,7 @@ public final class RenderParticleSyncSystem extends BaseSystem implements Profil
         }
     }
 
-    private void pushParticle(Sprite sprite,
+    private void pushParticle(Particle sprite,
                               int blendId,
                               int layerIndex,
                               int zIndex,
@@ -566,62 +540,20 @@ public final class RenderParticleSyncSystem extends BaseSystem implements Profil
             y4 = cy + (y4 - cy) * sizeMul;
         }
 
+        int texHandle = sprite.renderHandle();
+        if (!vfxState.admission.acceptParticle(texHandle, layerIndex, defaultShaderIdx,
+                x1, y1, x2, y2, x3, y3, x4, y4)) {
+            return;
+        }
+
         // UV rect
         float uMin = Math.min(Math.min(u1, u2), Math.min(u3, u4));
         float uMax = Math.max(Math.max(u1, u2), Math.max(u3, u4));
         float vMin = Math.min(Math.min(vv1, vv2), Math.min(vv3, vv4));
         float vMax = Math.max(Math.max(vv1, vv2), Math.max(vv3, vv4));
 
-        // color (spriteColor * tintRgba), then alphaMul
-        Color col = sprite.getColor();
-        float r = col.r, g = col.g, b = col.b, a = col.a;
-
-        if (tintRgba != -1) {
-            float tr = ((tintRgba >>> 24) & 0xff) / 255f;
-            float tg = ((tintRgba >>> 16) & 0xff) / 255f;
-            float tb = ((tintRgba >>> 8) & 0xff) / 255f;
-            float ta = (tintRgba & 0xff) / 255f;
-            r *= tr;
-            g *= tg;
-            b *= tb;
-            a *= ta;
-        }
-        if (alphaMul != 1f) a *= alphaMul;
-
-        // clamp
-        if (r < 0f) r = 0f;
-        else if (r > 1f) r = 1f;
-        if (g < 0f) g = 0f;
-        else if (g > 1f) g = 1f;
-        if (b < 0f) b = 0f;
-        else if (b > 1f) b = 1f;
-        if (a < 0f) a = 0f;
-        else if (a > 1f) a = 1f;
-
-        float colorPacked = Color.toFloatBits(r, g, b, a);
-
-        // --- material / texture array ---
-        Texture tex = sprite.getTexture();
-        int texHandle;
-        if (tex == lastTex) {
-            texHandle = lastTexHandle;
-        } else {
-            texHandle = TextureRegistry.handleOf(tex);
-            lastTex = tex;
-            lastTexHandle = texHandle;
-        }
-
-        // sort
-        int runtimeOrder = vfxState.activeCount & ((1 << SortKey64.TIE_BITS) - 1);
-
-        long sortKey = SortKey64.packForBlend(
-                defaultShaderIdx,
-                blendId,
-                texHandle,
-                layerIndex,
-                zIndex,
-                runtimeOrder
-        );
+        // The final tie is assigned in logical order after mutable direct slots are finalized.
+        long sortKey = SortKey64.packForBlend(defaultShaderIdx, blendId, texHandle, layerIndex, zIndex, 0);
 
         int slot = vfxState.addParticleQuad(
                 texHandle,
@@ -644,10 +576,12 @@ public final class RenderParticleSyncSystem extends BaseSystem implements Profil
                 vMin,
                 uMax,
                 vMax,
-                colorPacked,
+                0f,
                 RenderRepeatFlags.NONE,
-                sourceEmitter
+                sourceEmitter,
+                v, sprite.getColor(), tintRgba, alphaMul
         );
+        vfxState.admission.collectedParticle(slot);
         vfxState.ignoreAmbientLighting[slot] = ignoreAmbientLighting;
     }
 

@@ -1,7 +1,7 @@
 package games.pixscape.runtime.particle;
 
 import com.badlogic.gdx.files.FileHandle;
-import com.badlogic.gdx.graphics.g2d.TextureAtlas;
+import com.badlogic.gdx.utils.Array;
 import com.badlogic.gdx.utils.ObjectMap;
 import com.badlogic.gdx.utils.ObjectSet;
 import games.pixscape.runtime.service.AtlasRuntimeService;
@@ -92,22 +92,53 @@ public final class ParticleRuntimeAvailability {
 
     /** Visits only prepared pools at an explicit atlas publication boundary, never per frame. */
     public void rebindAtlas(String atlasTag, ObjectSet<String> requiredPaths) {
-        TextureAtlas atlas = atlasRuntimeService.getAtlas(atlasTag);
-        if (atlas == null) {
+        rebindAtlas(atlasTag, requiredPaths, new Array<ParticleEffect>());
+    }
+
+    public static void collectImageNames(ParticleEffect effect, ObjectSet<String> required) {
+        Array<ParticleEmitter> emitters = effect.getEmitters();
+        for (int i = 0; i < emitters.size; i++) {
+            Array<String> paths = emitters.get(i).getImagePaths();
+            for (int k = 0; k < paths.size; k++) {
+                required.add(ParticleImages.imageName(paths.get(k)));
+            }
+        }
+    }
+
+    public void bindImages(String tag, ParticleEffect effect) {
+        new ParticleImages(effect, atlasRuntimeService, tag).apply(effect);
+    }
+
+    /** Resolve every active and retained dependency before changing any emitter. */
+    public void rebindAtlas(String atlasTag, ObjectSet<String> requiredPaths, Array<ParticleEffect> live) {
+        if (!atlasRuntimeService.hasCatalogue(atlasTag)) {
             return;
         }
         String prefix = requireText(atlasTag, "atlasTag") + "|";
+        ObjectMap<ParticleEffectPool, ParticleImages> plans = new ObjectMap<>();
+        for (ObjectMap.Entry<String, ParticleEffectPool> entry : pools) {
+            if (entry.key.startsWith(prefix) && requiredPaths.contains(entry.key.substring(prefix.length()))) {
+                plans.put(entry.value, new ParticleImages(entry.value.template(), atlasRuntimeService, atlasTag));
+            }
+        }
+        Array<ParticleImages> active = new Array<>(live.size);
+        for (int i = 0; i < live.size; i++) {
+            active.add(new ParticleImages(live.get(i), atlasRuntimeService, atlasTag));
+        }
         ObjectMap.Entries<String, ParticleEffectPool> entries = pools.entries();
         while (entries.hasNext()) {
             ObjectMap.Entry<String, ParticleEffectPool> entry = entries.next();
             if (entry.key.startsWith(prefix)) {
                 if (requiredPaths.contains(entry.key.substring(prefix.length()))) {
-                    entry.value.rebindAtlas(atlas);
+                    entry.value.publish(plans.get(entry.value));
                 } else {
                     entry.value.clear();
                     entries.remove();
                 }
             }
+        }
+        for (int i = 0; i < live.size; i++) {
+            active.get(i).apply(live.get(i));
         }
     }
 
@@ -129,8 +160,7 @@ public final class ParticleRuntimeAvailability {
             throw new IllegalStateException("Particle effect file is unavailable: "
                     + effectFile.path());
         }
-        TextureAtlas atlas = atlasRuntimeService.getAtlas(normalizedAtlasTag);
-        if (atlas == null) {
+        if (!atlasRuntimeService.hasCatalogue(normalizedAtlasTag)) {
             throw new IllegalStateException("Particle atlas is unavailable: "
                     + normalizedAtlasTag + " (effect " + normalizedEffectPath + ")");
         }
@@ -139,7 +169,8 @@ public final class ParticleRuntimeAvailability {
         templateConstructionCount++;
         try {
             fileParseCount++;
-            template.load(effectFile, atlas);
+            template.loadEmitters(effectFile);
+            bindImages(normalizedAtlasTag, template);
             template.setEmittersCleanUpBlendFunction(false);
             // Pool.max bounds retained free effects, not concurrent effects. Exhaustion grows on demand.
             ParticleEffectPool created = new ParticleEffectPool(template, initialInstances, Math.max(16, initialInstances)) {
@@ -147,7 +178,9 @@ public final class ParticleRuntimeAvailability {
                 protected PooledEffect newObject() {
                     PooledEffect effect = super.newObject();
                     for (ParticleEmitter emitter : effect.getEmitters()) {
-                        if (!emitter.getSprites().isEmpty()) emitter.preAllocateParticles();
+                        if (emitter.imageCount() > 0) {
+                            emitter.preAllocateParticles();
+                        }
                     }
                     effectConstructionCount++;
                     return effect;

@@ -5,7 +5,6 @@ import com.artemis.ComponentMapper;
 import com.artemis.EntitySubscription;
 import com.artemis.World;
 import com.artemis.utils.IntBag;
-import com.badlogic.gdx.Application;
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.graphics.*;
 import com.badlogic.gdx.graphics.glutils.FrameBuffer;
@@ -21,17 +20,36 @@ import games.pixscape.runtime.render.LayerStateSOA;
 import games.pixscape.runtime.render.ShaderOrigin;
 import games.pixscape.runtime.render.WorldLightComposition;
 import games.pixscape.runtime.render.batch.performance.RenderStats;
+import games.pixscape.runtime.service.AtlasRuntimeService.TextureArrayBundle;
 import games.pixscape.runtime.service.ShaderRegistry;
+import games.pixscape.runtime.service.TextureRegistry;
 
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
+import java.util.function.Supplier;
 
 /**
  * Common Runtime/Studio lighting consumer. GPU preparation is confined to the frame boundary.
  */
 public final class LightingRenderer {
     private ShaderProgram receiver, mappedReceiver, firstShadow, secondShadow, accumulate;
+    private ShaderProgram classicFirst, classicSecond, classicReceiver, classicMappedReceiver;
+    private final Supplier<TextureArrayBundle> publication;
+    private final boolean allowStandalone;
+    private Object preparedToken;
     private LightingBatch batch;
+
+    /** Explicit classic batches (low-level integrations and tests) have no array source. */
+    public LightingRenderer() {
+        this(null, true);
+    }
+
+    /** The native batch requires its current publication. Studio may also submit standalone images. */
+    public LightingRenderer(Supplier<TextureArrayBundle> publication, boolean allowStandalone) {
+        this.publication = publication;
+        this.allowStandalone = allowStandalone;
+    }
+
     private int shadowColorSlots = 4;
     private FrameBuffer scratch, atlas, secondAtlas;
     private Mesh screen;
@@ -52,6 +70,7 @@ public final class LightingRenderer {
     private static final float[] UPS = {0, -1, 0, 0, -1, 0, 0, 0, 1, 0, 0, -1, 0, -1, 0, 0, -1, 0};
     public long shadowCpuNs, receiverCpuNs, accumulationCpuNs;
     public int selectedCasters, shadowDraws, receiverDraws;
+    public int arrayShadowLights, classicShadowLights;
     public long shadowUploadedBytes, shadowPreparationCpuNs;
     public int shadowUploads;
     /**
@@ -121,6 +140,11 @@ public final class LightingRenderer {
     }
 
     private void prepareResources(World world, WorldLightComposition composition, boolean shadowsOnly) {
+        if (!shadowsOnly) {
+            // Cold preparation also covers integrations without a geometry system.
+            TextureArrayBundle bundle = publication == null ? null : publication.get();
+            preparedToken = bundle == null ? null : bundle.publicationToken();
+        }
         if (preparedWorld != world) {
             preparedWorld = world;
             games.pixscape.runtime.system.LightingGeometrySystem geometry = world.getSystem(games.pixscape.runtime.system.LightingGeometrySystem.class);
@@ -134,10 +158,7 @@ public final class LightingRenderer {
         prepareBatch();
         batch.prepareNormalMaps(useNormalMaps && !shadowsOnly);
         if (receiver != null && preparedNormalMaps != useNormalMaps) {
-            receiver.dispose();
-            receiver = null;
-            if (mappedReceiver != null) mappedReceiver.dispose();
-            mappedReceiver = null;
+            disposeReceivers();
             accumulate.dispose();
             accumulate = null;
             screen.dispose();
@@ -145,20 +166,21 @@ public final class LightingRenderer {
         }
         if (receiver == null && !shadowsOnly) {
             preparedNormalMaps = useNormalMaps;
-            String version = Gdx.app.getType() == Application.ApplicationType.Desktop ? "#version 330 core\n" :
-                    "#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\n";
-            receiver = compile(receiverVertex(version, false), receiverFragment(version, false, ShaderRegistry.surfaceLightingSources(false)));
-            if (useNormalMaps)
-                mappedReceiver = compile(receiverVertex(version, true), receiverFragment(version, true, ShaderRegistry.surfaceLightingSources(false)));
+            String version = ShaderRegistry.surfaceVersion();
+            int slots = publication == null ? 4 : 1;
+            String visible = ShaderRegistry.surfaceLightingSources(false);
+            receiver = compile(receiverVertex(version, false), receiverFragment(version, false, visible, slots));
+            if (useNormalMaps) {
+                mappedReceiver = compile(receiverVertex(version, true), receiverFragment(version, true, visible, slots));
+            }
+            if (allowStandalone && publication != null) {
+                classicReceiver = compile(receiverVertex(version, false), receiverFragment(version, false, visible, 4));
+                if (useNormalMaps) {
+                    classicMappedReceiver = compile(receiverVertex(version, true), receiverFragment(version, true, visible, 4));
+                }
+            }
             accumulate = compile(version + "in vec3 a_position;in vec2 a_texCoord0;out vec2 uv;void main(){uv=a_texCoord0;gl_Position=vec4(a_position,1.);}",
                     version + "in vec2 uv;uniform sampler2D u_original,u_contribution;out vec4 result;void main(){vec3 base=texture(u_original,uv).rgb,c=texture(u_contribution,uv).rgb;result=vec4(c/max(base,vec3(1./65536.)),0.);}");
-            receiver.bind();
-            samplers(receiver);
-            if (useNormalMaps) {
-                mappedReceiver.bind();
-                samplers(mappedReceiver);
-                for (int i = 0; i < 4; i++) mappedReceiver.setUniformi("u_normal" + i, i + 5);
-            }
             screen = new Mesh(true, 4, 6, VertexAttribute.Position(), VertexAttribute.TexCoords(0));
             screen.setVertices(new float[]{-1, -1, 0, 0, 0, -1, 1, 0, 0, 1, 1, 1, 0, 1, 1, 1, -1, 0, 1, 0});
             screen.setIndices(new short[]{0, 1, 2, 2, 3, 0});
@@ -219,8 +241,8 @@ public final class LightingRenderer {
                 + "gl_Position=u_matrix*vec4(a_screen,0.,1.);}";
     }
 
-    private static String receiverFragment(String version, boolean mapped, String surface) {
-        String sample = shadowImageSource(4);
+    private static String receiverFragment(String version, boolean mapped, String surface, int slots) {
+        String sample = shadowImageSource(slots);
         String inputs = "in vec3 p;in vec2 uv;in vec3 n;in vec4 color;flat in vec4 flags;flat in float exclusionId;";
         return mapped ? LightingShaderSources.legacyMappedReceiver(version, inputs, sample, surface) : LightingShaderSources.legacyReceiver(version, inputs, sample, surface);
     }
@@ -233,11 +255,14 @@ public final class LightingRenderer {
         String visible = surface == null ? ShaderRegistry.surfaceLightingSources(false) : surface.lightingFunctions(false);
         String mask = surface == null ? ShaderRegistry.surfaceLightingSources(true) : surface.lightingFunctions(true);
         for (boolean mapped : new boolean[]{false, true}) {
-            compile(receiverVertex(version, mapped), receiverFragment(version, mapped, visible)).dispose();
+            compile(receiverVertex(version, mapped), receiverFragment(version, mapped, visible, 1)).dispose();
+            compile(receiverVertex(version, mapped), receiverFragment(version, mapped, visible, 4)).dispose();
             compile(LightingShaderSources.forwardVertex(version, mapped), LightingShaderSources.forwardReceiver(version, mapped, "uniform sampler2DArray u_array;vec2 surfaceImageSize(){return vec2(textureSize(u_array,0).xy);}", "texture(u_array,vec3(uv,flags.x))", visible)).dispose();
         }
-        for (boolean second : new boolean[]{false, true})
+        for (boolean second : new boolean[]{false, true}) {
+            compile(shadowVertex(version), shadowFragment(version, 1, second, mask)).dispose();
             compile(shadowVertex(version), shadowFragment(version, 8, second, mask)).dispose();
+        }
     }
 
     private static String shadowVertex(String version) {
@@ -264,25 +289,42 @@ public final class LightingRenderer {
     }
 
     private void prepareShadowProgram() {
-        if (firstShadow != null && secondShadow != null) return;
+        if (firstShadow != null && secondShadow != null
+                && (!allowStandalone || publication == null || classicFirst != null && classicSecond != null)) {
+            return;
+        }
         prepareBatch();
-        String version = Gdx.app.getType() == Application.ApplicationType.Desktop ? "#version 330 core\n" :
-                "#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\n";
-        // exclusionId is the cold shadow-group key supplied by LightingBatch, not a
-        // geometric support ID. Both passes and both receiver paths use that same key.
-        // Discard every layer of id1's group before depth-testing d2: an exterior
-        // occultant behind several connected wall supports must remain available.
+        String version = ShaderRegistry.surfaceVersion();
+        String mask = ShaderRegistry.surfaceLightingSources(true);
+        int slots = publication == null ? shadowColorSlots : 1;
         if (firstShadow == null) {
-            firstShadow = compile(shadowVertex(version), shadowFragment(version, shadowColorSlots, false, ShaderRegistry.surfaceLightingSources(true)));
-            firstShadow.bind();
-            samplers(firstShadow, shadowColorSlots);
+            firstShadow = shadowProgram(version, slots, false, mask);
         }
         if (secondShadow == null) {
-            secondShadow = compile(shadowVertex(version), shadowFragment(version, shadowColorSlots, true, ShaderRegistry.surfaceLightingSources(true)));
-            secondShadow.bind();
-            samplers(secondShadow, shadowColorSlots);
-            secondShadow.setUniformi("u_firstIdentity", shadowColorSlots);
+            secondShadow = shadowProgram(version, slots, true, mask);
         }
+        if (allowStandalone && publication != null) {
+            if (classicFirst == null) {
+                classicFirst = shadowProgram(version, shadowColorSlots, false, mask);
+            }
+            if (classicSecond == null) {
+                classicSecond = shadowProgram(version, shadowColorSlots, true, mask);
+            }
+        }
+    }
+
+    private static ShaderProgram shadowProgram(String version, int slots, boolean second, String mask) {
+        ShaderProgram program = compile(shadowVertex(version), shadowFragment(version, slots, second, mask));
+        program.bind();
+        if (slots == 1) {
+            program.setUniformi("u_colorArray", 0);
+        } else {
+            samplers(program, slots);
+        }
+        if (second) {
+            program.setUniformi("u_firstIdentity", slots);
+        }
+        return program;
     }
 
     // Reserve one fragment texture unit for id1 in the second depth pass.
@@ -291,6 +333,12 @@ public final class LightingRenderer {
     }
 
     static String shadowImageSource(int slots) {
+        if (slots == 1) {
+            return "uniform sampler2DArray u_colorArray;"
+                    + "vec4 imageAt(vec2 uv){return texture(u_colorArray,vec3(uv,flags.x));}"
+                    + "vec4 image(){return imageAt(uv);}vec4 surfaceImageAt(vec2 uv){return imageAt(uv);}"
+                    + "vec2 surfaceImageSize(){return vec2(textureSize(u_colorArray,0).xy);}";
+        }
         StringBuilder source = new StringBuilder("uniform sampler2D ");
         for (int i = 0; i < slots; i++) {
             if (i > 0) source.append(',');
@@ -349,18 +397,85 @@ public final class LightingRenderer {
     public void prepareFrame(LightingFrame frame) {
         long start = System.nanoTime();
         int required = 0;
+        TextureArrayBundle bundle = publication == null ? null : publication.get();
+        preparedToken = null;
+        Object token = bundle == null ? null : bundle.publicationToken();
         for (int i = 0; i < frame.lights.size; i++) {
             LightingFrame.Light light = frame.lights.get(i);
             if (light.quality == 0) continue;
             frame.casterIndex.query(frame, light, 256, frame.staticCasterCount);
-            required = Math.max(required, batch.requiredReplayBatches(frame, frame.casterIndex.candidates));
+            light.arrayShadows = selectArray(frame, bundle, allowStandalone);
+            required = Math.max(required, batch.requiredReplayBatches(frame, frame.casterIndex.candidates,
+                    light.arrayShadows ? bundle : null));
         }
         boolean sceneChanged = preparedCasterRevision != frame.staticCasterRevision || frame.casters.size < preparedCasterCount;
         if (required > batch.replayCapacity() || sceneChanged && required < batch.replayCapacity())
             batch.prepareReplayCapacity(required);
+        preparedToken = token;
         preparedCasterCount = frame.casters.size;
         preparedCasterRevision = frame.staticCasterRevision;
         shadowPreparationCpuNs = System.nanoTime() - start;
+    }
+
+    /** Only nonempty candidates participate. A missing entry is eligible for Studio's classic preflight. */
+    static boolean selectArray(LightingFrame frame, TextureArrayBundle bundle, boolean allowStandalone) {
+        boolean covered = bundle != null;
+        for (int i = 0; i < frame.casterIndex.candidates.size; i++) {
+            LightingFrame.Caster caster = frame.casters.get(frame.casterIndex.candidates.get(i));
+            if (LightingBatch.shadowVertices(caster) == 0) {
+                continue;
+            }
+            int handle = caster.texture;
+            int layer = colorLayer(bundle, handle, allowStandalone);
+            if (layer < 0) {
+                covered = false;
+            }
+            caster.preparedTexture = handle;
+            caster.shadowLayer = layer;
+        }
+        if (!covered && !allowStandalone) {
+            throw new LightingAdmissionException("Missing native shadow color publication");
+        }
+        return covered;
+    }
+
+    /** Only an absent entry may select the standalone path. An invalid mapping is never white. */
+    public static int colorLayer(TextureArrayBundle bundle, int handle, boolean allowStandalone) {
+        if (handle <= TextureRegistry.INVALID_HANDLE) {
+            throw new LightingAdmissionException("Invalid lighting texture handle " + handle);
+        }
+        int layer = bundle == null ? -1 : bundle.handle2layer.get(handle, -1);
+        if (layer < 0 && allowStandalone && (bundle == null || !bundle.handle2layer.containsKey(handle))) {
+            return -1;
+        }
+        if (bundle == null || layer < 0 || layer >= bundle.textureArray.getDepth()
+                || (layer == 0) != (handle == TextureRegistry.WHITE_HANDLE)) {
+            throw new LightingAdmissionException("Invalid lighting layer " + layer + " for handle " + handle);
+        }
+        return layer;
+    }
+
+    public boolean usesColorArray() {
+        return publication != null;
+    }
+
+    public boolean allowsStandalone() {
+        return allowStandalone;
+    }
+
+    /** All lighting passes borrow the same prepared generation, including material replays. */
+    public TextureArrayBundle currentPublication() {
+        TextureArrayBundle active = publication == null ? null : publication.get();
+        if ((active == null ? null : active.publicationToken()) != preparedToken) {
+            throw new LightingAdmissionException("Lighting color publication changed after frame preparation");
+        }
+        return active;
+    }
+
+    void checkForwardPublication(TextureArrayBundle receiver) {
+        if (publication != null && publication.get() != receiver) {
+            throw new LightingAdmissionException("Forward receivers and shadows require the same color publication");
+        }
     }
 
     public long shadowReplayBytes() {
@@ -375,6 +490,7 @@ public final class LightingRenderer {
             batch.uploadedBytes = 0;
         }
         shadowCpuNs = receiverCpuNs = accumulationCpuNs = twoDepthShadowCpuNs = twoDepthShadowUploadedBytes = 0;
+        arrayShadowLights = classicShadowLights = 0;
         selectedCasters = shadowDraws = receiverDraws = twoDepthShadowDraws = twoDepthShadowUploads = 0;
         if (frame.lights.size == 0 || frame.lights.first().quality == 0) return;
         long start = System.nanoTime();
@@ -397,10 +513,6 @@ public final class LightingRenderer {
             throw new IllegalStateException("2.5D lighting shader: " + log);
         }
         return s;
-    }
-
-    private static void samplers(ShaderProgram s) {
-        samplers(s, 4);
     }
 
     private static void samplers(ShaderProgram s, int slots) {
@@ -466,9 +578,32 @@ public final class LightingRenderer {
         twoDepthGpuQueryIndex = (twoDepthGpuQueryIndex + 1) % twoDepthGpuQueries.length;
     }
 
+    private static boolean drawsReceiver(FrameRenderQueue queue, LayerStateSOA layers, int i) {
+        int layer = queue.layerIndex[i];
+        return queue.light[i] == 0 && queue.textureHandle[i] != 0 && queue.blend[i] != 3 && queue.blend[i] != 4
+                && (layers.maxLayerIndex() < 0 || layer >= 0 && layer <= layers.maxLayerIndex() && layers.enabled[layer]);
+    }
+
+    // All retained lights traverse the same queue. Scissoring changes pixels, not admitted entries.
+    private TextureArrayBundle receiverColors(FrameRenderQueue queue, LayerStateSOA layers) {
+        TextureArrayBundle bundle = currentPublication();
+        if (allowStandalone && bundle != null) {
+            for (int i = 0; i < queue.size; i++) {
+                if (drawsReceiver(queue, layers, i) && colorLayer(bundle, queue.textureHandle[i], true) < 0) {
+                    return null;
+                }
+            }
+        }
+        if (bundle == null && !allowStandalone) {
+            throw new LightingAdmissionException("Missing native receiver color publication");
+        }
+        return bundle;
+    }
+
     public void render(FrameRenderQueue queue, LayerStateSOA layers, OrthographicCamera camera, WorldLightComposition composition, RenderStats stats) {
         LightingFrame frame = queue.lighting;
         shadowCpuNs = receiverCpuNs = accumulationCpuNs = twoDepthShadowCpuNs = twoDepthShadowUploadedBytes = 0;
+        arrayShadowLights = classicShadowLights = 0;
         selectedCasters = shadowDraws = receiverDraws = twoDepthShadowDraws = twoDepthShadowUploads = 0;
         composition.beginField();
         // Clear every frame, including empty frames, before skipping work without consumers.
@@ -479,6 +614,8 @@ public final class LightingRenderer {
             mapped = surface != null && surface.normalMap != null;
         }
         int lightCount = frame.diagnostic == 0 ? frame.lights.size : 1;
+        boolean selected = false;
+        TextureArrayBundle colors = null;
         boolean clipped = frame.diagnostic == 0 && lightCount != 0;
         if (clipped) {
             LightingGlState.readScissor(saved, savedScissorBounds);
@@ -508,15 +645,22 @@ public final class LightingRenderer {
                 start = System.nanoTime();
                 draws = stats.drawCalls;
                 if (frame.timer != null) frame.timer.begin(LightingPassTimer.RECEIVERS);
+                if (!selected) {
+                    colors = receiverColors(queue, layers);
+                    selected = true;
+                } else {
+                    currentPublication();
+                }
                 ShaderProgram lightReceiver = mapped ? mappedReceiver : receiver;
+                if (colors == null && publication != null) {
+                    lightReceiver = mapped ? classicMappedReceiver : classicReceiver;
+                }
                 boolean receiverPrepared = false;
                 for (int i = 0; i < queue.size; i++) {
-                    if (queue.light[i] != 0 || queue.textureHandle[i] == 0) continue;
-                    int layer = queue.layerIndex[i];
-                    if (layers.maxLayerIndex() >= 0 && (layer < 0 || layer > layers.maxLayerIndex() || !layers.enabled[layer]))
+                    if (!drawsReceiver(queue, layers, i)) {
                         continue;
+                    }
                     int blend = queue.blend[i];
-                    if (blend == 3 || blend == 4) continue;
                     LightingSurface s = queue.sourceDomain[i] == FrameRenderQueue.SOURCE_TILED ? frame.tiles.get(queue.sourceSlot[i]) : frame.entities.get(queue.sourceEntity[i]);
                     if (queue.tilePiece[i] != null) {
                         s = queue.tilePiece[i].receiver;
@@ -526,10 +670,9 @@ public final class LightingRenderer {
                         s = missing;
                     }
                     if (!receiverPrepared) {
-                        receiverUniforms(lightReceiver, l, frame, camera);
+                        receiverUniforms(lightReceiver, l, frame, camera, colors != null, mapped);
                         bindReceiverShadowTextures(l, composition);
-                        if (mapped) batch.beginMapped(lightReceiver, stats);
-                        else batch.begin(lightReceiver, stats);
+                        batch.beginReceivers(lightReceiver, stats, colors, mapped);
                         receiverPrepared = true;
                     }
                     quad[0] = queue.x1[i];
@@ -544,7 +687,8 @@ public final class LightingRenderer {
                     if (!supported && frame.diagnostic == 0) throw new IllegalArgumentException(
                             "2.5D lighting requires standard coverage and color; unsupported shader/repeat at source entity " + queue.sourceEntity[i]);
                     batch.material(queue.shader[i], queue.shaderParameters[i]);
-                    batch.draw(s, queue.textureHandle[i], queue.u1[i], queue.atlasTopV(i), queue.u2[i], queue.atlasBottomV(i), queue.colorPacked[i], blend, quad, 0, 0, false, supported);
+                    batch.draw(s, queue.textureHandle[i], queue.u1[i], queue.atlasTopV(i), queue.u2[i], queue.atlasBottomV(i), queue.colorPacked[i], blend, quad, 0, 0, false, supported,
+                            queue.hasVfxUvs(i) ? queue : null, i);
                 }
                 batch.flush();
                 receiverDraws += stats.drawCalls - draws;
@@ -584,8 +728,24 @@ public final class LightingRenderer {
         Gdx.gl.glScissor(influenceBounds.x, influenceBounds.y, influenceBounds.width, influenceBounds.height);
     }
 
-    private void receiverUniforms(ShaderProgram shader, LightingFrame.Light l, LightingFrame frame, OrthographicCamera camera) {
+    private void receiverUniforms(ShaderProgram shader, LightingFrame.Light l, LightingFrame frame, OrthographicCamera camera,
+                                  boolean array, boolean mapped) {
         shader.bind();
+        // Reinstall sampler units after managed shader recompilation.
+        if (array) {
+            shader.setUniformi("u_colorArray", 0);
+        } else {
+            shader.setUniformi("u_tex0", 0);
+            shader.setUniformi("u_tex1", 1);
+            shader.setUniformi("u_tex2", 2);
+            shader.setUniformi("u_tex3", 3);
+        }
+        if (mapped) {
+            shader.setUniformi("u_normal0", 5);
+            shader.setUniformi("u_normal1", 6);
+            shader.setUniformi("u_normal2", 7);
+            shader.setUniformi("u_normal3", 8);
+        }
         shader.setUniformi("u_entityParams", 11);
         shader.setUniformf("u_time", frame.time);
         shader.setUniformMatrix("u_matrix", camera.combined);
@@ -626,11 +786,31 @@ public final class LightingRenderer {
             throw new IllegalStateException("Shadow quality/resolution changed after frame preparation; prepare targets before submission");
         frame.casterIndex.query(frame, l, 256, frame.staticCasterCount);
         selectedCasters += frame.casterIndex.candidates.size;
-        shadowMap(frame, l, stats, atlas, frame.casterIndex.candidates, firstShadow, true);
+        TextureArrayBundle active = currentPublication();
+        boolean fallback = !l.arrayShadows && publication != null;
+        if (fallback && !allowStandalone) {
+            throw new LightingAdmissionException("Unprepared native shadow light");
+        }
+        if (l.arrayShadows && publication != null) {
+            arrayShadowLights++;
+        } else {
+            classicShadowLights++;
+        }
+        try {
+            drawShadowDepths(frame, l, stats, fallback ? classicFirst : firstShadow,
+                    fallback ? classicSecond : secondShadow, l.arrayShadows ? active : null);
+        } finally {
+            batch.finishShadows();
+        }
+    }
+
+    private void drawShadowDepths(LightingFrame frame, LightingFrame.Light l, RenderStats stats,
+                                  ShaderProgram first, ShaderProgram second, TextureArrayBundle array) {
+        shadowMap(frame, l, stats, atlas, frame.casterIndex.candidates, first, true, array);
         long start = System.nanoTime(), bytes = batch.uploadedBytes;
         int draws = stats.drawCalls, uploads = batch.uploads;
         boolean gpuTimer = beginTwoDepthGpuTimer();
-        secondShadowMap(l, stats);
+        secondShadowMap(l, stats, second, array == null ? shadowColorSlots : 1);
         if (gpuTimer) endTwoDepthGpuTimer();
         twoDepthShadowCpuNs += System.nanoTime() - start;
         twoDepthShadowDraws += stats.drawCalls - draws;
@@ -638,7 +818,9 @@ public final class LightingRenderer {
         twoDepthShadowUploadedBytes += batch.uploadedBytes - bytes;
     }
 
-    private void shadowMap(LightingFrame frame, LightingFrame.Light l, RenderStats stats, FrameBuffer output, com.badlogic.gdx.utils.IntArray candidates, ShaderProgram program, boolean identityTarget) {
+    private void shadowMap(LightingFrame frame, LightingFrame.Light l, RenderStats stats, FrameBuffer output,
+                           com.badlogic.gdx.utils.IntArray candidates, ShaderProgram program, boolean identityTarget,
+                           TextureArrayBundle array) {
         prepareShadowTarget(output, identityTarget);
         program.bind();
         program.setUniformi("u_entityParams", 11);
@@ -648,20 +830,26 @@ public final class LightingRenderer {
         projection.setToProjection(.05f, l.radius + 256, 90, 1);
         eye.set(l.x, l.y, l.z);
         for (int face = 0; face < 6; face++) {
+            currentPublication();
             shadowView(l, program, face);
             if (face > 0) {
                 batch.replay();
                 continue;
             }
-            batch.begin(program, stats, true);
+            batch.beginShadows(program, stats, array);
             for (int i = 0; i < candidates.size; i++) {
                 LightingFrame.Caster c = frame.casters.get(candidates.get(i));
-                if (c.surface.shadowVertices != null ? c.surface.shadowVertexCount == 0 : c.surface.vertices.length == 0)
+                if (LightingBatch.shadowVertices(c) == 0) {
                     continue;
+                }
+                if (publication != null && (c.texture != c.preparedTexture
+                        || array != null && array.handle2layer.get(c.texture, -1) != c.shadowLayer)) {
+                    throw new LightingAdmissionException("Shadow caster changed after preparation for handle " + c.texture);
+                }
                 if (c.surface.actorShadowRectangle != null && c.surface.shadowVertices == c.surface.actorShadowRectangle.vertices)
                     c.surface.actorShadowRectangle.faceLight(l.x, l.y);
                 batch.material(c.surface.materialShader, c.surface.materialParameters);
-                batch.draw(c.surface, c.texture, c.u1, c.v1, c.u2, c.v2, c.surface.materialColor, 0, null, 0, 0, true, true);
+                batch.draw(c.surface, c.texture, c.u1, c.v1, c.u2, c.v2, c.surface.materialColor, 0, null, 0, 0, true, true, null, -1);
             }
             batch.flush();
         }
@@ -700,9 +888,9 @@ public final class LightingRenderer {
         program.setUniformMatrix("u_matrix", matrix);
     }
 
-    private void secondShadowMap(LightingFrame.Light l, RenderStats stats) {
+    private void secondShadowMap(LightingFrame.Light l, RenderStats stats, ShaderProgram secondShadow, int identityUnit) {
         if (secondAtlas == null) throw new IllegalStateException("Two-depth target was not prepared");
-        atlas.getTextureAttachments().get(1).bind(shadowColorSlots);
+        atlas.getTextureAttachments().get(1).bind(identityUnit);
         prepareShadowTarget(secondAtlas, false);
         secondShadow.bind();
         secondShadow.setUniformi("u_entityParams", 11);
@@ -712,6 +900,7 @@ public final class LightingRenderer {
         projection.setToProjection(.05f, l.radius + 256, 90, 1);
         eye.set(l.x, l.y, l.z);
         for (int face = 0; face < 6; face++) {
+            currentPublication();
             shadowView(l, secondShadow, face);
             batch.replay(secondShadow, stats);
         }
@@ -732,9 +921,7 @@ public final class LightingRenderer {
 
     public void dispose() {
         if (batch != null) batch.dispose();
-        if (receiver != null) receiver.dispose();
-        if (mappedReceiver != null) mappedReceiver.dispose();
-        mappedReceiver = null;
+        disposeReceivers();
         if (twoDepthGpuQueries != null) Gdx.gl30.glDeleteQueries(twoDepthGpuQueries.length, twoDepthGpuQueries, 0);
         twoDepthGpuQueries = null;
         twoDepthGpuPending = null;
@@ -742,16 +929,40 @@ public final class LightingRenderer {
         twoDepthShadowGpuNs = -1;
         if (firstShadow != null) firstShadow.dispose();
         if (secondShadow != null) secondShadow.dispose();
+        if (classicFirst != null) {
+            classicFirst.dispose();
+        }
+        if (classicSecond != null) {
+            classicSecond.dispose();
+        }
+        classicFirst = classicSecond = null;
+        preparedToken = null;
         if (accumulate != null) accumulate.dispose();
         if (screen != null) screen.dispose();
         if (scratch != null) scratch.dispose();
         if (atlas != null) atlas.dispose();
         if (secondAtlas != null) secondAtlas.dispose();
         batch = null;
-        receiver = firstShadow = secondShadow = accumulate = null;
+        firstShadow = secondShadow = accumulate = null;
         screen = null;
         scratch = atlas = secondAtlas = null;
         width = height = resolution = 0;
     }
 
+
+    private void disposeReceivers() {
+        if (receiver != null) {
+            receiver.dispose();
+        }
+        if (mappedReceiver != null) {
+            mappedReceiver.dispose();
+        }
+        if (classicReceiver != null) {
+            classicReceiver.dispose();
+        }
+        if (classicMappedReceiver != null) {
+            classicMappedReceiver.dispose();
+        }
+        receiver = mappedReceiver = classicReceiver = classicMappedReceiver = null;
+    }
 }

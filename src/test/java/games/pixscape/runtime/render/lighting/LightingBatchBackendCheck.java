@@ -70,8 +70,8 @@ public final class LightingBatchBackendCheck {
                                 htmlBatch.begin(null, null);
                             }
                             float color = new Color(.3f, .5f, .7f, .6f).toFloatBits();
-                            nativeBatch.draw(surface, 17, .1f, .2f, .8f, .9f, color, 2, screen ? quad : null, 11, -9, shadow, true);
-                            htmlBatch.draw(surface, 17, .1f, .2f, .8f, .9f, color, 2, screen ? quad : null, 11, -9, shadow, true);
+                            nativeBatch.draw(surface, 17, .1f, .2f, .8f, .9f, color, 2, screen ? quad : null, 11, -9, shadow, true, null, -1);
+                            htmlBatch.draw(surface, 17, .1f, .2f, .8f, .9f, color, 2, screen ? quad : null, 11, -9, shadow, true, null, -1);
                             Assert.assertEquals(6, count.getInt(nativeBatch));
                             Assert.assertEquals(6, count.getInt(htmlBatch));
                             float[] a = (float[]) data.get(nativeBatch), b = (float[]) data.get(htmlBatch);
@@ -124,7 +124,7 @@ public final class LightingBatchBackendCheck {
             for (LightingBatch batch : new LightingBatch[]{nativeBatch, htmlBatch}) {
                 batch.abort();
                 batch.begin(null, null, true);
-                batch.draw(surface, 17, .1f, .2f, .8f, .9f, Color.WHITE.toFloatBits(), 0, null, 0, 0, true, true);
+                batch.draw(surface, 17, .1f, .2f, .8f, .9f, Color.WHITE.toFloatBits(), 0, null, 0, 0, true, true, null, -1);
                 Assert.assertEquals(caster.vertexCount, count.getInt(batch));
             }
             float[] a = (float[]) data.get(nativeBatch), b = (float[]) data.get(htmlBatch);
@@ -146,7 +146,7 @@ public final class LightingBatchBackendCheck {
                     batch.abort();
                     if (shadow) batch.begin(null, null, true);
                     else batch.begin(null, null);
-                    batch.draw(surface, 17, 0, 0, 1, 1, Color.WHITE.toFloatBits(), 0, null, 0, 0, shadow, true);
+                    batch.draw(surface, 17, 0, 0, 1, 1, Color.WHITE.toFloatBits(), 0, null, 0, 0, shadow, true, null, -1);
                     float[] vertices = (float[]) dataField.get(batch);
                     float expected = twoSided ? 1 : actor && !shadow ? -1 : 0;
                     int stride = shadow ? SHADOW_STRIDE : RECEIVER_STRIDE, sideFlag = shadow ? 11 : 14;
@@ -182,13 +182,13 @@ public final class LightingBatchBackendCheck {
                 batch.abort();
                 if (mapped) batch.beginMapped(null, null);
                 else batch.begin(null, null);
-                batch.draw(s, 17, .2f, .3f, .7f, .9f, Color.WHITE.toFloatBits(), 1, presented, 0, 0, false, true);
+                batch.draw(s, 17, .2f, .3f, .7f, .9f, Color.WHITE.toFloatBits(), 1, presented, 0, 0, false, true, null, -1);
                 float[] legacy = java.util.Arrays.copyOf((float[]) dataField.get(batch), 6 * stride);
                 s.imageQuad = true;
                 batch.abort();
                 if (mapped) batch.beginMapped(null, null);
                 else batch.begin(null, null);
-                batch.draw(s, 17, .2f, .3f, .7f, .9f, Color.WHITE.toFloatBits(), 1, presented, 0, 0, false, true);
+                batch.draw(s, 17, .2f, .3f, .7f, .9f, Color.WHITE.toFloatBits(), 1, presented, 0, 0, false, true, null, -1);
                 float[] data = (float[]) dataField.get(batch);
                 Assert.assertEquals(6, count.getInt(batch));
                 for (int i = 0; i < 6; i++) {
@@ -205,12 +205,12 @@ public final class LightingBatchBackendCheck {
                 // Casters ignore the image topology flag and continue using their prepared XYZ.
                 batch.abort();
                 batch.begin(null, null, true);
-                batch.draw(s, 17, 0, 0, 1, 1, Color.WHITE.toFloatBits(), 0, null, 0, 0, true, true);
+                batch.draw(s, 17, 0, 0, 1, 1, Color.WHITE.toFloatBits(), 0, null, 0, 0, true, true, null, -1);
                 float[] caster = java.util.Arrays.copyOf((float[]) dataField.get(batch), 6 * SHADOW_STRIDE);
                 s.imageQuad = false;
                 batch.abort();
                 batch.begin(null, null, true);
-                batch.draw(s, 17, 0, 0, 1, 1, Color.WHITE.toFloatBits(), 0, null, 0, 0, true, true);
+                batch.draw(s, 17, 0, 0, 1, 1, Color.WHITE.toFloatBits(), 0, null, 0, 0, true, true, null, -1);
                 for (int i = 0; i < caster.length; i++)
                     Assert.assertEquals(caster[i], ((float[]) dataField.get(batch))[i], 0);
             }
@@ -310,7 +310,7 @@ public final class LightingBatchBackendCheck {
             Gdx.gl = Gdx.gl20 = proxy;
             batch.begin(first, stats, true);
             for (LightingFrame.Caster c : frame.casters)
-                batch.draw(c.surface, c.texture, 0, 0, 1, 1, Color.WHITE.toFloatBits(), 0, null, 0, 0, true, true);
+                batch.draw(c.surface, c.texture, 0, 0, 1, 1, Color.WHITE.toFloatBits(), 0, null, 0, 0, true, true, null, -1);
             batch.flush();
             for (int i = 1; i < 6; i++) batch.replay();
             for (int i = 0; i < 6; i++) batch.replay(second, stats);

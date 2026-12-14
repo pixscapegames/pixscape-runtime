@@ -2159,4 +2159,34 @@ public class RenderTiledSyncSystemTest {
             return null;
         }
     }
+
+    @Test
+    public void cameraRollExpandsTheChunkWindowWithoutRecompilingTiles() {
+        for (games.pixscape.runtime.tiled.TiledProjection projection : new games.pixscape.runtime.tiled.TiledProjection[]{
+                games.pixscape.runtime.tiled.TiledProjection.ORTHO, games.pixscape.runtime.tiled.TiledProjection.ISO}) {
+            ParallaxFixture f = createParallaxFixture(projection, .5f, 1f, RUNTIME_DISPLAY_OFFSETS,
+                    32, 54, 64, 0);
+            try {
+                f.camera.viewportWidth = 160;
+                f.camera.viewportHeight = 32;
+                f.world.process();
+                Assert.assertEquals(0, f.frameQueue.size);
+                f.camera.rotate(90);
+                f.world.process();
+                Assert.assertEquals(1, f.frameQueue.size);
+                RenderTiledSyncSystem sync = f.world.getSystem(RenderTiledSyncSystem.class);
+                int builds = sync.persistentChunkCompilationCount();
+                f.camera.rotate(-90);
+                f.world.process();
+                Assert.assertEquals(0, f.frameQueue.size);
+                f.camera.rotate(-90);
+                f.world.process();
+                Assert.assertEquals(1, f.frameQueue.size);
+                Assert.assertEquals(builds, sync.persistentChunkCompilationCount());
+            } finally {
+                f.world.dispose();
+            }
+        }
+    }
+
 }

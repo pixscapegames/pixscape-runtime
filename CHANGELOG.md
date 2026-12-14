@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+* Added `games.pixscape.runtime.api.Quad` for reusable CPU geometry with local UVs, per-corner colors, pivot transforms and twenty-float import and export.
+
+* Sprite animations and native particles use indexed atlas frames. Compatible repacks keep the active frame and live particles. Explicit LibGDX sprite access remains available.
+
+* Legacy lighting and standard ambient contributions now sample the scene color array. Normal maps keep their own texture slots.
+* Forward and Legacy now sample the scene color array for both shadow depths. Shadow replay no longer splits on native color page changes.
+
+* Added indexed per-frame atlas metadata and zero-based `AssetsAPI.region(assetId, frameIndex)`. Region references share immutable values and report publication validity. The transitional `region()` method returns a fresh defensive LibGDX snapshot on each explicit call and rejects retired references.
+
 ## [0.2.5-SNAPSHOT]
 
 ### Custom properties

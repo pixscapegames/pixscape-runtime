@@ -65,7 +65,42 @@ public class ParticleEffectPool extends Pool<ParticleEffectPool.PooledEffect> {
         }
     }
 
+    ParticleEffect template() {
+        return effect;
+    }
+
+    void publish(ParticleImages images) {
+        images.apply(effect);
+        Array<PooledEffect> dormant = new Array<>(getFree());
+        while (getFree() > 0) {
+            dormant.add(obtain());
+        }
+        // Already reset. Another reset would consume random values and perturb live emitters.
+        for (int i = dormant.size - 1; i >= 0; i--) {
+            PooledEffect copy = dormant.get(i);
+            restoreImages(copy);
+            super.free(copy);
+        }
+    }
+
+    private void restoreImages(PooledEffect copy) {
+        Array<ParticleEmitter> templates = effect.getEmitters();
+        Array<ParticleEmitter> emitters = copy.getEmitters();
+        for (int i = 0; i < Math.min(templates.size, emitters.size); i++) {
+            emitters.get(i).restoreImages(templates.get(i));
+        }
+    }
+
     public void free(PooledEffect effect) {
+        // A live standalone preview can outlast the owning fallback pool and its pixels.
+        // Never put an adopted native instance back into that classic pool.
+        Array<ParticleEmitter> templates = this.effect.getEmitters();
+        for (int i = 0; i < Math.min(templates.size, effect.getEmitters().size); i++) {
+            if (effect.getEmitters().get(i).transferredFrom(templates.get(i))) {
+                return;
+            }
+        }
+        restoreImages(effect);
         super.free(effect);
 
         effect.reset(false); // copy parameters exactly to avoid introducing error

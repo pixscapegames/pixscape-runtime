@@ -82,6 +82,9 @@ public final class RenderTiledSyncSystem extends IteratingSystem implements Prof
     @Override
     protected void initialize() {
         lightingDirty = world.getSystem(DirtyTrackerSystem.class);
+        CullingSystem culling = world.getSystem(CullingSystem.class);
+        captureOwnView = culling == null;
+        view = captureOwnView ? new WorldRenderView() : culling.frameView();
     }
 
     private final OrthographicCamera camera;
@@ -146,7 +149,8 @@ public final class RenderTiledSyncSystem extends IteratingSystem implements Prof
                 atlasRuntimeService.publicationRevision(tiled.atlasTag));
     }
 
-    private final Rectangle viewBounds = new Rectangle();
+    private WorldRenderView view;
+    private boolean captureOwnView;
     private final Rectangle mapViewBounds = new Rectangle();
     private final Vector2 mapDisplayOffset = new Vector2();
     private final float[] tmpQuad = new float[8];
@@ -245,7 +249,9 @@ public final class RenderTiledSyncSystem extends IteratingSystem implements Prof
         if (profiling) {
             profileStartNs = profiler.begin(SystemProfilePhases.RENDER_TILED_SYNC);
         }
-        computeViewBounds();
+        if (captureOwnView) {
+            view.capture(camera);
+        }
         tiledState.clearVisibleSlots();
         testedChunkCount = 0;
         visibleChunkCount = 0;
@@ -566,29 +572,17 @@ public final class RenderTiledSyncSystem extends IteratingSystem implements Prof
         }
     }
 
-    private void computeViewBounds() {
-        float w = camera.viewportWidth * camera.zoom;
-        float h = camera.viewportHeight * camera.zoom;
-
-        viewBounds.set(
-                camera.position.x - w * 0.5f,
-                camera.position.y - h * 0.5f,
-                w,
-                h
-        );
-    }
-
     private void computeMapViewBounds(int layerIndex) {
         displayOffsetResolver.resolveEntity(world, currentMapEntity, layerIndex, mapDisplayOffset);
         // Tile refs remain in authored map space until frame extraction shifts
         // the atomic Map group into display space. Invert that one group offset
         // once to query authored chunks against the display camera viewport.
-        mapViewBounds.set(
-                viewBounds.x - mapDisplayOffset.x,
-                viewBounds.y - mapDisplayOffset.y,
-                viewBounds.width,
-                viewBounds.height
-        );
+        if (!view.bounded) {
+            mapViewBounds.set(-Float.MAX_VALUE, -Float.MAX_VALUE, Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY);
+            return;
+        }
+        mapViewBounds.set(view.minX - mapDisplayOffset.x, view.minY - mapDisplayOffset.y,
+                view.maxX - view.minX, view.maxY - view.minY);
     }
 
     private void hideChunksOutsideCurrentWindow(TiledLayerData map,
@@ -621,6 +615,12 @@ public final class RenderTiledSyncSystem extends IteratingSystem implements Prof
     }
 
     private void computeChunkWindow(TiledLayerData map, int[] outWindow) {
+        if (!view.bounded) {
+            outWindow[0] = outWindow[2] = 0;
+            outWindow[1] = map.getChunksX() - 1;
+            outWindow[3] = map.getChunksY() - 1;
+            return;
+        }
         int minTx = Integer.MAX_VALUE;
         int maxTx = Integer.MIN_VALUE;
         int minTy = Integer.MAX_VALUE;

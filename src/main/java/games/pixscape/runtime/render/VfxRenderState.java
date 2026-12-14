@@ -1,5 +1,7 @@
 package games.pixscape.runtime.render;
 
+import com.badlogic.gdx.graphics.Color;
+
 /**
  * {@code SUPPORTED_EXPERT} borrowed frame-local SOA for particle/VFX draw data.
  * <p>
@@ -13,6 +15,7 @@ public final class VfxRenderState {
 
     private int capacity;
     private int growthCount;
+    public final VfxAdmission admission = new VfxAdmission();
     public int activeCount;
 
     public int[] textureHandle;
@@ -25,7 +28,10 @@ public final class VfxRenderState {
     public long[] sortKey;
 
     public float[] x1, y1, x2, y2, x3, y3, x4, y4;
+    /** Material rectangle. The vertex coordinates may vary independently inside it. */
     public float[] u1, v1, u2, v2;
+    final VfxColors colors = new VfxColors();
+    public final VfxUvs uvs = new VfxUvs();
     public float[] colorPacked;
     public byte[] repeatFlags;
 
@@ -44,6 +50,8 @@ public final class VfxRenderState {
 
     public void clearFrame() {
         activeCount = 0;
+        admission.clear();
+        colors.clear();
     }
 
     public void reset() {
@@ -64,6 +72,8 @@ public final class VfxRenderState {
         }
         allocate(newCapacity, false);
         activeCount = 0;
+        admission.clear();
+        colors.clear();
         growthCount = 0;
     }
 
@@ -104,9 +114,47 @@ public final class VfxRenderState {
             float colorPacked,
             byte repeatFlags,
             int sourceEmitter) {
+        return addParticleQuad(textureHandle, shader, blend, layerIndex, z, paramsId, customParamsId, sortKey,
+                x1, y1, x2, y2, x3, y3, x4, y4, u1, v1, u2, v2, colorPacked, repeatFlags, sourceEmitter, null, null, -1, 1f);
+    }
+
+    /**
+     * Internal extraction path. With Batch vertices, copy all UVs and packed colors by value.
+     * Pass a null uniform for explicit Batch colors. Emitters can supply their unquantized
+     * color for uniform vertices. Without vertices, use the signed rectangle and packed color.
+     */
+    public int addParticleQuad(
+            int textureHandle,
+            int shader,
+            int blend,
+            int layerIndex,
+            int z,
+            int paramsId,
+            int customParamsId,
+            long sortKey,
+            float x1,
+            float y1,
+            float x2,
+            float y2,
+            float x3,
+            float y3,
+            float x4,
+            float y4,
+            float u1,
+            float v1,
+            float u2,
+            float v2,
+            float colorPacked,
+            byte repeatFlags,
+            int sourceEmitter,
+            float[] vertices,
+            Color uniform,
+            int tintRgba,
+            float alphaMul) {
         ensureCapacity(activeCount + 1);
 
         int index = activeCount++;
+        admission.added(index);
         this.textureHandle[index] = textureHandle;
         this.shader[index] = shader;
         this.blend[index] = blend;
@@ -125,6 +173,13 @@ public final class VfxRenderState {
         this.x4[index] = x4;
         this.y4[index] = y4;
 
+        if (vertices == null) {
+            uvs.rectangle(index, u1, v1, u2, v2);
+            colors.uniform(index, colorPacked);
+        } else {
+            uvs.set(index, vertices);
+            colorPacked = colors.write(index, capacity, vertices, uniform, tintRgba, alphaMul, blend == BlendMode.PREMULT_ALPHA.id);
+        }
         this.u1[index] = u1;
         this.v1[index] = v1;
         this.u2[index] = u2;
@@ -138,6 +193,9 @@ public final class VfxRenderState {
     }
 
     private void allocate(int newCapacity, boolean copyExisting) {
+        admission.resize(newCapacity, copyExisting ? activeCount : 0);
+        colors.grow(newCapacity, copyExisting ? activeCount : 0);
+        uvs.resize(newCapacity, copyExisting ? activeCount : 0);
         int[] oldTextureHandle = textureHandle;
         int[] oldShader = shader;
         int[] oldBlend = blend;

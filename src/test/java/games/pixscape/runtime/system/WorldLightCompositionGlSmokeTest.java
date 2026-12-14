@@ -26,6 +26,28 @@ import java.nio.ByteBuffer;
 
 public class WorldLightCompositionGlSmokeTest {
     @Test
+    public void nativeReceiversAndAmbientWorkWithoutRegisteredColorPages() throws Exception {
+        org.junit.rules.TemporaryFolder root = new org.junit.rules.TemporaryFolder();
+        root.create();
+        try {
+            java.io.File out = new java.io.File(root.getRoot(), "gl");
+            ReceiverArrayGlCheck.main(new String[]{out.getAbsolutePath()});
+            for (String[] pair : new String[][]{{"order", "inverse"}, {"ambient", "wrong"}}) {
+                byte[] original = java.nio.file.Files.readAllBytes(out.toPath().resolve(pair[0] + "-17.png"));
+                byte[] changed = java.nio.file.Files.readAllBytes(out.toPath().resolve(pair[1] + "-17.png"));
+                Assert.assertFalse(java.util.Arrays.equals(original, changed));
+            }
+        } finally {
+            root.delete();
+        }
+    }
+
+    @Test
+    public void nativeShadowsReplayWithoutRegisteredColorPages() {
+        ShadowArrayGlCheck.verify();
+    }
+
+    @Test
     public void suppliedMaterialsKeepImageRegionsAndEffects() {
         games.pixscape.runtime.render.SuppliedMaterialGlCheck.verify();
     }

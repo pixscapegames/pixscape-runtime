@@ -21,6 +21,10 @@ public final class RenderExtractFrameQueueSystem extends BaseSystem implements P
     private final FrameRenderQueue frameQueue;
     private final RenderStats stats;
     private final LayerDisplayOffsetResolver displayOffsetResolver;
+
+    LayerDisplayOffsetResolver layerOffsets() {
+        return displayOffsetResolver;
+    }
     private final Vector2 displayOffset = new Vector2();
     private int frameQueuePeakCapacity;
     private SystemProfiler profiler = SystemProfilers.DISABLED;
@@ -112,6 +116,9 @@ public final class RenderExtractFrameQueueSystem extends BaseSystem implements P
 
     private void processSystemInternal() {
         frameQueue.clear();
+        if (vfxState != null && drawList.size > 0) {
+            frameQueue.snapshotVfxUvs(vfxState);
+        }
         frameQueue.ensureCapacity(drawList.size);
 
         int[] slots = drawList.data();

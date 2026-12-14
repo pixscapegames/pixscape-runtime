@@ -10,7 +10,6 @@ import com.badlogic.gdx.graphics.glutils.ShaderProgram;
 import com.badlogic.gdx.math.Matrix4;
 import com.badlogic.gdx.utils.BufferUtils;
 import com.badlogic.gdx.utils.IntIntMap;
-import com.badlogic.gdx.utils.NumberUtils;
 import games.pixscape.runtime.render.batch.performance.RenderStats;
 import games.pixscape.runtime.service.AtlasRuntimeService;
 import games.pixscape.runtime.service.TextureRegistry;
@@ -47,7 +46,7 @@ public final class MultiTextureMeshBatch implements MetricsBatch {
     private int quadCount = 0;
 
     // current color (unpacked RGBA)
-    private float cr = 1f, cg = 1f, cb = 1f, ca = 1f;
+    private final VertexColors colors = new VertexColors();
 
     // shader + matrix
     private ShaderProgram shader;
@@ -194,19 +193,22 @@ public final class MultiTextureMeshBatch implements MetricsBatch {
 
     @Override
     public void setColor(float r, float g, float b, float a) {
-        this.cr = r;
-        this.cg = g;
-        this.cb = b;
-        this.ca = a;
+        colors.set(r, g, b, a);
     }
 
     @Override
     public void setPackedColor(float packed) {
-        int bits = NumberUtils.floatToRawIntBits(packed);
-        this.cr = (bits & 0xff) / 255f;
-        this.cg = ((bits >>> 8) & 0xff) / 255f;
-        this.cb = ((bits >>> 16) & 0xff) / 255f;
-        this.ca = ((bits >>> 24) & 0xff) / 255f;
+        int bits = com.badlogic.gdx.utils.NumberUtils.floatToRawIntBits(packed);
+        colors.set((bits & 255) / 255f, ((bits >>> 8) & 255) / 255f,
+                ((bits >>> 16) & 255) / 255f, (bits >>> 24) / 255f);
+    }
+
+    @Override
+    public void setPackedColors(float c1, float c2, float c3, float c4) {
+        colors.packed(0, c1);
+        colors.packed(1, c2);
+        colors.packed(2, c3);
+        colors.packed(3, c4);
     }
 
     // --------------------------------------------------------------------
@@ -223,7 +225,7 @@ public final class MultiTextureMeshBatch implements MetricsBatch {
                         float x4, float y4,
                         float u, float v, float u2, float v2,
                         RenderStats stats) {
-        drawTex(tex, x1, y1, x2, y2, x3, y3, x4, y4, u, v, u2, v2, v2, v, v, v2, stats);
+        drawTex(tex, x1, y1, x2, y2, x3, y3, x4, y4, u, v, u2, v2, u, v2, u, v, u2, v, u2, v2, stats);
     }
 
     public void drawTex(Texture tex,
@@ -232,7 +234,7 @@ public final class MultiTextureMeshBatch implements MetricsBatch {
                         float x3, float y3,
                         float x4, float y4,
                         float u, float v, float u2, float v2,
-                        float blV, float tlV, float trV, float brV, RenderStats stats) {
+                        float blU, float blV, float tlU, float tlV, float trU, float trV, float brU, float brV, RenderStats stats) {
 
         if (tex == null) {
             // textureHandle invalid or not yet resolved: do not draw
@@ -262,45 +264,33 @@ public final class MultiTextureMeshBatch implements MetricsBatch {
         // BL
         verts[o++] = x1;
         verts[o++] = y1;
-        verts[o++] = u;
+        verts[o++] = blU;
         verts[o++] = blV;
-        verts[o++] = cr;
-        verts[o++] = cg;
-        verts[o++] = cb;
-        verts[o++] = ca;
+        o = colors.write(verts, o, 0);
         verts[o++] = fUnit;
 
         // TL
         verts[o++] = x2;
         verts[o++] = y2;
-        verts[o++] = u;
+        verts[o++] = tlU;
         verts[o++] = tlV;
-        verts[o++] = cr;
-        verts[o++] = cg;
-        verts[o++] = cb;
-        verts[o++] = ca;
+        o = colors.write(verts, o, 1);
         verts[o++] = fUnit;
 
         // TR
         verts[o++] = x3;
         verts[o++] = y3;
-        verts[o++] = u2;
+        verts[o++] = trU;
         verts[o++] = trV;
-        verts[o++] = cr;
-        verts[o++] = cg;
-        verts[o++] = cb;
-        verts[o++] = ca;
+        o = colors.write(verts, o, 2);
         verts[o++] = fUnit;
 
         // BR
         verts[o++] = x4;
         verts[o++] = y4;
-        verts[o++] = u2;
+        verts[o++] = brU;
         verts[o++] = brV;
-        verts[o++] = cr;
-        verts[o++] = cg;
-        verts[o++] = cb;
-        verts[o++] = ca;
+        o = colors.write(verts, o, 3);
         verts[o++] = fUnit;
 
         vertCount += 4;
@@ -315,7 +305,7 @@ public final class MultiTextureMeshBatch implements MetricsBatch {
                      float x4, float y4,
                      float u, float v, float u2, float v2,
                      RenderStats stats) {
-        draw(textureHandle, x1, y1, x2, y2, x3, y3, x4, y4, u, v, u2, v2, v2, v, v, v2, stats);
+        draw(textureHandle, x1, y1, x2, y2, x3, y3, x4, y4, u, v, u2, v2, u, v2, u, v, u2, v, u2, v2, stats);
     }
 
     @Override
@@ -325,7 +315,7 @@ public final class MultiTextureMeshBatch implements MetricsBatch {
                      float x3, float y3,
                      float x4, float y4,
                      float u, float v, float u2, float v2,
-                     float blV, float tlV, float trV, float brV, RenderStats stats) {
+                     float blU, float blV, float tlU, float tlV, float trU, float trV, float brU, float brV, RenderStats stats) {
 
         if (textureHandle == 0) {
             // no associated texture -> do not draw
@@ -338,7 +328,7 @@ public final class MultiTextureMeshBatch implements MetricsBatch {
             return;
         }
 
-        drawTex(tex, x1, y1, x2, y2, x3, y3, x4, y4, u, v, u2, v2, blV, tlV, trV, brV, stats);
+        drawTex(tex, x1, y1, x2, y2, x3, y3, x4, y4, u, v, u2, v2, blU, blV, tlU, tlV, trU, trV, brU, brV, stats);
     }
 
     @Override

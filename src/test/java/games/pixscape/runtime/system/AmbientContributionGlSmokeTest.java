@@ -185,6 +185,17 @@ public class AmbientContributionGlSmokeTest {
             queue.x3[1] = queue.x4[1] = 1064;
             render(submit, target, stats);
             Assert.assertEquals(0, auxiliaryPasses(submit));
+            // The original quad is entirely outside. Its material moves it into [4,12] at time 1.
+            queue.shader[1] = moving;
+            queue.x1[1] = queue.x2[1] = -12;
+            queue.x3[1] = queue.x4[1] = -4;
+            int savedSize = queue.size;
+            queue.size = 2;
+            float[] shifted = render(submit, target, stats);
+            Assert.assertEquals(1, auxiliaryPasses(submit));
+            Assert.assertTrue(shifted[8 * 4] > shifted[16 * 4]);
+            queue.size = savedSize;
+            queue.shader[1] = standard;
             queue.x1[1] = queue.x2[1] = 0;
             queue.x3[1] = queue.x4[1] = 64;
 

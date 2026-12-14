@@ -100,19 +100,52 @@ public final class FrameRenderQueue {
         }
     }
 
+    private final VfxColors vfxColors = new VfxColors();
+    private final VfxUvs vfxUvs = new VfxUvs();
+
+    /** Snapshot by source slot. Ordinary images and split tile pieces need no VFX storage. */
+    public void snapshotVfxUvs(VfxRenderState source) {
+        vfxUvs.snapshot(source);
+        vfxColors.snapshot(source.colors, source.activeCount, source.getCapacity());
+    }
+
+    public boolean hasVfxUvs(int i) {
+        return sourceDomain[i] == SOURCE_VFX && sourceSlot[i] >= 0 && sourceSlot[i] < vfxUvs.count;
+    }
+
+    public boolean hasVertexColors(int i) {
+        return vfxColors.contains(sourceSlot[i]) && hasVfxUvs(i);
+    }
+
+    /** C1 follows the command. The remaining corners follow the immutable VFX source slot. */
+    public float drawColor(int i, int corner) {
+        if (corner < 0 || corner > 3) {
+            throw new IndexOutOfBoundsException();
+        }
+        return corner == 0 || !hasVertexColors(i) ? colorPacked[i] : vfxColors.get(sourceSlot[i], corner);
+    }
+
     public float drawU(int i, int corner) {
         if (corner < 0 || corner > 3) throw new IndexOutOfBoundsException();
+        if (hasVfxUvs(i)) {
+            return vfxUvs.data[sourceSlot[i] * VfxUvs.STRIDE + corner * 2];
+        }
         return corner < 2 ? u1[i] : u2[i];
     }
 
     public float drawV(int i, int corner) {
         if (corner < 0 || corner > 3) throw new IndexOutOfBoundsException();
-        if (tilePiece[i] != null) return tilePiece[i].v[corner];
+        if (hasVfxUvs(i)) {
+            return vfxUvs.data[sourceSlot[i] * VfxUvs.STRIDE + corner * 2 + 1];
+        }
+        if (tilePiece[i] != null) {
+            return tilePiece[i].v[corner];
+        }
         return corner == 0 || corner == 3 ? v2[i] : v1[i];
     }
 
     /**
-     * Full source atlas bounds for material sampling and clamping. Use drawV for vertex UVs.
+     * Full source atlas bounds for material sampling and clamping. Use drawU and drawV for vertex UVs.
      */
     public float atlasTopV(int i) {
         return v1[i];
@@ -166,6 +199,8 @@ public final class FrameRenderQueue {
     }
 
     public void clear() {
+        vfxUvs.count = 0;
+        vfxColors.clear();
         size = 0;
     }
 
@@ -199,7 +234,7 @@ public final class FrameRenderQueue {
             throw new IllegalArgumentException("FrameRenderQueue capacity must be > 0");
         }
         allocate(newCapacity, false);
-        size = 0;
+        clear();
         growthCount = 0;
     }
 
