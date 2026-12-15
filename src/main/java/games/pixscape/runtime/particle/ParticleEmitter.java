@@ -448,6 +448,28 @@ public class ParticleEmitter {
         return particles;
     }
 
+    Particle nativeParticle(int index) {
+        return new Particle();
+    }
+
+    final void copyFlips(ParticleEmitter source) {
+        flipX = source.flipX;
+        flipY = source.flipY;
+    }
+
+    final boolean nativeImages() {
+        return images != null && sprites.size == 0;
+    }
+
+    final void detachImages() {
+        images = null;
+        for (Particle particle : particles) {
+            if (particle != null) {
+                particle.useClassic(null);
+            }
+        }
+    }
+
     private void activateParticle(int index) {
         int slot = spriteMode == SpriteMode.random ? MathUtils.random(imageCount() - 1) : 0;
         Sprite sprite = images == null ? sprites.get(slot) : null;
@@ -455,7 +477,7 @@ public class ParticleEmitter {
         boolean fresh = particle == null;
         if (images != null) {
             if (fresh) {
-                particles[index] = particle = new Particle();
+                particles[index] = particle = nativeParticle(index);
             }
             particle.initialize(images[slot]);
         } else if (fresh) {
@@ -809,7 +831,7 @@ public class ParticleEmitter {
             Particle particle = particles[index];
             if (particle == null) {
                 if (images != null) {
-                    particles[index] = particle = new Particle();
+                    particles[index] = particle = nativeParticle(index);
                     particle.initialize(images[0]);
                 } else {
                     particles[index] = particle = newParticle(sprites.first());
@@ -1354,7 +1376,7 @@ public class ParticleEmitter {
 
     /** A mutable quad owned by an emitter slot. Its identity does not identify a future occupant. */
     public static class Particle extends ParticleQuad {
-        private Particle() {
+        Particle() {
         }
 
         protected int life, currentLife;

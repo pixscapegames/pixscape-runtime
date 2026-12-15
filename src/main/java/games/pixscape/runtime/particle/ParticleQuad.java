@@ -42,6 +42,10 @@ abstract class ParticleQuad {
     int slot;
     private boolean flippedX, flippedY, animatedRegion;
 
+    final AtlasRegionMetadata nativeFrame() {
+        return image;
+    }
+
     final void useClassic(Texture texture) {
         image = null;
         borrowed = texture;

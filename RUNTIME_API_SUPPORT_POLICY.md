@@ -534,3 +534,41 @@ block. This synchronous operation can decode a whole page. Keep published source
 unchanged and accessible. Browser canvas color conversion applies. Pages without
 CPU provenance report UnsupportedOperationException. Missing or invalid expected
 data reports IllegalStateException with context and cause.
+
+## Application-owned particle simulation
+
+`ParticlesAPI.copyPrepared` and `releaseCopy`, `ageMillis`, `copyQuad` and
+`CommonBatch.draw(ParticleEmitter.Particle)` are supported game APIs. They
+use the Runtime particle fork. The template, publication, slot storage,
+pool, render handles and registration machinery are not game APIs.
+
+Call copyPrepared by the same scene-relative name as spawn, after READY
+and outside World processing, drawing and scene loading. No file is loaded.
+The returned ParticleEffect has its own simulation, initially stopped and
+empty. Configure its existing emitters, setPosition, start and call update
+on the Runtime thread, outside drawing. The application controls time.
+Repeated rendering never advances this copy. The fork uses shared random
+state, so changing the order of simulation calls may affect random results.
+
+During each producer callback, read current active slots. A slot object may
+be reused after death. Select PREMULT_ALPHA for a premultiplied emitter,
+otherwise ADDITIVE_ALPHA for an additive emitter, otherwise ALPHA. Set
+ambient participation separately. Particle coordinates are already in the
+chosen batch's space. Do not edit the borrowed slot arrays, replace emitters,
+change image lists, load sprites or use the classic Batch path on scene copies.
+
+Outside processing, copyQuad writes final corners and local UVs to your Quad
+and returns a current scene view. Exact-only images without an asset ID
+support direct drawing only. Captured geometry survives release. Reacquire
+the view after atlas publication and reconsider geometry if the content,
+trim or frame order changed.
+
+Dispose drawing registrations first, then call releaseCopy on the same
+engine outside processing. A repeated return is harmless even after scene
+retirement. Never call dispose or free on a copy or keep using its aliases.
+Scene retirement revokes forgotten copies. Effects obtained via prepareEffect
+remain Runtime-owned and must not be passed to releaseCopy.
+
+Third-party ParticlesAPI and CommonBatch implementations (including WorldBatch
+and ScreenBatch implementations) must implement the additional abstract
+methods and recompile. Old implementations cannot service calls to them.

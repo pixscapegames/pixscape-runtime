@@ -115,6 +115,11 @@ public final class RenderParticleSyncSystem extends BaseSystem implements Profil
         }
     }
 
+    /** INTERNAL. Scene drawing uses the same prepared templates as ECS effects. */
+    public ParticleCopies applicationCopies(String tag, Object owner) {
+        return new ParticleCopies(particleAvailability, atlasRuntimeService, tag, owner);
+    }
+
     ParticleRuntimeAvailability particleAvailability() {
         return particleAvailability;
     }

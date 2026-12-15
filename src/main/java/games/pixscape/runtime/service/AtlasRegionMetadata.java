@@ -44,6 +44,8 @@ public final class AtlasRegionMetadata {
     public final float offsetY;
     public final boolean rotate;
     public final int degrees;
+    // Assigned once during catalogue construction. Zero for exact-only images.
+    int groupId;
     private final String regionName;
     private final float u1;
     private final float v1;

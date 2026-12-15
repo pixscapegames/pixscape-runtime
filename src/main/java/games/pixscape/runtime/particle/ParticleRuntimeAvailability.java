@@ -61,6 +61,14 @@ public final class ParticleRuntimeAvailability {
         return effect;
     }
 
+    ParticleEffect preparedTemplate(String tag, String name) {
+        ParticleEffectPool pool = pools.get(key(tag, name));
+        if (pool == null) {
+            throw new IllegalStateException("Particle effect is not prepared: " + name);
+        }
+        return pool.template();
+    }
+
     public boolean isPrepared(String atlasTag, String effectPath) {
         return pools.containsKey(key(atlasTag, effectPath));
     }

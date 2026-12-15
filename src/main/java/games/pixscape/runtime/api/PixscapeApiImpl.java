@@ -29,6 +29,8 @@ import games.pixscape.runtime.hierarchy.GameObjectHierarchyValidator;
 import games.pixscape.runtime.hierarchy.GameObjectTopologyState;
 import games.pixscape.runtime.loading.SceneMetaRuntime;
 import games.pixscape.runtime.particle.ParticleEffectPath;
+import games.pixscape.runtime.particle.ParticleCopies;
+import games.pixscape.runtime.particle.ParticleEmitter.Particle;
 import games.pixscape.runtime.particle.ParticleEffect;
 import games.pixscape.runtime.physics.PreparedPhysicsBodyCandidate;
 import games.pixscape.runtime.property.PropertySet;
@@ -3762,6 +3764,34 @@ public final class PixscapeApiImpl implements PixscapeAPI {
     static final class ParticlesApiImpl implements ParticlesAPI {
         private final PixscapeEngine engine;
         private final EntitiesAPI entities;
+
+        private final Object owner = new Object();
+
+        private SceneDrawing scene() {
+            return (SceneDrawing) engine.api().render();
+        }
+
+        @Override
+        public ParticleEffect copyPrepared(String effectName) {
+            return scene().acquire(owner, effectName);
+        }
+
+        @Override
+        public void releaseCopy(ParticleEffect copy) {
+            if (!ParticleCopies.released(owner, copy)) {
+                scene().release(copy);
+            }
+        }
+
+        @Override
+        public int ageMillis(Particle particle) {
+            return scene().particles().age(particle);
+        }
+
+        @Override
+        public AssetRegionRef copyQuad(Particle particle, Quad out) {
+            return scene().copyQuad(particle, out);
+        }
 
         ParticlesApiImpl(PixscapeEngine engine, EntitiesAPI entities) {
             this.engine = engine;

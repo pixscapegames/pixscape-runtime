@@ -2,6 +2,7 @@ package games.pixscape.runtime.api;
 
 import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.Texture;
+import games.pixscape.runtime.particle.ParticleEmitter.Particle;
 import games.pixscape.runtime.render.BlendMode;
 
 /**
@@ -15,6 +16,13 @@ import games.pixscape.runtime.render.BlendMode;
  * Invalid values are rejected before recording the call.</p>
  */
 public interface CommonBatch {
+    /**
+     * Immediately copy one active native application particle in this batch's coordinates.
+     * Set blend from the emitter (premultiplied first, then additive alpha, otherwise alpha).
+     * No simulation, coordinate projection or additional trim is applied.
+     */
+    void draw(Particle particle);
+
     /** Draw at original size with the lower left of the original box at x,y. */
     void draw(AssetRegionRef image, float x, float y);
 

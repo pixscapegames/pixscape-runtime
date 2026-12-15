@@ -21,6 +21,7 @@ public final class AtlasAssetBinding {
         this.classic = classic;
         this.frames = new View[metadata.length];
         for (int i = 0; i < metadata.length; i++) {
+            metadata[i].groupId = assetId;
             frames[i] = new View(metadata[i]);
         }
     }

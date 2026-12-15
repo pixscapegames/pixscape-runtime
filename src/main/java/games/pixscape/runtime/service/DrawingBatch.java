@@ -10,6 +10,7 @@ import games.pixscape.runtime.api.Quad;
 import games.pixscape.runtime.api.RenderAPI;
 import games.pixscape.runtime.api.ScreenBatch;
 import games.pixscape.runtime.api.WorldBatch;
+import games.pixscape.runtime.particle.ParticleEmitter.Particle;
 import games.pixscape.runtime.render.BlendMode;
 import games.pixscape.runtime.render.RenderRepeatFlags;
 import games.pixscape.runtime.render.SortKey64;
@@ -229,6 +230,19 @@ abstract class DrawingBatch implements CommonBatch, Disposable {
         requireMapped(handle);
         QuadRegionMath.toAtlas(frame, quad, corners, 0);
         scene.commands().admission.checkDrawingCount(1);
+        record(handle, frame.u1(), frame.v1(), frame.u2(), frame.v2());
+    }
+
+    @Override
+    public final void draw(Particle particle) {
+        check();
+        AtlasRegionMetadata frame = scene.particles().frame(particle);
+        int handle = frame.textureHandle();
+        requireMapped(handle);
+        float[] vertices = particle.getVertices();
+        rectangle.setVertices(vertices, 0);
+        scene.commands().admission.checkDrawingCount(1);
+        System.arraycopy(vertices, 0, corners, 0, Quad.FLOATS);
         record(handle, frame.u1(), frame.v1(), frame.u2(), frame.v2());
     }
 

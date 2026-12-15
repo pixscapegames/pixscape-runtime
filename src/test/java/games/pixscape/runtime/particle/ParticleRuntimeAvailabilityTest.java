@@ -22,6 +22,136 @@ import java.net.URL;
 
 public class ParticleRuntimeAvailabilityTest {
     @Test
+    public void applicationCopiesOwnTheirConfigurationAndSlots() throws Exception {
+        FileHandle file = fixture("libgdx-standard.p");
+        AtlasRuntimeService service = new AtlasRuntimeService();
+        service.loadBorrowed("main", atlasWithRegion("smoke"));
+        ParticleRuntimeAvailability available = new ParticleRuntimeAvailability(service, file.parent());
+        available.prepare("main", file.name());
+        Object owner = new Object();
+        ParticleCopies copies = new ParticleCopies(available, service, "main", owner);
+        ParticleEffect template = available.preparedTemplate("main", file.name());
+        ParticleEffectPool.PooledEffect ecs = available.obtain("main", file.name());
+        ParticleEffect a = copies.acquire(file.name());
+        ParticleEffect b = copies.acquire(file.name());
+        ParticleEmitter emitter = a.getEmitters().first();
+        emitter.getTint().getColors()[0] = 0.125f;
+        emitter.getTransparency().getScaling()[0] = .25f;
+        emitter.getTransparency().getTimeline()[0] = .05f;
+        emitter.getDuration().setLow(325);
+        emitter.getXScale().setHigh(777);
+        emitter.setContinuous(false);
+        emitter.setAttached(true);
+        emitter.getLifeOffset().setActive(true);
+        emitter.getLifeOffset().setHigh(33);
+        a.setPosition(65, 78);
+        a.start();
+        a.update(.0006f);
+        Assert.assertEquals(0, emitter.getActiveCount());
+        a.update(.0006f);
+        ParticleEmitter.Particle p = emitter.getParticles()[0];
+        Assert.assertEquals(34, copies.age(p));
+        Assert.assertThrows(IllegalArgumentException.class, () -> copies.release(template));
+        Assert.assertThrows(IllegalArgumentException.class, () -> copies.release(ecs));
+        Assert.assertThrows(IllegalArgumentException.class, () -> ParticleCopies.released(new Object(), a));
+        Assert.assertThrows(IllegalArgumentException.class,
+                () -> new ParticleCopies(available, service, "main", new Object()).age(p));
+        ParticleEffect c = copies.acquire(file.name());
+        ParticleEffectPool.PooledEffect later = available.obtain("main", file.name());
+        for (ParticleEffect other : new ParticleEffect[]{template, ecs, b, c, later}) {
+            ParticleEmitter untouched = other.getEmitters().first();
+            Assert.assertNotSame(emitter.getActiveArray(), untouched.getActiveArray());
+            Assert.assertNotSame(emitter.getParticles(), untouched.getParticles());
+            Assert.assertNotSame(p, untouched.getParticles()[0]);
+            Assert.assertNotSame(emitter.getImagePaths(), untouched.getImagePaths());
+            Assert.assertNotEquals(.125f, untouched.getTint().getColors()[0], 0);
+            Assert.assertNotEquals(.25f, untouched.getTransparency().getScaling()[0], 0);
+            Assert.assertEquals(0, untouched.getTransparency().getTimeline()[0], 0);
+            Assert.assertNotEquals(777, untouched.getXScale().getHighMax(), 0);
+            Assert.assertEquals(1000, untouched.getDuration().getLowMin(), 0);
+            Assert.assertTrue(untouched.isContinuous());
+            Assert.assertFalse(untouched.isAttached());
+            Assert.assertEquals(0, untouched.getX(), 0);
+            Assert.assertEquals(0, untouched.getActiveCount());
+        }
+        Assert.assertEquals(2, available.obtainCount());
+        a.update(.51f);
+        Assert.assertThrows(IllegalArgumentException.class, () -> copies.age(p));
+        emitter.reset();
+        a.update(.01f);
+        Assert.assertSame(p, emitter.getParticles()[0]);
+        Assert.assertEquals(43, copies.age(p));
+        copies.release(a);
+        copies.release(a);
+        Assert.assertThrows(IllegalArgumentException.class, () -> copies.age(p));
+        Assert.assertTrue(ParticleCopies.released(owner, a));
+        Assert.assertFalse(ParticleCopies.released(owner, c));
+        copies.retire();
+        Assert.assertTrue(ParticleCopies.released(owner, b));
+        Assert.assertTrue(ParticleCopies.released(owner, c));
+        ecs.free();
+        later.free();
+        available.clear();
+        service.unloadAll();
+    }
+
+    @Test
+    public void copyOnlyImageParticipatesInPublicationUntilLastReturn() throws Exception {
+        FileHandle file = fixture("libgdx-standard.p");
+        FileHandle custom = new FileHandle(temporaryFolder.newFile("multi.p"));
+        String source = file.readString().trim() + "\nother.png\n";
+        custom.writeString(source + "\n\n" + source, false);
+        TextureAtlas initial = atlasWithRegion("smoke");
+        initial.getRegions().add(atlasWithRegion("other").getRegions().first());
+        AtlasRuntimeService service = new AtlasRuntimeService();
+        service.loadBorrowed("main", initial);
+        ParticleRuntimeAvailability available = new ParticleRuntimeAvailability(service, custom.parent());
+        available.prepare("main", custom.name(), 0);
+        ParticleCopies copies = new ParticleCopies(available, service, "main", new Object());
+        ParticleEffect effect = copies.acquire(custom.name());
+        Assert.assertEquals(2, effect.getEmitters().size);
+        ParticleEmitter random = effect.getEmitters().first();
+        random.setSpriteMode(ParticleEmitter.SpriteMode.random);
+        effect.getEmitters().get(1).setSpriteMode(ParticleEmitter.SpriteMode.animated);
+        random.preAllocateParticles();
+        TextureAtlas incomplete = atlasWithRegion("smoke");
+        available.clear();
+        Assert.assertThrows(RuntimeException.class, () -> service.loadBorrowed("main", incomplete));
+        effect.start();
+        effect.update(.28f);
+        ParticleEmitter.Particle p = random.getParticles()[0];
+        ParticleEmitter.Particle animated = effect.getEmitters().get(1).getParticles()[0];
+        int slot = p.getImageSlot();
+        Assert.assertEquals(1, animated.getImageSlot());
+        float[] before = p.getVertices().clone();
+        int oldHandle = p.renderHandle();
+        TextureAtlas replacement = atlasWithRegion("other");
+        replacement.getRegions().add(atlasWithRegion("smoke").getRegions().first());
+        for (TextureAtlas.AtlasRegion region : replacement.getRegions()) {
+            region.rotate = true;
+            region.degrees = 90;
+        }
+        service.loadBorrowed("main", replacement);
+        Assert.assertSame(p, random.getParticles()[0]);
+        Assert.assertEquals(slot, p.getImageSlot());
+        Assert.assertNotEquals(oldHandle, p.renderHandle());
+        Assert.assertEquals(280, copies.age(p));
+        Assert.assertEquals(service.particleImage("main", "other").textureHandle(), animated.renderHandle());
+        for (int i = 0; i < 20; i += 5) {
+            Assert.assertEquals(before[i], p.getVertices()[i], 0);
+            Assert.assertEquals(before[i + 1], p.getVertices()[i + 1], 0);
+        }
+        Assert.assertFalse(java.util.Arrays.equals(before, p.getVertices()));
+        Assert.assertThrows(RuntimeException.class, () -> service.loadBorrowed("main", incomplete));
+        Assert.assertEquals(280, copies.age(p));
+        effect.update(.01f);
+        Assert.assertEquals(290, copies.age(p));
+        copies.release(effect);
+        service.loadBorrowed("main", incomplete);
+        service.unloadAll();
+    }
+
+    @Test
     public void flippedAnimationKeepsLogicalCornersAcrossPackingAndPoolReuse() throws Exception {
         FileHandle file = fixture("libgdx-standard.p");
         AtlasRuntimeService service = new AtlasRuntimeService();

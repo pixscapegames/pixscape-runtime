@@ -61,6 +61,10 @@ public class AtlasRuntimeService {
     /** Internal, Runtime-thread preflight for effects surviving a repack. */
     public interface ParticleImageGuard {
         void collectImageNames(String tag, ObjectSet<String> required);
+
+        /** Apply only dependencies already validated by the candidate index. */
+        default void published(String tag) {
+        }
     }
 
     private final Array<ParticleImageGuard> particleGuards = new Array<>();
@@ -200,6 +204,11 @@ public class AtlasRuntimeService {
 
     private void replaceIndex(String tag, AtlasAssetIndex next) {
         AtlasAssetIndex retired = next == null ? indexesByTag.remove(tag) : indexesByTag.put(tag, next);
+        if (next != null) {
+            for (int i = 0; i < particleGuards.size; i++) {
+                particleGuards.get(i).published(tag);
+            }
+        }
         if (retired != null) {
             retired.dispose();
         }

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+* Copy prepared particle effects for application-controlled simulation, draw active particles and capture reusable quads. Custom ParticlesAPI and CommonBatch implementations must implement the new methods and recompile.
+
 * Extract an independent, caller-owned RGBA8888 image from a scene frame with `AssetsAPI.createPixmap(region)`. Custom `AssetsAPI` implementations must implement this new method.
 
 * Draw a scene-owned Spatial actor with RenderAPI.actor(SpatialActorDef, ActorProducer) without creating a sprite or entity. Custom RenderAPI implementations must implement actor and recompile.

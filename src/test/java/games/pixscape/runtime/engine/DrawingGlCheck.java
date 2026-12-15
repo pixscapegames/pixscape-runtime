@@ -53,6 +53,7 @@ public final class DrawingGlCheck extends ApplicationAdapter {
             new RepresentationGlCheck().verify();
             new SpatialActorGlCheck().verify();
             new RegionPixelsGlCheck().verify();
+            new ParticleCopiesGlCheck().verify();
         } catch (Throwable problem) {
             failure = problem;
         } finally {

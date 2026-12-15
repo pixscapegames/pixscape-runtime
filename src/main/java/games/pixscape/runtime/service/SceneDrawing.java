@@ -10,13 +10,18 @@ import com.badlogic.gdx.utils.Disposable;
 import games.pixscape.runtime.api.AssetRegionRef;
 import games.pixscape.runtime.api.EntityRef;
 import games.pixscape.runtime.api.PixscapeApiImpl;
+import games.pixscape.runtime.api.Quad;
 import games.pixscape.runtime.api.RenderAPI;
 import games.pixscape.runtime.api.SpatialActorDef;
 import games.pixscape.runtime.engine.PixscapeEngine;
+import games.pixscape.runtime.particle.ParticleCopies;
+import games.pixscape.runtime.particle.ParticleEffect;
+import games.pixscape.runtime.particle.ParticleEmitter.Particle;
 import games.pixscape.runtime.render.LayerParallaxDisplayOffsetResolver;
 import games.pixscape.runtime.render.SortKey64;
 import games.pixscape.runtime.render.VfxRenderState;
 import games.pixscape.runtime.system.RenderBuildDrawListSystem;
+import games.pixscape.runtime.system.RenderParticleSyncSystem;
 import games.pixscape.runtime.system.ScreenDrawingPass;
 
 import java.util.function.BooleanSupplier;
@@ -42,6 +47,8 @@ public final class SceneDrawing implements RenderAPI, Runnable {
     private String tag;
     private int shader;
 
+    private ParticleCopies copies;
+    private float[] particleScratch;
     private BooleanSupplier outsideLoad;
 
     public SceneDrawing(PixscapeEngine engine, OrthographicCamera camera, BooleanSupplier outsideLoad) {
@@ -59,6 +66,58 @@ public final class SceneDrawing implements RenderAPI, Runnable {
         String atlas = engine.getCurrentSceneAtlasTag();
         AtlasRegionMetadata frame = AtlasAssetBinding.resolveFrame(engine.getAtlasRuntimeService(), atlas, region);
         return RegionPixels.extract(atlas, frame);
+    }
+
+    private void idle() {
+        check();
+        if (traversing || !outsideLoad.getAsBoolean()) {
+            throw new IllegalStateException("Particle copies require a READY scene outside rendering");
+        }
+    }
+
+    public ParticleEffect acquire(Object owner, String name) {
+        idle();
+        if (copies == null) {
+            RenderParticleSyncSystem system = engine.getWorld().getSystem(RenderParticleSyncSystem.class);
+            if (system == null) {
+                throw new IllegalStateException("No prepared particle system");
+            }
+            tag = engine.getCurrentSceneAtlasTag();
+            copies = system.applicationCopies(tag, owner);
+            particleScratch = new float[Quad.FLOATS];
+        }
+        return copies.acquire(name);
+    }
+
+    public ParticleCopies particles() {
+        check();
+        if (copies == null) {
+            throw new IllegalArgumentException("Expected a particle from this scene");
+        }
+        return copies;
+    }
+
+    public void release(ParticleEffect effect) {
+        idle();
+        particles().release(effect);
+    }
+
+    public AssetRegionRef copyQuad(Particle particle, Quad out) {
+        idle();
+        if (out == null) {
+            throw new IllegalArgumentException("Expected an output quad");
+        }
+        AtlasRegionMetadata frame = particles().frame(particle);
+        if (frame.groupId == 0) {
+            throw new IllegalStateException("Particle image has no public asset identity");
+        }
+        AtlasAssetBinding binding = engine.getAtlasRuntimeService().resolveBinding(
+                frame.groupId, tag);
+        if (binding == null || binding.frameAt(frame.ordinal) != frame) {
+            throw new IllegalStateException("Particle image is no longer published");
+        }
+        QuadRegionMath.fromAtlas(frame, particle.getVertices(), 0, out, particleScratch);
+        return binding.reference(frame.ordinal);
     }
 
     void check() {
@@ -365,6 +424,11 @@ public final class SceneDrawing implements RenderAPI, Runnable {
     }
 
     public void retire() {
+        if (copies != null) {
+            copies.retire();
+            copies = null;
+            particleScratch = null;
+        }
         for (int i = 0; i < registrations.size; i++) {
             if (registrations.get(i) != null) {
                 registrations.get(i).release();
