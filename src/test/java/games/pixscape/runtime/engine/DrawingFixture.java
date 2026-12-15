@@ -8,7 +8,15 @@ import com.artemis.managers.WorldSerializationManager;
 import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.graphics.Pixmap;
 import com.badlogic.gdx.graphics.PixmapIO;
+import games.pixscape.runtime.component.AABBComponent;
+import games.pixscape.runtime.component.DimensionsComponent;
+import games.pixscape.runtime.component.EntityIndexComponent;
 import games.pixscape.runtime.component.LayerComponent;
+import games.pixscape.runtime.component.OrientedBoundsComponent;
+import games.pixscape.runtime.component.RenderMaterialComponent;
+import games.pixscape.runtime.component.TransformComponent;
+import games.pixscape.runtime.component.VisibilityComponent;
+import games.pixscape.runtime.component.light.PointLightComponent;
 import games.pixscape.runtime.component.PixscapeIdentityComponent;
 
 import java.io.OutputStream;
@@ -16,6 +24,10 @@ import java.nio.file.Files;
 
 public final class DrawingFixture {
     public static FileHandle create(int pages) throws Exception {
+        return create(pages, false);
+    }
+
+    static FileHandle create(int pages, boolean light) throws Exception {
         FileHandle root = new FileHandle(Files.createTempDirectory("pixscape-render-ready-").toFile());
         FileHandle project = root.child(PixscapeEngine.RUNTIME_DIR_NAME);
         project.child("project.json").writeString("{\"projectFileName\":\"test\",\"version\":\"1\","
@@ -42,11 +54,11 @@ public final class DrawingFixture {
         }
         page.dispose();
         atlas.writeString(data.toString(), false, "UTF-8");
-        writeScene(project.child("scenes/test.json"));
+        writeScene(project.child("scenes/test.json"), light);
         return root;
     }
 
-    private static void writeScene(FileHandle file) throws Exception {
+    private static void writeScene(FileHandle file, boolean light) throws Exception {
         World world = new World(new WorldConfigurationBuilder().with(new WorldSerializationManager()).build());
         try {
             WorldSerializationManager serializer = world.getSystem(WorldSerializationManager.class);
@@ -54,6 +66,21 @@ public final class DrawingFixture {
             int layer = world.create();
             world.getMapper(LayerComponent.class).create(layer).layerIndex = 0;
             world.getMapper(PixscapeIdentityComponent.class).create(layer).stableId = 1;
+            if (light) {
+                int entity = world.create();
+                world.getMapper(PixscapeIdentityComponent.class).create(entity).stableId = 2;
+                world.getMapper(EntityIndexComponent.class).create(entity).layerIndex = 0;
+                var pose = world.getMapper(TransformComponent.class).create(entity);
+                pose.x = 40;
+                pose.y = 20;
+                world.getMapper(PointLightComponent.class).create(entity);
+                world.getMapper(VisibilityComponent.class).create(entity).visible = true;
+                world.getMapper(OrientedBoundsComponent.class).create(entity);
+                world.getMapper(AABBComponent.class).create(entity);
+                var size = world.getMapper(DimensionsComponent.class).create(entity);
+                size.width = size.height = 40;
+                world.getMapper(RenderMaterialComponent.class).create(entity).blendModeId = 3;
+            }
             world.process();
             file.parent().mkdirs();
             try (OutputStream out = file.write(false)) {

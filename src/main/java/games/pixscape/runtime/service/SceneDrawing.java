@@ -9,6 +9,7 @@ import com.badlogic.gdx.utils.Disposable;
 import games.pixscape.runtime.api.EntityRef;
 import games.pixscape.runtime.api.PixscapeApiImpl;
 import games.pixscape.runtime.api.RenderAPI;
+import games.pixscape.runtime.api.SpatialActorDef;
 import games.pixscape.runtime.engine.PixscapeEngine;
 import games.pixscape.runtime.render.LayerParallaxDisplayOffsetResolver;
 import games.pixscape.runtime.render.SortKey64;
@@ -30,7 +31,7 @@ public final class SceneDrawing implements RenderAPI, Runnable {
     private EntityDrawings groups;
     private DrawingBatch active;
     private boolean traversing;
-    private boolean removed;
+    private int removed;
     private int limit;
     private int phase = -1;
     private int width, height;
@@ -116,6 +117,11 @@ public final class SceneDrawing implements RenderAPI, Runnable {
             tag = engine.getCurrentSceneAtlasTag();
             shader = ShaderRegistry.indexOf(engine.getDefaultShaderName());
         }
+        // Reclaim at least half the array per scan. Never disturb the frozen traversal.
+        if (!traversing && removed > 0 && removed >= registrations.size - removed) {
+            compact();
+        }
+        batch.registration = registrations.size;
         registrations.add(batch);
         return batch;
     }
@@ -128,11 +134,14 @@ public final class SceneDrawing implements RenderAPI, Runnable {
                 screen = null;
             }
         }
-        if (traversing) {
-            removed = true;
-        } else {
-            registrations.removeValue(batch, true);
+        removed++;
+        if (!traversing) {
+            registrations.set(batch.registration, null);
             release(batch);
+            if (removed == registrations.size) {
+                registrations.clear();
+                removed = 0;
+            }
         }
     }
 
@@ -172,6 +181,9 @@ public final class SceneDrawing implements RenderAPI, Runnable {
             invoke(WORLD, Placement.BEFORE);
             invoke(WORLD, Placement.REPLACE);
             invoke(WORLD, Placement.AFTER);
+            if (current.actorCount > 0) {
+                invokeActors();
+            }
         }
     }
 
@@ -198,7 +210,7 @@ public final class SceneDrawing implements RenderAPI, Runnable {
         phase = when;
         for (int i = 0; i < limit; i++) {
             DrawingBatch batch = registrations.get(i);
-            if (batch.phase != when || batch.disposed) {
+            if (batch == null || batch.phase != when || batch.disposed || batch instanceof JavaActor) {
                 continue;
             }
             if (when == WORLD) {
@@ -210,16 +222,66 @@ public final class SceneDrawing implements RenderAPI, Runnable {
                     continue;
                 }
             }
-            active = batch;
-            try {
-                batch.reset();
-                batch.invoke();
-                if (placement != null) {
-                    groups.recorded((DrawingBatch.World) batch, engine.getVfxState().activeCount);
-                }
-            } finally {
-                active = null;
+            record(batch, placement != null);
+        }
+    }
+
+    private long nextSerial;
+
+    boolean rendering() {
+        return traversing;
+    }
+
+    boolean invoking(JavaActor actor) {
+        return active == actor;
+    }
+
+    @Override
+    public Actor actor(SpatialActorDef def, ActorProducer producer) {
+        check();
+        if (def == null || producer == null || def.layer() < 0 || def.radius() <= 0 || def.width() <= 0) {
+            throw new IllegalArgumentException("Expected a complete Spatial actor definition and producer");
+        }
+        ((PixscapeApiImpl) engine.api()).requireGameObjectSpawnLayer(def.layer(), true);
+        if (nextSerial == Long.MAX_VALUE) {
+            throw new IllegalStateException("Spatial actor sequence exhausted");
+        }
+        ActorData data = new ActorData(def, nextSerial + 1);
+        JavaActor actor = new JavaActor(this, def.z(), data, producer);
+        if (groups == null) {
+            groups = new EntityDrawings();
+        }
+        groups.registerActor(actor);
+        add(actor);
+        nextSerial = data.serial;
+        return actor;
+    }
+
+    private void invokeActors() {
+        for (int i = 0; i < limit; i++) {
+            DrawingBatch batch = registrations.get(i);
+            if (!(batch instanceof JavaActor) || batch.disposed) {
+                continue;
             }
+            JavaActor actor = (JavaActor) batch;
+            if (engine.getLayerState().enabled[actor.layer]) {
+                offsets.resolveLayer(actor.layer, actor.data.offset);
+                groups.activate(actor);
+                record(actor, true);
+            }
+        }
+    }
+
+    private void record(DrawingBatch batch, boolean grouped) {
+        active = batch;
+        try {
+            batch.reset();
+            batch.invoke();
+            if (grouped) {
+                groups.recorded((DrawingBatch.World) batch, engine.getVfxState().activeCount);
+            }
+        } finally {
+            active = null;
         }
     }
 
@@ -261,24 +323,34 @@ public final class SceneDrawing implements RenderAPI, Runnable {
         }
         traversing = false;
         phase = -1;
-        if (removed) {
-            int kept = 0;
-            for (int i = 0; i < registrations.size; i++) {
-                DrawingBatch batch = registrations.get(i);
-                if (batch.disposed) {
-                    release(batch);
-                } else {
-                    registrations.set(kept++, batch);
-                }
-            }
-            registrations.truncate(kept);
-            removed = false;
+        if (removed > 0) {
+            compact();
         }
+    }
+
+    private void compact() {
+        int kept = 0;
+        for (int i = 0; i < registrations.size; i++) {
+            DrawingBatch batch = registrations.get(i);
+            if (batch == null) {
+                continue;
+            }
+            if (batch.disposed) {
+                release(batch);
+            } else {
+                batch.registration = kept;
+                registrations.set(kept++, batch);
+            }
+        }
+        registrations.truncate(kept);
+        removed = 0;
     }
 
     public void retire() {
         for (int i = 0; i < registrations.size; i++) {
-            registrations.get(i).release();
+            if (registrations.get(i) != null) {
+                registrations.get(i).release();
+            }
         }
         registrations.clear();
         groups = null;

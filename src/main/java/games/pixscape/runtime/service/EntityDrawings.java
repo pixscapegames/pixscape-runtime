@@ -15,6 +15,7 @@ import games.pixscape.runtime.system.RenderBuildDrawListSystem;
 public final class EntityDrawings {
     static final class Group {
         final EntityRef target;
+        ActorData actor;
         final IntArray slots = new IntArray(2);
         DrawingBatch.World replacement;
         int registrations;
@@ -37,6 +38,36 @@ public final class EntityDrawings {
     // Recycled IDs may leave an older registration pending retirement outside the map.
     private int registrations;
     private int first, cursor;
+    private IntMap<Group> byVfx;
+    int actorCount;
+
+    void registerActor(JavaActor batch) {
+        if (byVfx == null) {
+            byVfx = new IntMap<>();
+        }
+        batch.group = new Group(null);
+        batch.group.actor = batch.data;
+        registrations++;
+        actorCount++;
+    }
+
+    void activate(JavaActor batch) {
+        batch.group.recording = true;
+        active.add(batch.group);
+    }
+
+    /** INTERNAL. Only the first admitted member carries the group through composition. */
+    public ActorData actor(int slot) {
+        Group group = byVfx == null ? null : byVfx.get(slot);
+        return group == null ? null : group.actor;
+    }
+
+    private Group resolve(byte domain, int slot, DynamicEntityRenderState state) {
+        if (domain == RenderSourceDomain.SOURCE_ECS) {
+            return byEntity.get(state.entityIdForSlot(slot));
+        }
+        return domain == RenderSourceDomain.SOURCE_VFX && byVfx != null ? byVfx.get(slot) : null;
+    }
 
     void register(DrawingBatch.World batch, EntityRef target, Placement placement) {
         int id = target.entityId();
@@ -60,6 +91,12 @@ public final class EntityDrawings {
     void release(DrawingBatch.World batch) {
         Group group = batch.group;
         registrations--;
+        if (group.actor != null) {
+            if (--actorCount == 0) {
+                byVfx = null;
+            }
+            return;
+        }
         if (group.replacement == batch) {
             group.replacement = null;
         }
@@ -109,7 +146,7 @@ public final class EntityDrawings {
     }
 
     /** Admission walks immutable ranges in insertion order. Each range is advanced at most once. */
-    public boolean admit(int slot) {
+    public boolean admit(int slot, games.pixscape.runtime.render.RenderCompositionList composition) {
         if (slot < first) {
             return false;
         }
@@ -118,6 +155,12 @@ public final class EntityDrawings {
         }
         DrawingBatch.World batch = ranges.get(cursor);
         Group group = batch.group;
+        if (group.actor != null && group.slots.size == 0) {
+            if (byVfx.put(slot, group) != null) {
+                throw new IllegalStateException("Duplicate live VFX anchor " + slot);
+            }
+            composition.captureActor(slot, group.actor.layer, batch.z);
+        }
         group.slots.add(slot);
         if (batch.placement == Placement.BEFORE) {
             group.before++;
@@ -139,11 +182,9 @@ public final class EntityDrawings {
     public void expand(DrawList list, DynamicEntityRenderState state) {
         int size = list.size;
         for (int i = 0; i < list.size; i++) {
-            if (list.sourceDomain[i] == RenderSourceDomain.SOURCE_ECS) {
-                Group group = byEntity.get(state.entityIdForSlot(list.sourceSlot[i]));
-                if (group != null && group.recording) {
-                    size += group.size() - 1;
-                }
+            Group group = resolve(list.sourceDomain[i], list.sourceSlot[i], state);
+            if (group != null && group.recording) {
+                size += group.size() - 1;
             }
         }
         list.ensureCapacity(size);
@@ -151,7 +192,7 @@ public final class EntityDrawings {
         for (int i = list.size - 1; i >= 0; i--) {
             int slot = list.sourceSlot[i];
             byte domain = list.sourceDomain[i];
-            Group group = domain == RenderSourceDomain.SOURCE_ECS ? byEntity.get(state.entityIdForSlot(slot)) : null;
+            Group group = resolve(domain, slot, state);
             if (group == null || !group.recording) {
                 list.sourceDomain[--write] = domain;
                 list.sourceSlot[write] = slot;
@@ -179,6 +220,9 @@ public final class EntityDrawings {
             Group group = active.get(i);
             group.recording = false;
             group.before = 0;
+            if (group.actor != null && group.slots.size > 0) {
+                byVfx.remove(group.slots.first());
+            }
             group.slots.clear();
         }
         active.clear();

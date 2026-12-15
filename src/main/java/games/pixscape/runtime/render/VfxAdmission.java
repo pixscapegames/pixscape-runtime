@@ -199,7 +199,7 @@ public final class VfxAdmission {
                 }
                 if (drawings == null) {
                     composition.capture(RenderSourceDomain.SOURCE_VFX, i, layer, state.sortKey[i]);
-                } else if (!drawings.admit(i)) {
+                } else if (!drawings.admit(i, composition)) {
                     staging.addVfxSlot(i);
                 }
                 rank++;

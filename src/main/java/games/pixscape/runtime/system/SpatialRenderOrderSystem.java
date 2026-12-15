@@ -303,12 +303,16 @@ public final class SpatialRenderOrderSystem extends BaseSystem implements Profil
         for (int actor = 0; actor < actorCollector.actorCount; actor++) {
             PixscapeIdentityComponent mapIdentity = mIdentity.getSafe(mapEntity, null);
             int actorEntity = actorCollector.entityId(actor);
-            PixscapeIdentityComponent actorIdentity = mIdentity.getSafe(actorEntity, null);
             diagnosticDetail.append("\nmap=").append(mapEntity).append(" actor=").append(actor)
-                    .append(" mapStableId=").append(mapIdentity != null ? mapIdentity.stableId : -1)
-                    .append(" actorEntity=").append(actorEntity)
-                    .append(" actorStableId=").append(actorIdentity != null ? actorIdentity.stableId : -1)
-                    .append(" candidates:");
+                    .append(" mapStableId=").append(mapIdentity != null ? mapIdentity.stableId : -1);
+            if (actorEntity < 0) {
+                diagnosticDetail.append(" sceneActor=").append(actorCollector.sceneActorSerial(actor, ecsState));
+            } else {
+                PixscapeIdentityComponent actorIdentity = mIdentity.getSafe(actorEntity, null);
+                diagnosticDetail.append(" actorEntity=").append(actorEntity)
+                        .append(" actorStableId=").append(actorIdentity != null ? actorIdentity.stableId : -1);
+            }
+            diagnosticDetail.append(" candidates:");
             int end = relationSolver.actorCandidateStart[actor] + relationSolver.actorCandidateCount[actor];
             for (int candidate = relationSolver.actorCandidateStart[actor]; candidate < end; candidate++) {
                 int anchor = relationSolver.candidateAnchorIndex[candidate];

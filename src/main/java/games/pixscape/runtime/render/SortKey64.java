@@ -59,6 +59,14 @@ public final class SortKey64 {
     private static final int MAT_PASS_SHIFT = MAT_SHADER_SHIFT + SHADER_BITS;
     private static final int MAT_Z_SHIFT = MAT_PASS_SHIFT + PASS_BITS;
 
+    /** Order-only prefix. No material or texture field is read for an actor. */
+    static long orderedAnchor(int z) {
+        if (z < MIN_Z || z > MAX_Z) {
+            throw new IllegalArgumentException("Invalid actor Z " + z);
+        }
+        return (((long) z + Z_BIAS) << ORD_Z_SHIFT) | ((long) BlendMode.PASS_ORDERED << ORD_PASS_SHIFT);
+    }
+
     /** Pass 1 only. Rank precedes the complete material. The layer is checked but stored separately. */
     public static long packLocalOrdered(int passId, int shaderIdx, int blendModeId, int textureHandle,
                                    int layer, int z, int tie) {

@@ -83,8 +83,83 @@ public final class SpatialActorCollector {
     float[] actorBaseEndX = new float[0];
     float[] actorBaseEndY = new float[0];
 
+    private int[] javaActor;
+
+    /** INTERNAL. Diagnostic identifier, only valid during frame composition. */
+    public long sceneActorSerial(int actor, DynamicEntityRenderState ecs) {
+        return ecs.drawings.actor(actorSlot[actor]).serial();
+    }
+
+    boolean isJava(int actor) {
+        return javaActor != null && actor < javaActor.length && javaActor[actor] != 0;
+    }
+
+    float offsetX(int actor, DynamicEntityRenderState ecs) {
+        int slot = actorSlot[actor];
+        return isJava(actor) ? ecs.drawings.actor(slot).offsetX() : ecs.offsetX[slot];
+    }
+
+    float offsetY(int actor, DynamicEntityRenderState ecs) {
+        int slot = actorSlot[actor];
+        return isJava(actor) ? ecs.drawings.actor(slot).offsetY() : ecs.offsetY[slot];
+    }
+
+    private void collectJava(int slot, int drawIndex, games.pixscape.runtime.service.ActorData data) {
+        if (layerRestricted && spatialActorLayer != data.layer()) {
+            throw new IllegalStateException("Invalid Spatial layer for actor " + data.serial());
+        }
+        ensureActorCapacity(actorCount + 1);
+        if (javaActor == null) {
+            javaActor = new int[actorSlot.length];
+        } else if (javaActor.length < actorSlot.length) {
+            javaActor = grow(javaActor, actorSlot.length);
+        }
+        int actor = actorCount++;
+        javaActor[actor] = 1;
+        actorSlot[actor] = slot;
+        actorEntityId[actor] = -1;
+        actorName[actor] = null;
+        actorLayerIndex[actor] = data.layer();
+        actorDrawIndex[actor] = drawIndex;
+        actorStableOrder[actor] = drawIndex;
+        tmpFootprint.footX = data.footX();
+        tmpFootprint.footY = data.footY();
+        tmpFootprint.minX = data.footX() - data.radius();
+        tmpFootprint.maxX = data.footX() + data.radius();
+        tmpFootprint.minY = data.footY() - data.radius();
+        tmpFootprint.maxY = data.footY() + data.radius();
+        tmpFootprint.bottom = data.altitude();
+        bounds(actor, data.minX(), data.minY(), data.maxX(), data.maxY());
+    }
+
+    private void bounds(int actor, float minX, float minY, float maxX, float maxY) {
+        actorFootX[actor] = tmpFootprint.footX;
+        actorFootY[actor] = tmpFootprint.footY;
+        actorAltitude[actor] = tmpFootprint.bottom;
+        actorBottom[actor] = tmpFootprint.bottom + minY - tmpFootprint.footY;
+        actorHeight[actor] = maxY - minY;
+        int boundsAt = actor * 4;
+        influenceBounds[boundsAt] = minX;
+        influenceBounds[boundsAt + 1] = minY;
+        influenceBounds[boundsAt + 2] = maxX;
+        influenceBounds[boundsAt + 3] = maxY;
+        actorCircleX[actor] = tmpFootprint.footX;
+        actorCircleY[actor] = tmpFootprint.footY;
+        actorCircleRadius[actor] = actorFootRadius(tmpFootprint);
+        actorBaseStartX[actor] = tmpFootprint.minX;
+        actorBaseStartY[actor] = tmpFootprint.maxY;
+        actorBaseEndX[actor] = tmpFootprint.maxX;
+        actorBaseEndY[actor] = tmpFootprint.maxY;
+    }
+
     public void clear() {
-        for (int actor = 0; actor < actorCount; actor++) actorIndexBySlot[actorSlot[actor]] = -1;
+        for (int actor = 0; actor < actorCount; actor++) {
+            if (isJava(actor)) {
+                javaActor[actor] = 0;
+            } else {
+                actorIndexBySlot[actorSlot[actor]] = -1;
+            }
+        }
         actorCount = 0;
     }
 
@@ -144,6 +219,12 @@ public final class SpatialActorCollector {
         int[] data = drawList.data();
         byte[] domains = drawList.domainData();
         for (int drawIndex = 0; drawIndex < drawList.size; drawIndex++) {
+            if (domains[drawIndex] == RenderSourceDomain.SOURCE_VFX && state.drawings != null) {
+                games.pixscape.runtime.service.ActorData dataForSlot = state.drawings.actor(data[drawIndex]);
+                if (dataForSlot != null) {
+                    collectJava(data[drawIndex], drawIndex, dataForSlot);
+                }
+            }
             if (domains[drawIndex] != RenderSourceDomain.SOURCE_ECS) {
                 continue;
             }
@@ -249,23 +330,7 @@ public final class SpatialActorCollector {
                 ? identityMapper.getSafe(entity, null)
                 : null;
         actorName[actor] = identity != null ? identity.name : null;
-        actorFootX[actor] = tmpFootprint.footX;
-        actorFootY[actor] = tmpFootprint.footY;
-        actorAltitude[actor] = tmpFootprint.bottom;
-        actorBottom[actor] = tmpFootprint.bottom + geometry.minY - tmpFootprint.footY;
-        actorHeight[actor] = geometry.maxY - geometry.minY;
-        int boundsAt = actor * 4;
-        influenceBounds[boundsAt] = geometry.minX;
-        influenceBounds[boundsAt + 1] = geometry.minY;
-        influenceBounds[boundsAt + 2] = geometry.maxX;
-        influenceBounds[boundsAt + 3] = geometry.maxY;
-        actorCircleX[actor] = tmpFootprint.footX;
-        actorCircleY[actor] = tmpFootprint.footY;
-        actorCircleRadius[actor] = actorFootRadius(tmpFootprint);
-        actorBaseStartX[actor] = tmpFootprint.minX;
-        actorBaseStartY[actor] = tmpFootprint.maxY;
-        actorBaseEndX[actor] = tmpFootprint.maxX;
-        actorBaseEndY[actor] = tmpFootprint.maxY;
+        bounds(actor, geometry.minX, geometry.minY, geometry.maxX, geometry.maxY);
         return true;
     }
 

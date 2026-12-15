@@ -19,6 +19,45 @@ import com.badlogic.gdx.utils.Disposable;
  * be undone.</p>
  */
 public interface RenderAPI {
+    /** Handle owned by one scene. Disposal is idempotent on the rendering thread. */
+    interface Actor extends Disposable {
+        /**
+         * Set the absolute origin before parallax and the counterclockwise angle
+         * in radians about that origin. The initial pose is (0, 0, 0).
+         * Only valid between renders. Invalid geometry leaves the pose unchanged.
+         */
+        void move(float x, float y, float radians);
+
+        /**
+         * Transform a finite local point before parallax and return the supplied output.
+         * Transform all four corners to rotate a quad. A producer disposing itself
+         * may keep using this method until its callback returns.
+         */
+        Vector2 localToWorld(float x, float y, Vector2 out);
+    }
+
+    /** Receives its actor and a batch borrowed for this call only. */
+    @FunctionalInterface
+    interface ActorProducer {
+        /** Record world coordinates. A callback can have no admitted members. */
+        void draw(Actor actor, WorldBatch batch);
+    }
+
+    /**
+     * Register a scene-owned Spatial actor without a sprite or entity, after READY.
+     * Copies a complete definition. The game supplies its pose and owns simulation.
+     * Producers run after entity drawings, in registration order. Only ordered
+     * blends are allowed. Each member is culled and admitted independently.
+     * Admitted members stay together in local order and follow VFX lighting rules.
+     * A group without admitted members has no effect on ordering.
+     * <p>Faces constrain placement. Within a bucket, descending foot Y precedes
+     * global order. At equal layer, Z and ordered pass, the actor prefix sorts
+     * before nonzero material suffixes. Equal actor keys preserve registration order.</p>
+     * @throws IllegalArgumentException for an incomplete definition, invalid geometry,
+     *         missing or non-Spatial layer, or null producer
+     */
+    Actor actor(SpatialActorDef def, ActorProducer producer);
+
     /** A world drawing callback. */
     @FunctionalInterface
     interface WorldProducer {

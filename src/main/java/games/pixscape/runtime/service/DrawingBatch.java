@@ -24,6 +24,7 @@ abstract class DrawingBatch implements CommonBatch, Disposable {
     private final Quad rectangle = new Quad();
     private final float[] corners = new float[Quad.FLOATS];
     SceneDrawing scene;
+    int registration;
     boolean disposed;
     boolean exempt;
     private float r, g, b, a;
@@ -62,7 +63,7 @@ abstract class DrawingBatch implements CommonBatch, Disposable {
         scene.requireActive(this);
     }
 
-    static final class World extends DrawingBatch implements WorldBatch {
+    static class World extends DrawingBatch implements WorldBatch {
         private RenderAPI.WorldProducer producer;
         EntityDrawings.Group group;
         RenderAPI.Placement placement;
@@ -270,7 +271,7 @@ abstract class DrawingBatch implements CommonBatch, Disposable {
         if (this instanceof World) {
             World world = (World) this;
             if (world.group != null && blend.passId() != world.pass) {
-                throw new IllegalArgumentException("Incompatible blend pass for entity " + world.group.target.entityId());
+                throw new IllegalArgumentException("Incompatible blend pass for a world group");
             }
         }
         int shader = scene.shader();

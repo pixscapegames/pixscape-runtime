@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+* Draw a scene-owned Spatial actor with RenderAPI.actor(SpatialActorDef, ActorProducer) without creating a sprite or entity. Custom RenderAPI implementations must implement actor and recompile.
+
 * Attach WorldBatch drawings to a live sprite with RenderAPI.represent(). Draw before, after or instead of its native image at the same resolved position. Custom RenderAPI implementations must supply the new method.
 
 * Keep `RenderAPI.worldToScreen()` on the current World's camera until the next World build, including during progressive loading.

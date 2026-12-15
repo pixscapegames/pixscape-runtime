@@ -16,6 +16,8 @@ import games.pixscape.runtime.api.PixscapeApiImpl;
 import games.pixscape.runtime.api.Quad;
 import games.pixscape.runtime.api.RenderAPI;
 import games.pixscape.runtime.api.ScreenBatch;
+import games.pixscape.runtime.api.SpatialActorDef;
+import games.pixscape.runtime.component.LayerComponent;
 import games.pixscape.runtime.api.WorldBatch;
 import games.pixscape.runtime.component.LayerParallaxComponent;
 import games.pixscape.runtime.loading.SceneLoadHandle;
@@ -49,10 +51,23 @@ public final class DrawingGlCheck extends ApplicationAdapter {
         try {
             exercise();
             new RepresentationGlCheck().verify();
+            new SpatialActorGlCheck().verify();
         } catch (Throwable problem) {
             failure = problem;
         } finally {
-            Gdx.app.exit();
+            // The test owns this GL context. No global texture may survive its destruction.
+            try {
+                games.pixscape.runtime.render.InternalTextures.dispose();
+                games.pixscape.runtime.service.TextureRegistry.clear();
+            } catch (Throwable cleanup) {
+                if (failure == null) {
+                    failure = cleanup;
+                } else {
+                    failure.addSuppressed(cleanup);
+                }
+            } finally {
+                Gdx.app.exit();
+            }
         }
     }
 
@@ -155,7 +170,11 @@ public final class DrawingGlCheck extends ApplicationAdapter {
             Assert.assertEquals(0, q.size);
             screen(engine, render, image, problem);
             screenLifetime(engine, render, image);
-            limits(engine, render, image);
+            limits(engine, render, image, false);
+            var active = render.actor(actorDef(engine), (s, b) -> {});
+            screenLifetime(engine, render, image);
+            active.dispose();
+            limits(engine, render, image, true);
             projection(engine, render, trim);
             render.world(0, b -> Assert.fail("Retired"));
             engine.loadScene("test");
@@ -166,12 +185,17 @@ public final class DrawingGlCheck extends ApplicationAdapter {
             });
             engine.render();
             for (float factor : new float[]{.5f, 1f}) {
-                cameraLifetime(engine, factor, true);
-                cameraLifetime(engine, factor, false);
+                cameraLifetime(engine, factor, true, false);
+                cameraLifetime(engine, factor, false, false);
+                cameraLifetime(engine, factor, true, true);
+                cameraLifetime(engine, factor, false, true);
             }
             RenderAPI previous = engine.api().render();
             Disposable stale = previous.afterHud(batch -> Assert.fail("Retired screen callback"));
+            RenderAPI.Actor old = previous.actor(actorDef(engine), (s, b) -> Assert.fail());
             engine.rebuildWorldOnly(engine.config(), root);
+            Assert.assertThrows(IllegalStateException.class, () -> old.move(0, 0, 0));
+            old.dispose();
             Assert.assertThrows(IllegalStateException.class, () -> previous.afterHud(batch -> {}));
             Assert.assertThrows(IllegalStateException.class, () -> engine.api().render());
             stale.dispose();
@@ -285,15 +309,22 @@ public final class DrawingGlCheck extends ApplicationAdapter {
         world.dispose();
     }
 
-    private void limits(PixscapeEngine engine, RenderAPI api, AssetRegionRef image) {
+    private static SpatialActorDef actorDef(PixscapeEngine engine) {
+        int layer = ((PixscapeApiImpl) engine.api()).requireGameObjectSpawnLayer(0, false);
+        engine.getWorld().getMapper(LayerComponent.class).get(layer).spatialEnabled = true;
+        return new SpatialActorDef().layer(0).footprint(1, 0, 0).representation(0, 0, 2, 2);
+    }
+
+    private void limits(PixscapeEngine engine, RenderAPI api, AssetRegionRef image, boolean actor) {
         Quad outside = new Quad().setBounds(500, 500, 4, 4);
         int[] holes = {1048575};
-        Disposable h = api.world(0, b -> {
+        RenderAPI.WorldProducer producer = b -> {
             for (int i = 0; i < holes[0]; i++) {
                 b.draw(image, outside);
             }
             b.draw(image, 0, 0, 4, 4);
-        });
+        };
+        Disposable h = actor ? api.actor(actorDef(engine), (self, b) -> producer.draw(b)) : api.world(0, producer);
         engine.render();
         FrameRenderQueue queue = engine.getFrameQueue();
         Assert.assertEquals(1, queue.size);
@@ -341,13 +372,13 @@ public final class DrawingGlCheck extends ApplicationAdapter {
         Gdx.gl.glViewport(0, 0, 128, 96);
     }
 
-    private static void cameraLifetime(PixscapeEngine engine, float factor, boolean lateA) {
+    private static void cameraLifetime(PixscapeEngine engine, float factor, boolean lateA, boolean actor) {
         OrthographicCamera a = camera(64, 48, 1);
         OrthographicCamera b = camera(112, 56, .75f);
         OrthographicCamera built = lateA ? camera(64, 48, 1) : a;
         engine.setWorldCamera(built).loadScene("test");
         engine.setWorldCamera(a);
-        CameraDrawing drawing = new CameraDrawing(engine, factor);
+        CameraDrawing drawing = new CameraDrawing(engine, factor, actor);
         drawing.frame(built);
         engine.setWorldCamera(b);
         Assert.assertSame(b, engine.getCamera());
@@ -375,7 +406,7 @@ public final class DrawingGlCheck extends ApplicationAdapter {
         }
         Assert.assertNull(load.failure());
         Assert.assertSame(a, engine.getCamera());
-        CameraDrawing rebuilt = new CameraDrawing(engine, factor);
+        CameraDrawing rebuilt = new CameraDrawing(engine, factor, actor);
         rebuilt.frame(b);
         engine.setWorldCamera(b);
         b.position.set(88, 52, 0);
@@ -386,6 +417,10 @@ public final class DrawingGlCheck extends ApplicationAdapter {
         engine.setWorldCamera(null);
         rebuilt.frame(b);
         Assert.assertEquals(calls, drawing.frames);
+        if (actor) {
+            RenderAPI.Actor old = (RenderAPI.Actor) drawing.registration;
+            Assert.assertThrows(IllegalStateException.class, () -> old.localToWorld(0, 0, new Vector2()));
+        }
         drawing.registration.dispose();
         Assert.assertThrows(IllegalStateException.class, () -> drawing.api.afterHud(batch -> {}));
     }
@@ -407,7 +442,7 @@ public final class DrawingGlCheck extends ApplicationAdapter {
         final Vector2 marker = new Vector2();
         int frames;
 
-        CameraDrawing(PixscapeEngine engine, float factor) {
+        CameraDrawing(PixscapeEngine engine, float factor, boolean actor) {
             this.engine = engine;
             this.factor = factor;
             x = factor == 1 ? 93 : 52;
@@ -419,13 +454,14 @@ public final class DrawingGlCheck extends ApplicationAdapter {
             LayerParallaxComponent parallax = engine.getWorld().getMapper(LayerParallaxComponent.class).create(layer);
             parallax.factorX = factor;
             parallax.factorY = 1;
-            registration = api.world(0, batch -> {
+            RenderAPI.WorldProducer producer = batch -> {
                 frames++;
                 batch.setColor(Color.RED);
                 batch.draw(image, x - 4, 44, 8, 8);
                 batch.setColor(Color.GREEN);
                 batch.draw(image, edge - 2, 36, 4, 4);
-            });
+            };
+            registration = actor ? api.actor(actorDef(engine), (s, b) -> producer.draw(b)) : api.world(0, producer);
             api.afterHud(batch -> {
                 api.worldToScreen(0, x, 48, marker);
                 batch.setColor(Color.BLUE);

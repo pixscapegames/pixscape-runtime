@@ -44,6 +44,11 @@ public final class RenderCompositionList {
         append(domain, index, (short) layer, local);
     }
 
+    /** INTERNAL. Composition-only reference to a group with an ordered prefix. */
+    public void captureActor(int slot, int layer, int z) {
+        capture(RenderSourceDomain.SOURCE_VFX, slot, layer, SortKey64.orderedAnchor(z));
+    }
+
     private void append(byte domain, int index, short upper, long low) {
         ensureCapacity(size + 1);
         sourceDomain[size] = domain;
