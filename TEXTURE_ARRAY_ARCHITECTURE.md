@@ -188,3 +188,26 @@ At READY the engine creates a registration scope. At render entry, after deferre
 Simple rectangles fit the original image, inset the trimmed content once and then transform around the requested pivot. Explicit quads already describe content. Both map local UVs to the current frame including rotated packing. The native path resolves published metadata and array membership. A borrowed classic page uses its existing mapping and whole-page coordinates.
 
 Before and after HUD phases record separately in logical pixels, bottom left up, with an independent orthographic projection and no world sorting. Each phase submits only after all of its callbacks succeed. Existing HUD resources and the world budget stay independent.
+
+## Explicit CPU frame extraction
+
+Keep one resolved file handle per published page. Loaded file-backed pages supply
+the handle already used by the loader. Descriptor catalogues supply the page's
+textureFile. Release the association at retirement. Do not retain the parser,
+manager or decoded pixels. A custom provider must keep its file accessible and
+identical to the published content. In-memory pages without provenance cannot
+be extracted. Publication identity and dimensions cannot detect a same-size edit.
+
+Only AssetsAPI.createPixmap requests pixels. Validate the current view by object
+identity and ordinal before reading the page. Copy physical integer bounds,
+including any reflected page axes, undo 90-degree packing and place upright
+content at (offsetX, originalHeight - offsetY - uprightHeight). Leave trimmed
+margins transparent black. Entity transforms and rendering UV insets do not
+participate. The CPU path needs no classic texture or array mapping.
+
+On Desktop and Android a call can decode an entire page. On GWT copy the
+preloaded image into an independent readable canvas. Browser premultiplication
+can change low-alpha RGB and discard hidden colors. Neither backend reconstructs
+pixels removed by packing or reverses premultiplication applied by the exporter.
+The caller owns each output. Creating or restoring a GPU texture from it is a
+separate application responsibility.

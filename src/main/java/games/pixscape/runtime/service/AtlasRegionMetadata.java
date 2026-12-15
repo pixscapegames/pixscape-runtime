@@ -1,5 +1,7 @@
 package games.pixscape.runtime.service;
 
+import com.badlogic.gdx.files.FileHandle;
+
 /** Immutable snapshot of one frame. No parser, texture or atlas is retained. */
 public final class AtlasRegionMetadata {
     /** Object identity distinguishes pages within and across publications. */
@@ -7,6 +9,8 @@ public final class AtlasRegionMetadata {
         final AtlasAssetIndex.Publication publication;
         final int handle;
         public final String source;
+        // Resolved at publication. Detached on retirement, even for custom handles.
+        FileHandle file;
         public final int width;
         public final int height;
         private final int layer;

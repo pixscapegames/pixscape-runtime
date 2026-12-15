@@ -1879,7 +1879,8 @@ public final class PixscapeEngine {
         cfg.currentSceneName = candidate.sceneName();
         sceneLoaded = true;
         applySceneDefaultHud(meta);
-        drawing = new SceneDrawing(this, sceneCamera);
+        drawing = new SceneDrawing(this, sceneCamera, () -> activeSceneLoad == null
+                || activeSceneLoad.isReady() || activeSceneLoad.isFailed());
         api();
         publicApi.onDrawingReady(drawing);
     }

@@ -1,5 +1,6 @@
 package games.pixscape.runtime.service;
 
+import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.graphics.Texture;
 import com.badlogic.gdx.graphics.g2d.TextureAtlas;
 import com.badlogic.gdx.graphics.g2d.TextureAtlas.AtlasRegion;
@@ -59,12 +60,14 @@ final class AtlasAssetIndexBuilder {
             }
             Source source = builder.sources.get(texture);
             if (source == null) {
-                String path = null;
+                FileHandle handle = null;
                 if (texture.getTextureData() instanceof FileTextureData) {
                     FileTextureData file = (FileTextureData) texture.getTextureData();
-                    path = file.getFileHandle().path();
+                    handle = file.getFileHandle();
                 }
-                source = builder.addPage(texture, texture, path, texture.getWidth(), texture.getHeight());
+                source = builder.addPage(texture, texture, handle == null ? null : handle.path(),
+                        texture.getWidth(), texture.getHeight());
+                source.file = handle;
             }
             builder.add(new Frame(source, r, null, r.name, r.index));
             if (required != null && required.size > 0 && r.name != null) {
@@ -92,6 +95,7 @@ final class AtlasAssetIndexBuilder {
             Source source = builder.sources.get(p);
             if (source == null) {
                 source = builder.addPage(p, null, p.name, p.width, p.height);
+                source.file = p.textureFile;
             }
             int width = r.rotate ? r.height : r.width;
             int height = r.rotate ? r.width : r.height;
@@ -160,6 +164,7 @@ final class AtlasAssetIndexBuilder {
                 Source s = pages.get(i);
                 int handle = publication.logical ? TextureRegistry.acquirePage() : TextureRegistry.handleOf(s.texture);
                 s.page = new Page(publication, s.path, s.width, s.height, s.layer, handle);
+                s.page.file = s.file;
                 published[i] = s.page;
             }
             ObjectMap<String, AtlasRegionMetadata> exact = new ObjectMap<>();
@@ -216,6 +221,7 @@ final class AtlasAssetIndexBuilder {
         final String path;
         final int width, height, layer;
         Page page;
+        FileHandle file;
 
         Source(Texture texture, String path, int width, int height, int layer) {
             this.texture = texture;

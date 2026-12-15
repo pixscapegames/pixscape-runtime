@@ -521,3 +521,16 @@ Free world producers precede attached BEFORE, REPLACE and AFTER producers for ad
 `PixscapeAPI.render()`, `RenderAPI`, its producer interfaces, `CommonBatch`, `WorldBatch` and `ScreenBatch` are HIGH_LEVEL. Adding the render accessor requires updating third-party PixscapeAPI implementations. The registration is a scene-scoped Disposable. Install after READY on the rendering thread, dispose when done and register again for a replacement scene. Do not retain, publish or use batch views outside their invocation. Reacquire stale AssetRegionRef values before drawing. Texture draws borrow only live pages already mapped in the same engine. The caller retains its existing ownership obligations.
 
 Use the default Z of zero or a signed 16-bit Z on an existing layer. Registration order precedes material ordering. World callbacks run once per render for enabled layers. Both screen phases run with a valid output even without a HUD. Use update for gameplay. A callback error aborts its recording and propagates. Previous passes remain visible. The view and recording implementations, queue adapters, lifecycle methods and GL state helpers are INTERNAL.
+
+### Explicit scene pixels
+
+AssetsAPI.createPixmap(AssetRegionRef) is a supported gameplay API. Third-party
+implementations of AssetsAPI must implement this additional abstract method.
+Call on the Runtime thread between frames after READY, outside scene loading.
+The input is borrowed from the current publication. Each successful call yields
+a new mutable RGBA8888 Pixmap owned by the caller, independent of scene and
+engine retirement within the backend lifetime. Dispose each result in a finally
+block. This synchronous operation can decode a whole page. Keep published sources
+unchanged and accessible. Browser canvas color conversion applies. Pages without
+CPU provenance report UnsupportedOperationException. Missing or invalid expected
+data reports IllegalStateException with context and cause.

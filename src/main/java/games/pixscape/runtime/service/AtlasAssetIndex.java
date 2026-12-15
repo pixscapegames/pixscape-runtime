@@ -255,6 +255,9 @@ public final class AtlasAssetIndex implements Disposable {
             return;
         }
         publication.current = false;
+        for (Page page : pages) {
+            page.file = null;
+        }
         if (publication.logical) {
             for (Page page : pages) {
                 TextureRegistry.retirePage(page.handle);

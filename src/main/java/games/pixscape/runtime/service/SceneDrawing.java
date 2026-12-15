@@ -2,10 +2,12 @@ package games.pixscape.runtime.service;
 
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.graphics.OrthographicCamera;
+import com.badlogic.gdx.graphics.Pixmap;
 import com.badlogic.gdx.math.Matrix4;
 import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.utils.Array;
 import com.badlogic.gdx.utils.Disposable;
+import games.pixscape.runtime.api.AssetRegionRef;
 import games.pixscape.runtime.api.EntityRef;
 import games.pixscape.runtime.api.PixscapeApiImpl;
 import games.pixscape.runtime.api.RenderAPI;
@@ -16,6 +18,8 @@ import games.pixscape.runtime.render.SortKey64;
 import games.pixscape.runtime.render.VfxRenderState;
 import games.pixscape.runtime.system.RenderBuildDrawListSystem;
 import games.pixscape.runtime.system.ScreenDrawingPass;
+
+import java.util.function.BooleanSupplier;
 
 /** INTERNAL. One lifetime per READY scene. No GPU work or recording buffers while unused. */
 public final class SceneDrawing implements RenderAPI, Runnable {
@@ -38,9 +42,23 @@ public final class SceneDrawing implements RenderAPI, Runnable {
     private String tag;
     private int shader;
 
-    public SceneDrawing(PixscapeEngine engine, OrthographicCamera camera) {
+    private BooleanSupplier outsideLoad;
+
+    public SceneDrawing(PixscapeEngine engine, OrthographicCamera camera, BooleanSupplier outsideLoad) {
+        this.outsideLoad = outsideLoad;
         this.camera = camera;
         this.engine = engine;
+    }
+
+    /** INTERNAL. Use the same thread, frame boundary and identity checks as drawing. */
+    public Pixmap copyPixels(AssetRegionRef region) {
+        check();
+        if (traversing || !outsideLoad.getAsBoolean()) {
+            throw new IllegalStateException("Pixel extraction requires a READY scene outside rendering");
+        }
+        String atlas = engine.getCurrentSceneAtlasTag();
+        AtlasRegionMetadata frame = AtlasAssetBinding.resolveFrame(engine.getAtlasRuntimeService(), atlas, region);
+        return RegionPixels.extract(atlas, frame);
     }
 
     void check() {
@@ -360,6 +378,7 @@ public final class SceneDrawing implements RenderAPI, Runnable {
         offsets = null;
         camera = null;
         engine = null;
+        outsideLoad = null;
     }
 
     PixscapeEngine engine() {
