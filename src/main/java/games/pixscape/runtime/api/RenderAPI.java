@@ -48,6 +48,9 @@ public interface RenderAPI {
     /**
      * Project a layer point through this frame's parallax, camera and GL viewport
      * into logical bottom-left screen units. Valid only inside a drawing callback.
+     * Uses the camera borrowed when this World was built, even if a different camera
+     * is configured before READY or registration. Move that instance and update its
+     * matrices between frames. A replacement takes effect on the next World build.
      * Returns the supplied non-null vector. No Y inversion is needed for ScreenBatch.
      */
     Vector2 worldToScreen(int layer, float x, float y, Vector2 out);

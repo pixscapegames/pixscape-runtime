@@ -1,6 +1,7 @@
 package games.pixscape.runtime.service;
 
 import com.badlogic.gdx.Gdx;
+import com.badlogic.gdx.graphics.OrthographicCamera;
 import com.badlogic.gdx.math.Matrix4;
 import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.utils.Array;
@@ -20,9 +21,11 @@ public final class SceneDrawing implements RenderAPI, Runnable {
     private final DrawingPlatform platform = new DrawingPlatform();
     private final Array<DrawingBatch> registrations = new Array<>(true, 0);
     private PixscapeEngine engine;
+    private OrthographicCamera camera;
     private RenderBuildDrawListSystem boundary;
     private LayerParallaxDisplayOffsetResolver offsets;
     private ScreenDrawingPass screen;
+    private int screenRegistrations;
     private DrawingBatch active;
     private boolean traversing;
     private boolean removed;
@@ -32,7 +35,8 @@ public final class SceneDrawing implements RenderAPI, Runnable {
     private String tag;
     private int shader;
 
-    public SceneDrawing(PixscapeEngine engine) {
+    public SceneDrawing(PixscapeEngine engine, OrthographicCamera camera) {
+        this.camera = camera;
         this.engine = engine;
     }
 
@@ -83,13 +87,15 @@ public final class SceneDrawing implements RenderAPI, Runnable {
         if (screen == null) {
             screen = new ScreenDrawingPass(engine.getMetricsBatch());
         }
-        return add(new DrawingBatch.Screen(this, when, producer));
+        Disposable registration = add(new DrawingBatch.Screen(this, when, producer));
+        screenRegistrations++;
+        return registration;
     }
 
     private Disposable add(DrawingBatch batch) {
         if (boundary == null) {
             boundary = engine.getWorld().getSystem(RenderBuildDrawListSystem.class);
-            offsets = new LayerParallaxDisplayOffsetResolver(engine.getLayerState(), engine.getCamera());
+            offsets = new LayerParallaxDisplayOffsetResolver(engine.getLayerState(), camera);
             tag = engine.getCurrentSceneAtlasTag();
             shader = ShaderRegistry.indexOf(engine.getDefaultShaderName());
         }
@@ -98,14 +104,18 @@ public final class SceneDrawing implements RenderAPI, Runnable {
     }
 
     void remove(DrawingBatch batch) {
+        if (batch.phase != WORLD) {
+            screenRegistrations--;
+            // A self-removing producer can still draw until its phase has been submitted.
+            if (screenRegistrations == 0 && (active == null || active.phase == WORLD)) {
+                screen = null;
+            }
+        }
         if (traversing) {
             removed = true;
         } else {
             registrations.removeValue(batch, true);
             batch.release();
-            if (registrations.size == 0) {
-                screen = null;
-            }
         }
     }
 
@@ -131,17 +141,21 @@ public final class SceneDrawing implements RenderAPI, Runnable {
     }
 
     public void screen(boolean after) {
-        if (screen == null || limit == 0 || width <= 0 || height <= 0) {
+        ScreenDrawingPass pass = screen;
+        if (pass == null || limit == 0 || width <= 0 || height <= 0) {
             return;
         }
-        screen.commands.clearFrame();
+        pass.commands.clearFrame();
         try {
             invoke(after ? AFTER : BEFORE);
-            if (screen.commands.activeCount != 0) {
-                screen.submit(width, height, platform);
+            if (pass.commands.activeCount != 0) {
+                pass.submit(width, height, platform);
             }
         } finally {
-            screen.commands.clearFrame();
+            pass.commands.clearFrame();
+            if (screenRegistrations == 0) {
+                screen = null;
+            }
         }
     }
 
@@ -185,7 +199,7 @@ public final class SceneDrawing implements RenderAPI, Runnable {
         offsets.resolveLayer(layer, out);
         x += out.x;
         y += out.y;
-        float[] m = engine.getCamera().combined.val;
+        float[] m = camera.combined.val;
         float cx = m[Matrix4.M00] * x + m[Matrix4.M01] * y + m[Matrix4.M03];
         float cy = m[Matrix4.M10] * x + m[Matrix4.M11] * y + m[Matrix4.M13];
         int[] viewport = platform.viewport;
@@ -210,9 +224,6 @@ public final class SceneDrawing implements RenderAPI, Runnable {
                 }
             }
             registrations.truncate(kept);
-            if (kept == 0) {
-                screen = null;
-            }
             removed = false;
         }
     }
@@ -223,8 +234,10 @@ public final class SceneDrawing implements RenderAPI, Runnable {
         }
         registrations.clear();
         boundary = null;
+        screenRegistrations = 0;
         screen = null;
         offsets = null;
+        camera = null;
         engine = null;
     }
 

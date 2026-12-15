@@ -133,6 +133,8 @@ public final class PixscapeEngine {
     private final TileAnimationRegistry animatedTileRegistry = new TileAnimationRegistry();
     private RuntimeTilesetProfiles tilesetProfiles = RuntimeTilesetProfiles.empty();
     private PixscapeApiImpl publicApi;
+    // Captured at scene construction, which can precede READY by several load steps.
+    private OrthographicCamera sceneCamera;
     private SceneDrawing drawing;
     private boolean rendering;
 
@@ -869,9 +871,10 @@ public final class PixscapeEngine {
         int defaultShaderIdx = ShaderRegistry.indexOf(defaultShaderName);
         FileHandle effectsRoot = resolveEffectsRoot(projectDir, config);
 
+        OrthographicCamera camera = worldCamera;
         WorldBootstrapResult result =
                 WorldConfigFactory.buildWorld(
-                        worldCamera,
+                        camera,
                         dynamicEntityState,
                         layerState,
                         drawList,
@@ -894,6 +897,7 @@ public final class PixscapeEngine {
                 );
 
         world = result.getWorld();
+        sceneCamera = camera;
         bindRuntimeRegistries(meta);
 
         box2dSyncSystem = world.getSystem(Box2dSyncSystem.class);
@@ -1102,12 +1106,15 @@ public final class PixscapeEngine {
      * World retain the camera reference captured when that World was constructed. Configure
      * the camera before runtime initialization or a World rebuild when possible; a late
      * replacement is used by systems after the next World build and does not retroactively
-     * rewire existing systems. Pixscape keeps
-     * the reference rather than cloning it, does not dispose it, reads it during culling and
-     * rendering, and default submission calls {@link OrthographicCamera#update()}. The
-     * application may mutate the camera between frames; {@link #resize(int, int)} changes its
-     * viewport and updates it. Passing {@code null} allows a later build to create the default
-     * camera.</p>
+     * rewire existing systems. This also applies during progressive loading between World
+     * construction and READY. Culling, parallax, default rendering and drawing projections
+     * all use the camera borrowed at construction. Pixscape never disposes it.</p>
+     *
+     * <p>To move the current view, mutate that instance between frames and call
+     * {@link OrthographicCamera#update()}. Default submission also updates its camera.
+     * {@link #resize(int, int)} updates the configured camera. To switch instances,
+     * configure the replacement before loading the scene again and register new drawings
+     * at READY. Passing {@code null} allows a later build to create the default camera.</p>
      *
      * @param cam borrowed application camera, or {@code null} for a later default
      * @return this engine
@@ -1283,7 +1290,9 @@ public final class PixscapeEngine {
      *
      * <p>This is the camera currently configured on the engine. After a late
      * {@link #setWorldCamera(OrthographicCamera)} call, it can differ from the reference held
-     * by systems in an already-built World until the next World build. The application owns a
+     * by systems in an already-built World until the next World build. Keep the instance
+     * used to build the scene to move the active view and call {@link OrthographicCamera#update()}
+     * on it between frames. Reload the scene to use a replacement. The application owns a
      * supplied camera; Pixscape never disposes it. Pixscape reads captured camera references
      * during core rendering and default submission updates them; callers must not assume
      * exclusive mutation during {@link #render()}.</p>
@@ -1411,11 +1420,13 @@ public final class PixscapeEngine {
     }
 
     private Supplier<BaseSystem> createDefaultRenderSubmitSystemSupplier() {
+        // A system customizer can change the next camera before this supplier runs.
+        OrthographicCamera camera = worldCamera;
         return () -> {
             RenderSubmitSystem submit = new RenderSubmitSystem(
                     layerState,
                     frameQueue,
-                    worldCamera,
+                    camera,
                     ambientMulR,
                     ambientMulG,
                     ambientMulB,
@@ -1429,16 +1440,21 @@ public final class PixscapeEngine {
         };
     }
 
-    private void disposeWorld() {
+    private void retireWorldBindings() {
+        sceneCamera = null;
         if (drawing != null) {
             drawing.retire();
             drawing = null;
         }
-        if (world == null) {
-            return;
-        }
         if (publicApi != null) {
             publicApi.onWorldRetired();
+        }
+    }
+
+    private void disposeWorld() {
+        retireWorldBindings();
+        if (world == null) {
+            return;
         }
         try {
             world.dispose();
@@ -1696,6 +1712,7 @@ public final class PixscapeEngine {
 
     /**
      * Rebuilds the ECS world while keeping existing render resources.
+     * Retires previous drawing registrations. Load a scene to publish a new drawing scope.
      */
     public void rebuildWorldOnly(RuntimeConfig config, FileHandle projectDir) {
         requireOutsideRender();
@@ -1716,9 +1733,10 @@ public final class PixscapeEngine {
         int defaultShaderIdx = (defaultShaderName != null) ? ShaderRegistry.indexOf(defaultShaderName) : 0;
         FileHandle effectsRoot = resolveEffectsRoot(projectDir, config);
 
+        OrthographicCamera camera = worldCamera;
         WorldBootstrapResult result =
                 WorldConfigFactory.buildWorld(
-                        worldCamera,
+                        camera,
                         dynamicEntityState,
                         layerState,
                         drawList,
@@ -1740,7 +1758,9 @@ public final class PixscapeEngine {
                         postRenderSystemCustomizer
                 );
 
+        retireWorldBindings();
         world = result.getWorld();
+        sceneCamera = camera;
         bindRuntimeRegistries(meta);
         rebuildRuntimeRegistries();
 
@@ -1859,7 +1879,7 @@ public final class PixscapeEngine {
         cfg.currentSceneName = candidate.sceneName();
         sceneLoaded = true;
         applySceneDefaultHud(meta);
-        drawing = new SceneDrawing(this);
+        drawing = new SceneDrawing(this, sceneCamera);
         api();
         publicApi.onDrawingReady(drawing);
     }

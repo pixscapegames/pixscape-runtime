@@ -7,14 +7,19 @@ import com.badlogic.gdx.backends.lwjgl3.Lwjgl3ApplicationConfiguration;
 import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.GL20;
+import com.badlogic.gdx.graphics.OrthographicCamera;
 import com.badlogic.gdx.graphics.Pixmap;
 import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.utils.Disposable;
 import games.pixscape.runtime.api.AssetRegionRef;
+import games.pixscape.runtime.api.PixscapeApiImpl;
 import games.pixscape.runtime.api.Quad;
 import games.pixscape.runtime.api.RenderAPI;
 import games.pixscape.runtime.api.ScreenBatch;
 import games.pixscape.runtime.api.WorldBatch;
+import games.pixscape.runtime.component.LayerParallaxComponent;
+import games.pixscape.runtime.loading.SceneLoadHandle;
+import games.pixscape.runtime.loading.SceneLoadPhase;
 import games.pixscape.runtime.render.FrameRenderQueue;
 import games.pixscape.runtime.render.SortKey64;
 import org.junit.Assert;
@@ -148,6 +153,7 @@ public final class DrawingGlCheck extends ApplicationAdapter {
             engine.render();
             Assert.assertEquals(0, q.size);
             screen(engine, render, image, problem);
+            screenLifetime(engine, render, image);
             limits(engine, render, image);
             projection(engine, render, trim);
             render.world(0, b -> Assert.fail("Retired"));
@@ -158,6 +164,16 @@ public final class DrawingGlCheck extends ApplicationAdapter {
                 b.draw(engine.api().assets().region(1), 0, 0);
             });
             engine.render();
+            for (float factor : new float[]{.5f, 1f}) {
+                cameraLifetime(engine, factor, true);
+                cameraLifetime(engine, factor, false);
+            }
+            RenderAPI previous = engine.api().render();
+            Disposable stale = previous.afterHud(batch -> Assert.fail("Retired screen callback"));
+            engine.rebuildWorldOnly(engine.config(), root);
+            Assert.assertThrows(IllegalStateException.class, () -> previous.afterHud(batch -> {}));
+            Assert.assertThrows(IllegalStateException.class, () -> engine.api().render());
+            stale.dispose();
             Assert.assertEquals(GL20.GL_NO_ERROR, Gdx.gl.glGetError());
         } finally {
             engine.dispose();
@@ -194,6 +210,78 @@ public final class DrawingGlCheck extends ApplicationAdapter {
         background.dispose();
         Assert.assertThrows(IllegalStateException.class, screen::height);
         engine.render();
+    }
+
+    private void screenLifetime(PixscapeEngine engine, RenderAPI api, AssetRegionRef image) throws Exception {
+        java.lang.reflect.Field pass = api.getClass().getDeclaredField("screen");
+        pass.setAccessible(true);
+        com.badlogic.gdx.graphics.Texture texture = image.region().getTexture();
+        int handle = texture.getTextureObjectHandle();
+        Object batch = engine.getMetricsBatch();
+        Disposable world = api.world(0, b -> b.draw(image, 0, 0, 1, 1));
+        Disposable before = api.beforeHud(b -> {
+            for (int i = 0; i < 20000; i++) {
+                b.draw(image, i % 100, i % 80, 1, 1);
+            }
+        });
+        int[] calls = new int[2];
+        Disposable after = api.afterHud(b -> {
+            calls[0]++;
+            b.draw(image, 0, 0, 1, 1);
+        });
+        engine.render();
+        before.dispose();
+        before.dispose();
+        engine.render();
+        Assert.assertEquals(2, calls[0]);
+        Assert.assertNotNull(pass.get(api));
+        after.dispose();
+        after.dispose();
+        Assert.assertNull("A world registration must not retain screen buffers", pass.get(api));
+
+        Disposable[] self = new Disposable[2];
+        self[0] = api.beforeHud(b -> {
+            b.setColor(Color.GREEN);
+            b.draw(image, 4, 4, 2, 2);
+            self[0].dispose();
+            b.draw(image, 0, 0, 1, 1);
+        });
+        Gdx.gl.glClearColor(0, 0, 0, 1);
+        Gdx.gl.glClear(GL20.GL_COLOR_BUFFER_BIT);
+        engine.render();
+        Assert.assertEquals(0x00fe00, pixel() >>> 8);
+        Assert.assertNull(pass.get(api));
+
+        self[0] = api.afterHud(b -> {
+            self[0].dispose();
+            self[1] = api.beforeHud(next -> {
+                calls[1]++;
+                next.draw(image, 0, 0, 1, 1);
+            });
+            b.draw(image, 0, 0, 1, 1);
+        });
+        engine.render();
+        Assert.assertEquals(0, calls[1]);
+        Assert.assertNotNull(pass.get(api));
+        engine.render();
+        Assert.assertEquals(1, calls[1]);
+        self[1].dispose();
+        Assert.assertNull(pass.get(api));
+        engine.render();
+        Assert.assertEquals(1, engine.getFrameQueue().size);
+        RuntimeException failure = new RuntimeException("Failed after removal");
+        self[0] = api.afterHud(b -> {
+            b.draw(image, 0, 0, 1, 1);
+            self[0].dispose();
+            throw failure;
+        });
+        Assert.assertSame(failure, Assert.assertThrows(RuntimeException.class, engine::render));
+        Assert.assertNull(pass.get(api));
+        engine.render();
+        Assert.assertEquals(1, engine.getFrameQueue().size);
+        Assert.assertSame(batch, engine.getMetricsBatch());
+        Assert.assertEquals(handle, texture.getTextureObjectHandle());
+        world.dispose();
     }
 
     private void limits(PixscapeEngine engine, RenderAPI api, AssetRegionRef image) {
@@ -250,6 +338,150 @@ public final class DrawingGlCheck extends ApplicationAdapter {
         Assert.assertEquals(-1000, queue.drawX(2, 0), 0);
         h.dispose();
         Gdx.gl.glViewport(0, 0, 128, 96);
+    }
+
+    private static void cameraLifetime(PixscapeEngine engine, float factor, boolean lateA) {
+        OrthographicCamera a = camera(64, 48, 1);
+        OrthographicCamera b = camera(112, 56, .75f);
+        OrthographicCamera built = lateA ? camera(64, 48, 1) : a;
+        engine.setWorldCamera(built).loadScene("test");
+        engine.setWorldCamera(a);
+        CameraDrawing drawing = new CameraDrawing(engine, factor);
+        drawing.frame(built);
+        engine.setWorldCamera(b);
+        Assert.assertSame(b, engine.getCamera());
+        drawing.frame(built);
+        a.position.x = 88;
+        a.update();
+        drawing.frame(built);
+        b.position.x = 96;
+        b.update();
+        drawing.frame(built);
+
+        int calls = drawing.frames;
+        b.position.x = 112;
+        b.update();
+        SceneLoadHandle load = engine.beginLoadScene("test");
+        while (!load.isFailed() && !load.isReady() && load.phase() != SceneLoadPhase.RUNTIME) {
+            load.update();
+        }
+        Assert.assertNull(load.failure());
+        Assert.assertEquals(SceneLoadPhase.RUNTIME, load.phase());
+        // The next World already owns B, even if configuration changes before READY.
+        engine.setWorldCamera(a);
+        while (!load.isFailed() && !load.isReady()) {
+            load.update();
+        }
+        Assert.assertNull(load.failure());
+        Assert.assertSame(a, engine.getCamera());
+        CameraDrawing rebuilt = new CameraDrawing(engine, factor);
+        rebuilt.frame(b);
+        engine.setWorldCamera(b);
+        b.position.set(88, 52, 0);
+        b.zoom = .9f;
+        b.rotate(19);
+        b.update();
+        rebuilt.frame(b);
+        engine.setWorldCamera(null);
+        rebuilt.frame(b);
+        Assert.assertEquals(calls, drawing.frames);
+        drawing.registration.dispose();
+        Assert.assertThrows(IllegalStateException.class, () -> drawing.api.afterHud(batch -> {}));
+    }
+
+    private static OrthographicCamera camera(float x, float y, float zoom) {
+        OrthographicCamera camera = new OrthographicCamera();
+        camera.setToOrtho(false, 128, 96);
+        camera.position.set(x, y, 0);
+        camera.zoom = zoom;
+        camera.update();
+        return camera;
+    }
+
+    private static final class CameraDrawing {
+        final PixscapeEngine engine;
+        final RenderAPI api;
+        final Disposable registration;
+        final float factor, x, edge;
+        final Vector2 marker = new Vector2();
+        int frames;
+
+        CameraDrawing(PixscapeEngine engine, float factor) {
+            this.engine = engine;
+            this.factor = factor;
+            x = factor == 1 ? 93 : 52;
+            edge = factor == 1 ? 159 : 103;
+            engine.setLightingEnabled(false);
+            api = engine.api().render();
+            AssetRegionRef image = engine.api().assets().region(1);
+            int layer = ((PixscapeApiImpl) engine.api()).requireGameObjectSpawnLayer(0, false);
+            LayerParallaxComponent parallax = engine.getWorld().getMapper(LayerParallaxComponent.class).create(layer);
+            parallax.factorX = factor;
+            parallax.factorY = 1;
+            registration = api.world(0, batch -> {
+                frames++;
+                batch.setColor(Color.RED);
+                batch.draw(image, x - 4, 44, 8, 8);
+                batch.setColor(Color.GREEN);
+                batch.draw(image, edge - 2, 36, 4, 4);
+            });
+            api.afterHud(batch -> {
+                api.worldToScreen(0, x, 48, marker);
+                batch.setColor(Color.BLUE);
+                batch.draw(image, marker.x - 1, marker.y - 1, 2, 2);
+            });
+        }
+
+        void frame(OrthographicCamera camera) {
+            // Orthographic basis and conservative horizontal extent, independent of combined.
+            double dx = x - factor * camera.position.x;
+            double dy = 48 - camera.position.y;
+            double ux = camera.up.x, uy = camera.up.y;
+            double scale = .875 / camera.zoom;
+            double px = 64 + (uy * dx - ux * dy) * scale;
+            double py = 48 + (ux * dx + uy * dy) * scale;
+            double halfWidth = (64 * Math.abs(uy) + 48 * Math.abs(ux)) * camera.zoom;
+            boolean visible = Math.abs(edge - factor * camera.position.x) <= halfWidth + 2;
+            engine.update(0);
+            Gdx.gl.glViewport(8, 6, 112, 84);
+            try {
+                Gdx.gl.glClearColor(0, 0, 0, 1);
+                Gdx.gl.glClear(GL20.GL_COLOR_BUFFER_BIT);
+                engine.render(() -> assertCenter(24, px, py));
+                Assert.assertEquals("World projection X", px, marker.x, .001);
+                Assert.assertEquals("World projection Y", py, marker.y, .001);
+                assertCenter(8, px, py);
+                FrameRenderQueue queue = engine.getFrameQueue();
+                Assert.assertEquals(visible ? 2 : 1, queue.size);
+                if (visible) {
+                    Assert.assertEquals(1, SortKey64.localRank(queue.sortKey[1]));
+                }
+            } finally {
+                Gdx.gl.glViewport(0, 0, 128, 96);
+            }
+        }
+
+        private static void assertCenter(int shift, double px, double py) {
+            Pixmap pixels = Pixmap.createFromFrameBuffer(0, 0, 128, 96);
+            try {
+                int count = 0;
+                double sx = 0, sy = 0;
+                for (int y = 0; y < 96; y++) {
+                    for (int x = 0; x < 128; x++) {
+                        if ((pixels.getPixel(x, y) >>> shift & 255) > 200) {
+                            count++;
+                            sx += x + .5;
+                            sy += y + .5;
+                        }
+                    }
+                }
+                Assert.assertTrue(count > 0);
+                Assert.assertEquals(px, sx / count, .6);
+                Assert.assertEquals(py, sy / count, .6);
+            } finally {
+                pixels.dispose();
+            }
+        }
     }
 
     private static int pixel() {
