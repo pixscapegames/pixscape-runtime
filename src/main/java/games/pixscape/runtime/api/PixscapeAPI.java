@@ -9,6 +9,9 @@ public interface PixscapeAPI {
      */
     EntitiesAPI entities();
 
+    /** Scene drawing registrations. Requires a READY scene on its rendering thread. */
+    RenderAPI render();
+
     /**
      * Runtime tile-layer access, tile definitions and tile animation APIs.
      */

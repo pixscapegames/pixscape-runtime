@@ -180,3 +180,11 @@ application visibility query nor a public submission phase.
 `api.render()` will supply `WorldBatch` and `ScreenBatch` callbacks sharing `CommonBatch`. No public invocation key or LibGDX Batch inheritance. The engine owns begin/end, flushes, materials and GPU state. Validate thread, phase, live registration, scene and generation, prevent reentrancy and close in finally. Reusing the same Java object cannot detect a saved alias inside a later valid invocation. Producers must never retain it.
 
 Snapshot values at submission. Keep native `AssetRegionRef` identity and publication checks separate from geometry. Preserve standalone Studio ownership and external borrows. World submissions default to Z zero and must batch with compatible ECS, animation and VFX geometry in the original order. Source changes alone must not flush. Verify equal primary color draws, flushes, binds and shader changes under identical state and capacity. Track lighting, shadow, composition and HUD phases separately. TA6.1 exposes no submission API.
+
+## Scene drawing
+
+At READY the engine creates a registration scope. At render entry, after deferred spawn completions, it freezes membership and the output viewport. Enabled world producers follow native and expert input at the draw-list boundary. Final corners enter automatic VFX admission, preserving logical holes and the shared budget. Extraction owns the published snapshot. Producer views are private to each registration and reset without touching the GPU.
+
+Simple rectangles fit the original image, inset the trimmed content once and then transform around the requested pivot. Explicit quads already describe content. Both map local UVs to the current frame including rotated packing. The native path resolves published metadata and array membership. A borrowed classic page uses its existing mapping and whole-page coordinates.
+
+Before and after HUD phases record separately in logical pixels, bottom left up, with an independent orthographic projection and no world sorting. Each phase submits only after all of its callbacks succeed. Existing HUD resources and the world budget stay independent.

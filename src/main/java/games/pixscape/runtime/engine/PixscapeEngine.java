@@ -133,6 +133,14 @@ public final class PixscapeEngine {
     private final TileAnimationRegistry animatedTileRegistry = new TileAnimationRegistry();
     private RuntimeTilesetProfiles tilesetProfiles = RuntimeTilesetProfiles.empty();
     private PixscapeApiImpl publicApi;
+    private SceneDrawing drawing;
+    private boolean rendering;
+
+    private void requireOutsideRender() {
+        if (rendering) {
+            throw new IllegalStateException("Cannot replace or reenter the rendering scene");
+        }
+    }
 
 
     private Consumer<WorldConfigurationBuilder> preRenderSystemCustomizer;
@@ -410,6 +418,7 @@ public final class PixscapeEngine {
      * Loads {@code project.json} and initializes runtime state once.
      */
     public PixscapeEngine loadProject(FileHandle userRootDir) {
+        requireOutsideRender();
         if (userRootDir == null) throw new GdxRuntimeException("userRootDir is null");
         if (loaded) {
             if (!this.userRootDir.path().equals(userRootDir.path())) {
@@ -526,6 +535,7 @@ public final class PixscapeEngine {
      * @throws IllegalArgumentException if the resolved scene is unknown
      */
     public SceneLoadHandle beginLoadScene(String sceneName) {
+        requireOutsideRender();
         if (!loaded) throw new IllegalStateException("loadProject() must be called before scene loading.");
         if (activeSceneLoad != null
                 && !activeSceneLoad.isReady() && !activeSceneLoad.isFailed()) {
@@ -960,11 +970,38 @@ public final class PixscapeEngine {
     public void render(Runnable afterWorld) {
         if (activeSceneLoad != null
                 && !activeSceneLoad.isReady() && !activeSceneLoad.isFailed()) return;
+        requireOutsideRender();
         if (world != null) {
-            processWorld();
-            if (afterWorld != null) afterWorld.run();
+            // Deferred completions can synchronously replace the world and its drawing scope.
+            deliverGameObjectSpawns();
         }
-        if (hudScreenRuntime != null) hudScreenRuntime.draw();
+        SceneDrawing frame = drawing;
+        if (frame != null) {
+            frame.beginFrame();
+        }
+        rendering = true;
+        try {
+            if (world != null) {
+                processWorld();
+                if (afterWorld != null) {
+                    afterWorld.run();
+                }
+            }
+            if (frame != null) {
+                frame.screen(false);
+            }
+            if (hudScreenRuntime != null) {
+                hudScreenRuntime.draw();
+            }
+            if (frame != null) {
+                frame.screen(true);
+            }
+        } finally {
+            rendering = false;
+            if (frame != null) {
+                frame.finishFrame();
+            }
+        }
         if (atlasRuntimeService != null) {
             atlasRuntimeService.flushDeferredDisposals();
         }
@@ -977,6 +1014,7 @@ public final class PixscapeEngine {
      * {@link #setWorldCamera(OrthographicCamera)}.</p>
      */
     public void resize(int w, int h) {
+        requireOutsideRender();
         if (worldCamera != null) {
             worldCamera.viewportWidth = w;
             worldCamera.viewportHeight = h;
@@ -1040,6 +1078,7 @@ public final class PixscapeEngine {
      * Disposes world and runtime resources; the instance must be reinitialized afterwards.
      */
     public void dispose() {
+        requireOutsideRender();
         disposeWorldAndRuntime();
         animationRegistry.clear();
         releasePendingSceneAvailability();
@@ -1074,6 +1113,7 @@ public final class PixscapeEngine {
      * @return this engine
      */
     public PixscapeEngine setWorldCamera(OrthographicCamera cam) {
+        requireOutsideRender();
         this.worldCamera = cam;
         return this;
     }
@@ -1390,6 +1430,10 @@ public final class PixscapeEngine {
     }
 
     private void disposeWorld() {
+        if (drawing != null) {
+            drawing.retire();
+            drawing = null;
+        }
         if (world == null) {
             return;
         }
@@ -1582,6 +1626,7 @@ public final class PixscapeEngine {
      * Initializes a runtime with default configuration and no scene file.
      */
     public PixscapeEngine initEmptyRuntime() {
+        requireOutsideRender();
         applyConfiguredLogLevel();
         disposeWorldAndRuntime();
         animationRegistry.clear();
@@ -1653,6 +1698,7 @@ public final class PixscapeEngine {
      * Rebuilds the ECS world while keeping existing render resources.
      */
     public void rebuildWorldOnly(RuntimeConfig config, FileHandle projectDir) {
+        requireOutsideRender();
         if (config == null) throw new IllegalArgumentException("config is null");
         if (projectDir == null) throw new IllegalArgumentException("projectDir is null");
         if (worldCamera == null) worldCamera = new OrthographicCamera();
@@ -1813,6 +1859,9 @@ public final class PixscapeEngine {
         cfg.currentSceneName = candidate.sceneName();
         sceneLoaded = true;
         applySceneDefaultHud(meta);
+        drawing = new SceneDrawing(this);
+        api();
+        publicApi.onDrawingReady(drawing);
     }
 
     private void applySceneDefaultHud(SceneMetaRuntime meta) {
@@ -2359,7 +2408,6 @@ public final class PixscapeEngine {
     }
 
     private void processWorld() {
-        deliverGameObjectSpawns();
         if (world == null) return;
         prepareRenderResources();
         if (systemProfiler.enabled()) {

@@ -9,8 +9,12 @@ final class QuadRegionMath {
 
     /** Explicit geometry already describes content. Only the exported UVs change. */
     static void toAtlas(AtlasRegionMetadata frame, Quad quad, float[] out, int offset) {
-        checkFrame(frame);
         quad.copyVertices(out, offset);
+        mapCorners(frame, out, offset);
+    }
+
+    static void mapCorners(AtlasRegionMetadata frame, float[] out, int offset) {
+        checkFrame(frame);
         for (int i = offset + 3; i < offset + Quad.FLOATS; i += Quad.VERTEX_SIZE) {
             float u = out[i];
             float v = out[i + 1];

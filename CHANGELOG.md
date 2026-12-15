@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+* Register custom world and screen drawing with PixscapeAPI.render(). Recompile custom PixscapeAPI implementations and supply the new scene-bound RenderAPI. Draw images, reusable quads and vertex ranges before or after HUD rendering or in the sorted world pass.
+
 * Render order now captures the effective layer and a local key with a 20-bit rank and full texture handle. The 16,384 VFX slots are an initial reserve. Explicit budgets still apply after visibility checks.
 * Expert API break. Recompile callers, migrate local key construction and declare VFX priority at insertion. See [the rendering migration](RUNTIME_API_SUPPORT_POLICY.md#render-order-and-vfx-migration).
 

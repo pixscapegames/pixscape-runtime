@@ -26,6 +26,11 @@ import java.nio.ByteBuffer;
 
 public class WorldLightCompositionGlSmokeTest {
     @Test
+    public void publicDrawingSharesTheSceneAndRecordsEachPhaseOnce() {
+        games.pixscape.runtime.engine.DrawingGlCheck.verify();
+    }
+
+    @Test
     public void nativeReceiversAndAmbientWorkWithoutRegisteredColorPages() throws Exception {
         org.junit.rules.TemporaryFolder root = new org.junit.rules.TemporaryFolder();
         root.create();

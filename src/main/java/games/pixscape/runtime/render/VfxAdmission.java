@@ -29,6 +29,27 @@ public final class VfxAdmission {
         logical++;
     }
 
+    /** INTERNAL preflight for an atomic array call. The tie limit is evaluated only in append. */
+    public void checkDrawingCount(int count) {
+        if (count < 0 || count > Integer.MAX_VALUE - logical || particleAccepted) {
+            throw new IllegalStateException("Invalid logical drawing range or pending particle");
+        }
+    }
+
+    /** INTERNAL. Finalized drawings use automatic priority, never particle reservations. */
+    public boolean visibleDrawing(int layer, int shader, float[] corners) {
+        if (!enabled(layer)) {
+            rejectDrawing(true);
+            return false;
+        }
+        if (!overlaps(layer, shader, RenderRepeatFlags.NONE, corners[0], corners[1], corners[5], corners[6],
+                corners[10], corners[11], corners[15], corners[16])) {
+            rejectDrawing(false);
+            return false;
+        }
+        return true;
+    }
+
     public void rejectDrawing(boolean disabled) {
         advance();
         if (disabled) {

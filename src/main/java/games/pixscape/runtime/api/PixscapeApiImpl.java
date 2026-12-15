@@ -261,6 +261,20 @@ public final class PixscapeApiImpl implements PixscapeAPI {
     private final PixscapeEngine engine;
     private final EntityReferenceTracker entityReferences;
     private final SceneLayerResolver sceneLayers;
+    private RenderAPI drawing;
+
+    /** INTERNAL scene publication. */
+    public void onDrawingReady(RenderAPI drawing) {
+        this.drawing = drawing;
+    }
+
+    @Override
+    public RenderAPI render() {
+        if (drawing == null) {
+            throw new IllegalStateException("Drawing requires a READY scene");
+        }
+        return drawing;
+    }
     private final ECSAPI ecs;
     private final EntitiesAPI entities;
     private final TiledAPI tiled;
@@ -289,6 +303,7 @@ public final class PixscapeApiImpl implements PixscapeAPI {
 
     /** INTERNAL lifecycle boundary: release borrowed World bindings before its disposal. */
     public void onWorldRetired() {
+        drawing = null;
         entityReferences.bind(null);
         sceneLayers.bind(null);
     }

@@ -507,3 +507,9 @@ workspace and start a fresh frame. Never submit an incomplete composition.
 The debugger counters distinguish proposed, rejected, over-budget and admitted
 commands. Order capture and comparison are O(1), admission and stable radix
 sorting are linear with reusable primitive buffers.
+
+## Scene drawing
+
+`PixscapeAPI.render()`, `RenderAPI`, its producer interfaces, `CommonBatch`, `WorldBatch` and `ScreenBatch` are HIGH_LEVEL. Adding the render accessor requires updating third-party PixscapeAPI implementations. The registration is a scene-scoped Disposable. Install after READY on the rendering thread, dispose when done and register again for a replacement scene. Do not retain, publish or use batch views outside their invocation. Reacquire stale AssetRegionRef values before drawing. Texture draws borrow only live pages already mapped in the same engine. The caller retains its existing ownership obligations.
+
+Use the default Z of zero or a signed 16-bit Z on an existing layer. Registration order precedes material ordering. World callbacks run once per render for enabled layers. Both screen phases run with a valid output even without a HUD. Use update for gameplay. A callback error aborts its recording and propagates. Previous passes remain visible. The view and recording implementations, queue adapters, lifecycle methods and GL state helpers are INTERNAL.

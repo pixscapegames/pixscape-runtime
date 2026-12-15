@@ -22,6 +22,13 @@ import java.util.Arrays;
 
 public final class RenderBuildDrawListSystem extends BaseSystem implements ProfiledSystem {
     private final DynamicEntityRenderState ecsState;
+    @SkipWire
+    private Runnable drawing;
+
+    /** INTERNAL one-shot producer boundary, armed only by a normal engine render. */
+    public void setFrameDrawing(Runnable drawing) {
+        this.drawing = drawing;
+    }
     private final TiledRenderState tiledState;
     private final VfxRenderState vfxState;
     private final LayerStateSOA layerState;
@@ -175,7 +182,21 @@ public final class RenderBuildDrawListSystem extends BaseSystem implements Profi
         emitGameObjectBlocks(composition);
 
         if (vfxState != null && vfxStartInclusive >= 0 && vfxEndExclusive > vfxStartInclusive) {
-            extractedQuads += vfxState.admission.append(vfxState, composition, stats);
+            if (drawing == null) {
+                extractedQuads += vfxState.admission.append(vfxState, composition, stats);
+            } else {
+                Runnable current = drawing;
+                drawing = null;
+                try {
+                    current.run();
+                    extractedQuads += vfxState.admission.append(vfxState, composition, stats);
+                } catch (RuntimeException | Error failure) {
+                    vfxState.clearFrame();
+                    drawList.clear();
+                    stats.reset();
+                    throw failure;
+                }
+            }
         }
 
         stats.buildDrawListScannedTiledSlots = tiledVisibleRefCount;

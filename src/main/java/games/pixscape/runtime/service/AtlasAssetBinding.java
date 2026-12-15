@@ -92,6 +92,19 @@ public final class AtlasAssetBinding {
         return frames[ordinal];
     }
 
+    static AtlasRegionMetadata resolveFrame(AtlasRuntimeService atlas, String tag, AssetRegionRef image) {
+        if (!(image instanceof View)) {
+            throw new IllegalArgumentException("Expected a published asset region");
+        }
+        View view = (View) image;
+        AtlasAssetBinding binding = atlas.resolveBinding(view.assetId(), tag);
+        if (binding == null || view.frame.ordinal >= binding.frames.length
+                || binding.frames[view.frame.ordinal] != view || !view.frame.isCurrent()) {
+            throw new IllegalArgumentException("Foreign or retired asset region " + view.assetId());
+        }
+        return view.frame;
+    }
+
     private final class View implements AssetRegionRef {
         final AtlasRegionMetadata frame;
 
