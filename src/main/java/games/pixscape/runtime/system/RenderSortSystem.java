@@ -203,7 +203,7 @@ public final class RenderSortSystem extends BaseSystem implements ProfiledSystem
             if (slot != DynamicEntityRenderState.NO_SLOT
                     && slot < ecsState.activeCount
                     && ecsState.enabled[slot]
-                    && ecsState.visible[slot]
+                    && ecsState.anchorVisible(slot)
                     && ecsState.kind[slot] == RenderKind.SPRITE) {
                 drawList.addEcsSlot(slot);
             }

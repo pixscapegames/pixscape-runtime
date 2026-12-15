@@ -48,6 +48,7 @@ public final class DrawingGlCheck extends ApplicationAdapter {
     public void create() {
         try {
             exercise();
+            new RepresentationGlCheck().verify();
         } catch (Throwable problem) {
             failure = problem;
         } finally {

@@ -19,8 +19,8 @@ import games.pixscape.runtime.render.batch.TextureArrayMeshBatch;
 
 /** One reusable scope per registration. The two views are deliberately unrelated at runtime. */
 abstract class DrawingBatch implements CommonBatch, Disposable {
-    final int phase, layer;
-    private final int z;
+    final int phase;
+    int layer, z;
     private final Quad rectangle = new Quad();
     private final float[] corners = new float[Quad.FLOATS];
     SceneDrawing scene;
@@ -64,6 +64,9 @@ abstract class DrawingBatch implements CommonBatch, Disposable {
 
     static final class World extends DrawingBatch implements WorldBatch {
         private RenderAPI.WorldProducer producer;
+        EntityDrawings.Group group;
+        RenderAPI.Placement placement;
+        int pass, end;
 
         World(SceneDrawing scene, int layer, int z, RenderAPI.WorldProducer producer) {
             super(scene, SceneDrawing.WORLD, layer, z);
@@ -77,6 +80,7 @@ abstract class DrawingBatch implements CommonBatch, Disposable {
 
         @Override
         void forget() {
+            group = null;
             producer = null;
         }
 
@@ -263,6 +267,12 @@ abstract class DrawingBatch implements CommonBatch, Disposable {
 
     private void record(int handle, float left, float top, float right, float bottom) {
         VfxRenderState state = scene.commands();
+        if (this instanceof World) {
+            World world = (World) this;
+            if (world.group != null && blend.passId() != world.pass) {
+                throw new IllegalArgumentException("Incompatible blend pass for entity " + world.group.target.entityId());
+            }
+        }
         int shader = scene.shader();
         float[] v = corners;
         if (phase == SceneDrawing.WORLD && !state.admission.visibleDrawing(layer, shader, v)) {

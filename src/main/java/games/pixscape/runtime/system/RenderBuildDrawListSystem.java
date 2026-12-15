@@ -128,7 +128,10 @@ public final class RenderBuildDrawListSystem extends BaseSystem implements Profi
 
     private void processSystemInternal() {
         RenderCompositionList composition = drawList.composition();
-        int extractedQuads = 0;
+        boolean collectVfx = vfxState != null && vfxStartInclusive >= 0 && vfxEndExclusive > vfxStartInclusive;
+        boolean grouped = collectVfx && ecsState != null && ecsState.drawings != null;
+        // An admitted accessory can be the only visible part of an otherwise culled anchor.
+        int extractedQuads = grouped ? recordVfx(composition) : 0;
         int activeEcsSlots = ecsState != null ? ecsState.activeCount : 0;
         for (int slot = 0; slot < activeEcsSlots; slot++) {
             boolean renderable = isRenderableSlot(slot);
@@ -147,8 +150,10 @@ public final class RenderBuildDrawListSystem extends BaseSystem implements Profi
                 } else {
                     composition.capture(RenderSourceDomain.SOURCE_ECS, slot, ecsState.layerIndex[slot], ecsState.sortKey[slot]);
                 }
-                stats.ecsEmittedRenderSlots++;
-                extractedQuads++;
+                if (!grouped || ecsState.drawings.drawsNative(entityId, ecsState.visible[slot])) {
+                    stats.ecsEmittedRenderSlots++;
+                    extractedQuads++;
+                }
             }
         }
         stats.buildDrawListScannedEcsSlots = activeEcsSlots;
@@ -181,21 +186,15 @@ public final class RenderBuildDrawListSystem extends BaseSystem implements Profi
         }
         emitGameObjectBlocks(composition);
 
-        if (vfxState != null && vfxStartInclusive >= 0 && vfxEndExclusive > vfxStartInclusive) {
-            if (drawing == null) {
-                extractedQuads += vfxState.admission.append(vfxState, composition, stats);
-            } else {
-                Runnable current = drawing;
-                drawing = null;
-                try {
-                    current.run();
-                    extractedQuads += vfxState.admission.append(vfxState, composition, stats);
-                } catch (RuntimeException | Error failure) {
-                    vfxState.clearFrame();
-                    drawList.clear();
-                    stats.reset();
-                    throw failure;
+        if (collectVfx) {
+            if (grouped) {
+                for (int i = 0; i < drawList.size; i++) {
+                    int slot = drawList.get(i);
+                    composition.capture(RenderSourceDomain.SOURCE_VFX, slot, vfxState.layerIndex[slot], vfxState.sortKey[slot]);
                 }
+                drawList.clearEntries();
+            } else {
+                extractedQuads += recordVfx(composition);
             }
         }
 
@@ -216,6 +215,42 @@ public final class RenderBuildDrawListSystem extends BaseSystem implements Profi
         }
     }
 
+    private int recordVfx(RenderCompositionList composition) {
+        if (drawing == null) {
+            return vfxState.admission.append(vfxState, composition, stats);
+        }
+        Runnable current = drawing;
+        drawing = null;
+        try {
+            current.run();
+            return vfxState.admission.append(vfxState, composition, stats,
+                    ecsState == null ? null : ecsState.drawings, drawList);
+        } catch (RuntimeException | Error failure) {
+            vfxState.clearFrame();
+            drawList.clear();
+            stats.reset();
+            throw failure;
+        }
+    }
+
+    /** INTERNAL. Logical visibility only. Each attached quad has its own camera test. */
+    public boolean canRepresent(int slot) {
+        if (slot < 0 || slot >= ecsState.activeCount || !ecsState.enabled[slot]
+                || ecsState.kind[slot] != RenderKind.SPRITE || ecsState.light[slot] != 0
+                || ecsState.textureHandle[slot] == 0) {
+            return false;
+        }
+        int entity = ecsState.entityIdForSlot(slot);
+        int layer = ecsState.layerIndex[slot];
+        VisibilityComponent visibility = mVisibility.getSafe(entity, null);
+        if (visibility == null || !visibility.visible || layer < 0 || layer >= layerState.enabled.length
+                || !layerState.enabled[layer]) {
+            return false;
+        }
+        return compositionSystem == null || (!mGameObject.has(entity) && !mGameObjectMember.has(entity))
+                || compositionSystem.state().hierarchyVisible[entity];
+    }
+
     private boolean isRenderableSlot(int slot) {
         if (ecsState == null || slot < 0 || slot >= ecsState.activeCount) return false;
         if (!ecsState.enabled[slot]) {
@@ -223,7 +258,7 @@ public final class RenderBuildDrawListSystem extends BaseSystem implements Profi
             recordFirstEcsSkip(slot, RenderStats.ECS_SKIP_DISABLED);
             return false;
         }
-        if (!ecsState.visible[slot]) {
+        if (!ecsState.anchorVisible(slot)) {
             stats.ecsSkippedNotVisibleSlots++;
             recordFirstEcsSkip(slot, RenderStats.ECS_SKIP_NOT_VISIBLE);
             return false;

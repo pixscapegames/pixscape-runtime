@@ -263,6 +263,23 @@ public final class PixscapeApiImpl implements PixscapeAPI {
     private final SceneLayerResolver sceneLayers;
     private RenderAPI drawing;
 
+    /** INTERNAL. IDs alone cannot prove engine ownership or incarnation. */
+    public void requireDrawingTarget(EntityRef target) {
+        if (!(target instanceof EntityRefImpl) || ((EntityRefImpl) target).engine != engine || !target.exists()) {
+            throw new IllegalArgumentException("Expected a live entity from this World");
+        }
+        World world = engine.getWorld();
+        int id = target.entityId();
+        if (TiledEntityRole.of(world, id) != TiledEntityRole.NONE
+                || !world.getMapper(TextureRegionComponent.class).has(id)
+                || !world.getMapper(RenderMaterialComponent.class).has(id)
+                || !world.getMapper(TransformComponent.class).has(id)
+                || world.getMapper(PointLightComponent.class).has(id)
+                || world.getMapper(ConeLightComponent.class).has(id)) {
+            throw new IllegalArgumentException("Expected a sprite or animation on entity " + id);
+        }
+    }
+
     /** INTERNAL scene publication. */
     public void onDrawingReady(RenderAPI drawing) {
         this.drawing = drawing;

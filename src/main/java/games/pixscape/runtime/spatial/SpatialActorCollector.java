@@ -340,7 +340,7 @@ public final class SpatialActorCollector {
                 // Legacy light quads share sprite slots but have no authored image or clip.
                 && state.light[slot] == 0
                 && state.enabled[slot]
-                && state.visible[slot]
+                && state.anchorVisible(slot)
                 && state.textureHandle[slot] != 0;
     }
 

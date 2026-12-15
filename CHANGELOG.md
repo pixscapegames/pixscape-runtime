@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+* Attach WorldBatch drawings to a live sprite with RenderAPI.represent(). Draw before, after or instead of its native image at the same resolved position. Custom RenderAPI implementations must supply the new method.
+
 * Keep `RenderAPI.worldToScreen()` on the current World's camera until the next World build, including during progressive loading.
 * Release screen drawing buffers after the last screen producer is removed and its phase completes, even when world producers remain registered.
 

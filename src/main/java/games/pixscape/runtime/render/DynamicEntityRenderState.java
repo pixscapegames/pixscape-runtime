@@ -1,5 +1,7 @@
 package games.pixscape.runtime.render;
 
+import games.pixscape.runtime.service.EntityDrawings;
+
 /**
  * {@code SUPPORTED_EXPERT} borrowed dense render state for dynamic ECS entities.
  * <p>
@@ -20,6 +22,14 @@ public final class DynamicEntityRenderState {
     private int growthCount;
 
     public int activeCount;
+
+    /** INTERNAL. Armed for one render, including its Spatial resolution. */
+    public EntityDrawings drawings;
+
+    /** Logical draw-list visibility. Native camera visibility remains independent. */
+    public boolean anchorVisible(int slot) {
+        return drawings == null ? visible[slot] : drawings.visible(renderSlotToEntityId[slot], visible[slot]);
+    }
 
     public int[] entityIdToRenderSlot;
     public int[] renderSlotToEntityId;

@@ -118,6 +118,9 @@ public final class RenderExtractFrameQueueSystem extends BaseSystem implements P
     }
 
     private void processSystemInternal() {
+        if (ecsState != null && ecsState.drawings != null) {
+            ecsState.drawings.expand(drawList, ecsState);
+        }
         frameQueue.clear();
         if (vfxState != null && drawList.size > 0) {
             frameQueue.snapshotVfxUvs(vfxState);

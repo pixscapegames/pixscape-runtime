@@ -159,6 +159,12 @@ public final class VfxAdmission {
      * submission order, including those above the tie range. Never compact a borrowed index.
      */
     public int append(VfxRenderState state, RenderCompositionList composition, RenderStats stats) {
+        return append(state, composition, stats, null, null);
+    }
+
+    /** INTERNAL. Stage the free prefix until native composition has captured its stable ties. */
+    public int append(VfxRenderState state, RenderCompositionList composition, RenderStats stats,
+                      games.pixscape.runtime.service.EntityDrawings drawings, DrawList staging) {
         stats.vfxProposed = logical;
         stats.vfxRejectedCamera = rejectedCamera;
         stats.vfxRejectedLayer = rejectedLayer;
@@ -191,7 +197,11 @@ public final class VfxAdmission {
                     }
                     state.sortKey[i] = SortKey64.withTie(state.sortKey[i], automatic);
                 }
-                composition.capture(RenderSourceDomain.SOURCE_VFX, i, layer, state.sortKey[i]);
+                if (drawings == null) {
+                    composition.capture(RenderSourceDomain.SOURCE_VFX, i, layer, state.sortKey[i]);
+                } else if (!drawings.admit(i)) {
+                    staging.addVfxSlot(i);
+                }
                 rank++;
             }
         }

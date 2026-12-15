@@ -33,6 +33,31 @@ public interface RenderAPI {
         void draw(ScreenBatch batch);
     }
 
+    /** Position within one existing sprite's resolved order. */
+    enum Placement {
+        BEFORE, REPLACE, AFTER
+    }
+
+    /**
+     * Adds world-space drawing at the current scene's sprite or animated sprite.
+     * Each render invokes free producers first, then BEFORE, REPLACE and AFTER in
+     * registration order within each category. Admission follows that order.
+     * Drawing follows the target's resolved position, including hierarchy and Spatial.
+     * Use {@link TransformFacade#localToWorld} for local points before parallax.
+     * The producer runs even if the native sprite is outside the camera, but skips
+     * hidden targets, disabled layers and unavailable sprite slots.
+     *
+     * <p>One replacement is allowed. Once invoked it suppresses only the native
+     * image for this render, even when empty, rejected or disposed in the callback.
+     * Disposal before invocation cancels it. Animation, occlusion and native shadow
+     * geometry continue. Accessories use ordinary world drawing lighting and must
+     * match the native blend pass. Removal or World retirement ends the binding.</p>
+     * @throws IllegalArgumentException for invalid arguments, foreign or stale
+     *     references, lights, structural tiles or targets without a sprite
+     * @throws IllegalStateException for a second live replacement
+     */
+    Disposable represent(EntityRef target, Placement placement, WorldProducer producer);
+
     /** Register at signed Z zero on an existing scene layer. */
     Disposable world(int layer, WorldProducer producer);
 

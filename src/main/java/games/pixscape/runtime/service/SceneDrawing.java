@@ -6,6 +6,7 @@ import com.badlogic.gdx.math.Matrix4;
 import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.utils.Array;
 import com.badlogic.gdx.utils.Disposable;
+import games.pixscape.runtime.api.EntityRef;
 import games.pixscape.runtime.api.PixscapeApiImpl;
 import games.pixscape.runtime.api.RenderAPI;
 import games.pixscape.runtime.engine.PixscapeEngine;
@@ -26,6 +27,7 @@ public final class SceneDrawing implements RenderAPI, Runnable {
     private LayerParallaxDisplayOffsetResolver offsets;
     private ScreenDrawingPass screen;
     private int screenRegistrations;
+    private EntityDrawings groups;
     private DrawingBatch active;
     private boolean traversing;
     private boolean removed;
@@ -79,6 +81,21 @@ public final class SceneDrawing implements RenderAPI, Runnable {
         return register(AFTER, producer);
     }
 
+    @Override
+    public Disposable represent(EntityRef target, Placement placement, WorldProducer producer) {
+        check();
+        if (placement == null || producer == null) {
+            throw new IllegalArgumentException("Expected a placement and producer");
+        }
+        ((PixscapeApiImpl) engine.api()).requireDrawingTarget(target);
+        if (groups == null) {
+            groups = new EntityDrawings();
+        }
+        DrawingBatch.World batch = new DrawingBatch.World(this, 0, 0, producer);
+        groups.register(batch, target, placement);
+        return add(batch);
+    }
+
     private Disposable register(int when, ScreenProducer producer) {
         check();
         if (producer == null) {
@@ -115,8 +132,18 @@ public final class SceneDrawing implements RenderAPI, Runnable {
             removed = true;
         } else {
             registrations.removeValue(batch, true);
-            batch.release();
+            release(batch);
         }
+    }
+
+    private void release(DrawingBatch batch) {
+        if (batch instanceof DrawingBatch.World && ((DrawingBatch.World) batch).group != null) {
+            groups.release((DrawingBatch.World) batch);
+            if (groups.empty()) {
+                groups = null;
+            }
+        }
+        batch.release();
     }
 
     public void beginFrame() {
@@ -126,6 +153,7 @@ public final class SceneDrawing implements RenderAPI, Runnable {
             width = Gdx.graphics.getWidth();
             height = Gdx.graphics.getHeight();
             platform.captureViewport();
+            boundary.getDynamicEntityRenderState().drawings = groups;
             boundary.setFrameDrawing(this);
         }
         traversing = true;
@@ -137,7 +165,14 @@ public final class SceneDrawing implements RenderAPI, Runnable {
         if (!traversing || phase != -1) {
             throw new IllegalStateException("Invalid world recording phase");
         }
-        invoke(WORLD);
+        invoke(WORLD, null);
+        EntityDrawings current = boundary.getDynamicEntityRenderState().drawings;
+        if (current != null) {
+            current.begin(engine.getVfxState().activeCount);
+            invoke(WORLD, Placement.BEFORE);
+            invoke(WORLD, Placement.REPLACE);
+            invoke(WORLD, Placement.AFTER);
+        }
     }
 
     public void screen(boolean after) {
@@ -147,7 +182,7 @@ public final class SceneDrawing implements RenderAPI, Runnable {
         }
         pass.commands.clearFrame();
         try {
-            invoke(after ? AFTER : BEFORE);
+            invoke(after ? AFTER : BEFORE, null);
             if (pass.commands.activeCount != 0) {
                 pass.submit(width, height, platform);
             }
@@ -159,20 +194,29 @@ public final class SceneDrawing implements RenderAPI, Runnable {
         }
     }
 
-    private void invoke(int when) {
+    private void invoke(int when, Placement placement) {
         phase = when;
         for (int i = 0; i < limit; i++) {
             DrawingBatch batch = registrations.get(i);
             if (batch.phase != when || batch.disposed) {
                 continue;
             }
-            if (when == WORLD && !engine.getLayerState().enabled[batch.layer]) {
-                continue;
+            if (when == WORLD) {
+                DrawingBatch.World world = (DrawingBatch.World) batch;
+                if (world.placement != placement) {
+                    continue;
+                }
+                if (placement == null ? !engine.getLayerState().enabled[batch.layer] : !groups.prepare(world, boundary)) {
+                    continue;
+                }
             }
             active = batch;
             try {
                 batch.reset();
                 batch.invoke();
+                if (placement != null) {
+                    groups.recorded((DrawingBatch.World) batch, engine.getVfxState().activeCount);
+                }
             } finally {
                 active = null;
             }
@@ -210,6 +254,10 @@ public final class SceneDrawing implements RenderAPI, Runnable {
     public void finishFrame() {
         if (limit != 0) {
             boundary.setFrameDrawing(null);
+            if (groups != null) {
+                boundary.getDynamicEntityRenderState().drawings = null;
+                groups.finish();
+            }
         }
         traversing = false;
         phase = -1;
@@ -218,7 +266,7 @@ public final class SceneDrawing implements RenderAPI, Runnable {
             for (int i = 0; i < registrations.size; i++) {
                 DrawingBatch batch = registrations.get(i);
                 if (batch.disposed) {
-                    batch.release();
+                    release(batch);
                 } else {
                     registrations.set(kept++, batch);
                 }
@@ -233,6 +281,7 @@ public final class SceneDrawing implements RenderAPI, Runnable {
             registrations.get(i).release();
         }
         registrations.clear();
+        groups = null;
         boundary = null;
         screenRegistrations = 0;
         screen = null;

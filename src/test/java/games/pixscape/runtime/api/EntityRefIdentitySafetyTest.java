@@ -182,6 +182,35 @@ public class EntityRefIdentitySafetyTest {
     }
 
     @Test
+    public void drawingTargetsRequireAnImageAndTheCurrentWorld() {
+        PixscapeEngine engine = new PixscapeEngine();
+        PixscapeEngine other = new PixscapeEngine();
+        disableRendering(engine);
+        disableRendering(other);
+        try {
+            engine.initEmptyRuntime();
+            other.initEmptyRuntime();
+            World world = engine.getWorld();
+            PixscapeApiImpl api = (PixscapeApiImpl) engine.api();
+            int id = world.create();
+            world.getMapper(TransformComponent.class).create(id);
+            EntityRef target = api.entities().requireEntityId(id);
+            Assert.assertThrows(IllegalArgumentException.class, () -> api.requireDrawingTarget(target));
+            world.getMapper(games.pixscape.runtime.component.TextureRegionComponent.class).create(id);
+            world.getMapper(games.pixscape.runtime.component.RenderMaterialComponent.class).create(id);
+            api.requireDrawingTarget(target);
+            PixscapeApiImpl foreign = (PixscapeApiImpl) other.api();
+            Assert.assertThrows(IllegalArgumentException.class, () -> foreign.requireDrawingTarget(target));
+            engine.initEmptyRuntime();
+            Assert.assertThrows(IllegalArgumentException.class,
+                    () -> ((PixscapeApiImpl) engine.api()).requireDrawingTarget(target));
+        } finally {
+            other.dispose();
+            engine.dispose();
+        }
+    }
+
+    @Test
     public void recycledEntityIdDoesNotRetargetRefsOrChildFacades() {
         PixscapeEngine engine = new PixscapeEngine();
         disableRendering(engine);
