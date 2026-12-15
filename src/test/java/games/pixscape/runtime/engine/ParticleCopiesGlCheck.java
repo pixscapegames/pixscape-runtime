@@ -3,6 +3,10 @@ package games.pixscape.runtime.engine;
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.graphics.GL20;
+import com.badlogic.gdx.graphics.Pixmap;
+import com.badlogic.gdx.graphics.Texture;
+import com.badlogic.gdx.graphics.g2d.SpriteBatch;
+import com.badlogic.gdx.graphics.g2d.TextureAtlas;
 import com.badlogic.gdx.utils.Disposable;
 import com.badlogic.gdx.utils.ScreenUtils;
 import games.pixscape.runtime.api.AssetRegionRef;
@@ -35,6 +39,38 @@ final class ParticleCopiesGlCheck {
         return root;
     }
 
+    private static void classicDrawing(FileHandle root) {
+        FileHandle file = root.child(PixscapeEngine.RUNTIME_DIR_NAME).child("effects/extra.p");
+        Texture texture = new Texture(8, 8, Pixmap.Format.RGBA8888);
+        TextureAtlas atlas = new TextureAtlas();
+        atlas.addRegion("smoke", texture, 0, 0, 8, 8);
+        SpriteBatch batch = new SpriteBatch();
+        try {
+            ParticleEffect classic = new ParticleEffect();
+            classic.load(file, atlas);
+            ParticleEmitter emitter = classic.getEmitters().first();
+            Assert.assertSame(texture, emitter.getSprites().first().getTexture());
+            emitter.setSprites(emitter.getSprites());
+            classic.start();
+            classic.update(.01f);
+            Particle p = emitter.getParticles()[0];
+            Assert.assertSame(texture, p.getTexture());
+            float before = emitter.durationTimer;
+            batch.begin();
+            classic.draw(batch);
+            Assert.assertEquals(before, emitter.durationTimer, 0f);
+            classic.draw(batch, .02f);
+            batch.end();
+            Assert.assertEquals(before + 20, emitter.durationTimer, 0f);
+            Assert.assertTrue(batch.renderCalls > 0);
+            classic.dispose();
+            Assert.assertTrue(Gdx.gl.glIsTexture(texture.getTextureObjectHandle()));
+        } finally {
+            batch.dispose();
+            atlas.dispose();
+        }
+    }
+
     void verify() throws Exception {
         FileHandle root = fixture();
         PixscapeEngine engine = new PixscapeEngine();
@@ -42,6 +78,7 @@ final class ParticleCopiesGlCheck {
         ParticleEffect forgotten;
         try {
             Assert.assertThrows(IllegalStateException.class, () -> api.copyPrepared("test"));
+            classicDrawing(root);
             engine.loadProject(root);
             engine.resize(128, 96);
             engine.loadScene("test");
@@ -54,6 +91,13 @@ final class ParticleCopiesGlCheck {
             ParticleEffect b = api.copyPrepared("test.p");
             ParticleEmitter emitter = a.getEmitters().first();
             Assert.assertEquals(0, emitter.getActiveCount());
+            var source = api.spawn("test", 0, 0);
+            ParticleEffect loan = source.particles().prepareEffect();
+            Assert.assertThrows(IllegalStateException.class, loan.getEmitters().first()::getSprites);
+            Assert.assertThrows(IllegalStateException.class, () -> loan.draw(null, .1f));
+            Assert.assertThrows(IllegalStateException.class, emitter::getSprites);
+            Assert.assertThrows(IllegalStateException.class, () -> a.draw(null, .1f));
+            source.remove();
             a.start();
             a.update(.01f);
             Particle p = emitter.getParticles()[0];
@@ -67,6 +111,10 @@ final class ParticleCopiesGlCheck {
             p.setScale(1);
             p.setBounds(0, 0, 40, 40);
             p.setColor(1, 1, 1, 1);
+            Assert.assertThrows(IllegalStateException.class, p::getTexture);
+            Assert.assertThrows(IllegalStateException.class, () -> p.draw(null));
+            Assert.assertThrows(IllegalStateException.class, () -> emitter.draw(null, .1f));
+            Assert.assertEquals(280, api.ageMillis(p));
             AssetRegionRef image = api.copyQuad(p, out);
             Assert.assertEquals(2, image.assetId());
             float[] saved = new float[Quad.FLOATS];

@@ -1240,7 +1240,7 @@ public class PixscapeApiV1Test {
 
         Assert.assertEquals(42, region.assetId());
         Assert.assertNotNull(region);
-        Assert.assertNotNull(region.region());
+        Assert.assertTrue(region.isCurrent());
         Assert.assertEquals(16f, region.width(), 0.0001f);
         Assert.assertEquals(24f, region.height(), 0.0001f);
         Assert.assertTrue(engine.api().assets().contains(42));
@@ -1270,20 +1270,20 @@ public class PixscapeApiV1Test {
     }
 
     @Test
-    public void publicAssetRegionMutationCannotCorruptIndexedOrSpawnedUvs() throws Exception {
+    public void publicAssetMetadataIsStableAcrossLookupsAndSpawn() throws Exception {
         PixscapeEngine engine = setupEngineWithWorld();
         FakeAtlasRuntimeService atlas = new FakeAtlasRuntimeService(42);
         setField(engine, "atlasRuntimeService", atlas);
 
         AssetRegionRef first = engine.api().assets().region(42);
-        Assert.assertFalse(first.region() instanceof TextureAtlas.AtlasRegion);
-        first.region().setRegion(0.25f, 0.25f, 0.75f, 0.75f);
+        Assert.assertSame(atlas.binding.reference(0), first);
+        Assert.assertTrue(first.isCurrent());
 
         Assert.assertEquals(0f, atlas.binding.firstRegion().getU(), 0f);
         Assert.assertEquals(1f, atlas.binding.firstRegion().getU2(), 0f);
         AssetRegionRef second = engine.api().assets().region(42);
-        Assert.assertEquals(0f, second.region().getU(), 0f);
-        Assert.assertEquals(1f, second.region().getU2(), 0f);
+        Assert.assertEquals(0f, second.u1(), 0f);
+        Assert.assertEquals(1f, second.u2(), 0f);
 
         SpriteRef sprite = engine.api().sprites().spawn(42, 0f, 0f);
         TextureRegionComponent rendered = engine.getWorld()

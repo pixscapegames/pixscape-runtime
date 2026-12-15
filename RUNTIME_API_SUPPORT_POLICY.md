@@ -24,8 +24,8 @@ synchronously. Tests must assert usable resources and associations, not only abs
 Atlas asset resolution by ID and logical name uses the complete publication index, including
 misses. Name matching ignores case, directories and extensions, and preserves the first matching
 atlas group for homonyms; IDs disambiguate. Externally owned atlas edits require republication at
-a safe lifecycle point. Region snapshots protect UV data but borrow the atlas texture and do not
-extend its lifetime.
+a safe lifecycle point. Region views expose immutable metadata and publication status.
+They never provide a borrowed page texture.
 
 ## 1. API levels
 
@@ -375,7 +375,7 @@ automatic completion, replacement, invalidation, scene change or disposal; reacq
 Particle slots and their geometry are borrowed only while active in the current effect.
 `ParticleEmitter.Particle` no longer extends LibGDX `Sprite` or `TextureRegion`. Review and
 recompile clients relying on inherited methods or assignability. Explicit classic drawing
-requires a real, live texture. See [Particle migration](PARTICLE_MIGRATION.md).
+requires a classic emitter supplied with real, live textures. See [Particle migration](PARTICLE_MIGRATION.md).
 
 Game Object `despawn()` remains removal, not pool return. Artemis may reuse reset components,
 but old handles stay invalid through entity generations and World ownership. Complete Game Object
@@ -518,7 +518,11 @@ Free world draws precede entity callbacks (BEFORE, REPLACE, AFTER) during captur
 
 Free world producers precede attached BEFORE, REPLACE and AFTER producers for admission. Each category preserves registration order. A budget can truncate a group. Drawing instead follows the native leaf's resolved order. Each quad is culled independently. Game visibility, hierarchy and layer visibility still apply. One active REPLACE is allowed per target. Even an empty or entirely rejected replacement hides the native image once invoked. Disposing before invocation cancels it. Self-disposal takes effect next frame. Children, animation, occlusion and native shadow casters continue unchanged. Drawings receive ordinary WorldBatch lighting and do not provide shadow geometry. Deleting the entity ends its binding even if its integer ID is recycled.
 
-`PixscapeAPI.render()`, `RenderAPI`, its producer interfaces, `CommonBatch`, `WorldBatch` and `ScreenBatch` are HIGH_LEVEL. Adding the render accessor requires updating third-party PixscapeAPI implementations. The registration is a scene-scoped Disposable. Install after READY on the rendering thread, dispose when done and register again for a replacement scene. Do not retain, publish or use batch views outside their invocation. Reacquire stale AssetRegionRef values before drawing. Texture draws borrow only live pages already mapped in the same engine. The caller retains its existing ownership obligations.
+`PixscapeAPI.render()`, `RenderAPI`, its producer interfaces, `CommonBatch`, `WorldBatch` and `ScreenBatch` are HIGH_LEVEL. Adding the render accessor requires updating third-party PixscapeAPI implementations. The registration is a scene-scoped Disposable. Install after READY on the rendering thread, dispose when done and register again for a replacement scene. Do not retain, publish or use batch views outside their invocation. Reacquire stale AssetRegionRef values before drawing. Use `CommonBatch.draw(AssetRegionRef, Quad)` for custom scene quads.
+
+Removing `AssetRegionRef.region()` and `CommonBatch.draw(Texture, Quad)` breaks source and binary compatibility for callers, including inherited calls on world and screen batches. Migrate and recompile. All `AssetsAPI.region` overloads remain supported. For a separate LibGDX batch, obtain a caller-owned pixmap through `AssetsAPI.createPixmap(ref)`. Create and dispose your own texture and dispose the pixmap.
+
+Native emitters, including templates, ECS loans and application copies, reject sprite access, classic image replacement and LibGDX Batch drawing with `IllegalStateException`. Native particles reject `getTexture()` and classic drawing. The check precedes simulation, batch changes and image loading, even with no active particles. Explicit classic effects retain their standalone behavior.
 
 Use the default Z of zero or a signed 16-bit Z on an existing layer. Registration order precedes material ordering. World callbacks run once per render for enabled layers. Both screen phases run with a valid output even without a HUD. Use update for gameplay. A callback error aborts its recording and propagates. Previous passes remain visible. The view and recording implementations, queue adapters, lifecycle methods and GL state helpers are INTERNAL.
 

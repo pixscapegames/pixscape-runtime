@@ -242,7 +242,8 @@ public final class DrawingGlCheck extends ApplicationAdapter {
     private void screenLifetime(PixscapeEngine engine, RenderAPI api, AssetRegionRef image) throws Exception {
         java.lang.reflect.Field pass = api.getClass().getDeclaredField("screen");
         pass.setAccessible(true);
-        com.badlogic.gdx.graphics.Texture texture = image.region().getTexture();
+        com.badlogic.gdx.graphics.Texture texture = engine.getAtlasRuntimeService()
+                .resolveBinding(image.assetId(), engine.getCurrentSceneAtlasTag()).regionAt(image.frameIndex()).getTexture();
         int handle = texture.getTextureObjectHandle();
         Object batch = engine.getMetricsBatch();
         Disposable world = api.world(0, b -> b.draw(image, 0, 0, 1, 1));
@@ -358,7 +359,7 @@ public final class DrawingGlCheck extends ApplicationAdapter {
             batch.draw(image, 100, 200, 160, 120);
             batch.draw(image, 100, 200, 80, 60, 160, 120, -1, 1, 90);
             batch.draw(image, new Quad().setBounds(-1000, -1000, 2000, 2000));
-            batch.draw(image.region().getTexture(), new Quad().setBounds(100, 200, 1, 1));
+            batch.draw(image, new Quad().setBounds(100, 200, 1, 1));
         });
         engine.render();
         FrameRenderQueue queue = engine.getFrameQueue();
@@ -370,6 +371,8 @@ public final class DrawingGlCheck extends ApplicationAdapter {
         Assert.assertEquals(222, queue.drawX(1, 0), .001f);
         Assert.assertEquals(328, queue.drawY(1, 0), .001f);
         Assert.assertEquals(-1000, queue.drawX(2, 0), 0);
+        Assert.assertEquals(100, queue.drawX(3, 0), 0);
+        Assert.assertEquals(201, queue.drawY(3, 2), 0);
         h.dispose();
         Gdx.gl.glViewport(0, 0, 128, 96);
     }

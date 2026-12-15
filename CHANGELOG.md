@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+* Breaking change. Removed `AssetRegionRef.region()` and `CommonBatch.draw(Texture, Quad)`, including the inherited world and screen overloads. Migrate and recompile callers. Use `AssetsAPI.region(...)` and draw the reference directly. For a separate LibGDX batch, call `AssetsAPI.createPixmap(ref)` and own both the pixmap and the texture you create from it.
+* Native scene particles reject classic texture, sprite and Batch operations before changing state. Draw application particles with `CommonBatch.draw(particle)` or capture them with `ParticlesAPI.copyQuad`. Standalone classic effects keep their existing behavior.
+
 * Copy prepared particle effects for application-controlled simulation, draw active particles and capture reusable quads. Custom ParticlesAPI and CommonBatch implementations must implement the new methods and recompile.
 
 * Extract an independent, caller-owned RGBA8888 image from a scene frame with `AssetsAPI.createPixmap(region)`. Custom `AssetsAPI` implementations must implement this new method.
@@ -27,7 +30,7 @@
 * Legacy lighting and standard ambient contributions now sample the scene color array. Normal maps keep their own texture slots.
 * Forward and Legacy now sample the scene color array for both shadow depths. Shadow replay no longer splits on native color page changes.
 
-* Added indexed per-frame atlas metadata and zero-based `AssetsAPI.region(assetId, frameIndex)`. Region references share immutable values and report publication validity. The transitional `region()` method returns a fresh defensive LibGDX snapshot on each explicit call and rejects retired references.
+* Added indexed per-frame atlas metadata and zero-based `AssetsAPI.region(assetId, frameIndex)`. Region references share immutable values and report publication validity.
 
 ## [0.2.5-SNAPSHOT]
 

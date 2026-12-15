@@ -79,7 +79,7 @@ public class NativeCatalogueTest {
             assertEquals(.953125f, index.get(1).metadata().u1(), 0);
             assertEquals(.984375f, index.get(1).metadata().v2(), 0);
             assertThrows(IllegalArgumentException.class, () -> walk.frameAt(2));
-            assertThrows(IllegalStateException.class, () -> walk.reference(0).region());
+            assertThrows(IllegalStateException.class, () -> walk.regionAt(0));
             assertThrows(IllegalStateException.class, () -> walk.metadata().textureHandle());
             assertNull(TextureRegistry.getByHandle(index.pageHandle(white)));
             for (int i = 0; i < 10000; i++) {
@@ -134,7 +134,7 @@ public class NativeCatalogueTest {
                 AtlasRegionMetadata frame = binding.metadata();
                 float[] before = uv(frame);
                 for (int mask = 1; mask < 4; mask++) {
-                    var copy = binding.reference(0).region();
+                    var copy = new com.badlogic.gdx.graphics.g2d.TextureRegion(binding.firstRegion());
                     copy.flip((mask & 1) != 0, (mask & 2) != 0);
                     assertEquals((mask & 1) != 0, copy.isFlipX());
                     assertEquals(flip ^ ((mask & 2) != 0), copy.isFlipY());
@@ -294,7 +294,7 @@ public class NativeCatalogueTest {
         assertEquals(2, second.frameCount());
         assertEquals(5, second.declaredIndex());
         assertEquals(1, second.frameIndex());
-        assertSame(right, second.region().getTexture());
+        assertSame(right, a.resolveBinding(7, "main").regionAt(second.frameIndex()).getTexture());
         assertThrows(IllegalArgumentException.class, () -> api.region(7, -1));
         assertThrows(IllegalArgumentException.class, () -> api.region(7, 2));
         AtlasRegionMetadata old = a.resolveCached(7, "main");
@@ -313,7 +313,8 @@ public class NativeCatalogueTest {
         assertEquals(2, a.resolveCached(7, "main").page.layer());
         assertFalse(first.isCurrent());
         assertEquals(16, second.width(), 0);
-        assertThrows(IllegalStateException.class, second::region);
+        assertFalse(second.isCurrent());
+        assertThrows(IllegalArgumentException.class, () -> AtlasAssetBinding.resolveFrame(a, "main", second));
         assertThrows(IllegalStateException.class, old::textureHandle);
         assertThrows(IllegalStateException.class, old.page::layer);
         assertTrue(b.resolveCached(7, "main").isCurrent());

@@ -10,7 +10,6 @@ import com.badlogic.gdx.graphics.Pixmap;
 import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.utils.Disposable;
 import games.pixscape.runtime.service.ShaderRegistry;
-import games.pixscape.runtime.service.TextureRegistry;
 import games.pixscape.runtime.render.VfxAdmission;
 import games.pixscape.runtime.component.LayerParallaxComponent;
 import games.pixscape.runtime.api.AssetRegionRef;
@@ -406,7 +405,8 @@ final class SpatialActorGlCheck {
 
     private void prefix() {
         int shader = ShaderRegistry.indexOf(engine.getDefaultShaderName());
-        int handle = TextureRegistry.findHandle(image.region().getTexture());
+        int handle = engine.getAtlasRuntimeService().resolveBinding(image.assetId(), engine.getCurrentSceneAtlasTag())
+                .frameAt(image.frameIndex()).textureHandle();
         var v = engine.getVfxState();
         float[] p = new float[20];
         new Quad().reset().setBounds(5, 5, 4, 4).copyVertices(p, 0);

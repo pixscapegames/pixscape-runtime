@@ -1,9 +1,8 @@
 package games.pixscape.runtime.api;
 
-import com.badlogic.gdx.graphics.g2d.TextureRegion;
-
 /**
- * Read-only handle to an asset region resolved from the current scene atlas.
+ * Read-only view of a scene atlas region. Draw through {@link CommonBatch}.
+ * For client-owned pixels use {@link AssetsAPI#createPixmap(AssetRegionRef)}.
  */
 public interface AssetRegionRef {
     /**
@@ -34,16 +33,6 @@ public interface AssetRegionRef {
 
     /** Snapshot values remain readable after retirement. Reacquire before use. */
     boolean isCurrent();
-
-    /**
-     * Creates a fresh defensive snapshot for classic consumers until TA6.
-     * @throws IllegalStateException for a retired or descriptor-only reference
-     *
-     * <p>Mutating the returned object does not modify the indexed atlas binding. The
-     * underlying texture is borrowed: reacquire the reference after atlas replacement
-     * or scene retirement, and never dispose that texture through this reference.</p>
-     */
-    TextureRegion region();
 
     /**
      * Returns the exported pixel width of the region.

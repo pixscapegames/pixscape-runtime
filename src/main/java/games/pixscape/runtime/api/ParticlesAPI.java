@@ -11,7 +11,9 @@ public interface ParticlesAPI {
     /**
      * Copy a prepared native scene template after READY, outside World processing and rendering.
      * Configure, position, start and advance the returned simulation yourself on the Runtime thread.
-     * Emitter structure, image paths, sprites and slot arrays must not be replaced or edited.
+     * For ECS simulation use {@link ParticleFacade#prepareEffect()} instead.
+     * Keep the emitter structure, image paths and slot arrays intact. Draw active particles
+     * with {@link CommonBatch#draw(Particle)}. Classic sprite and Batch operations are unavailable.
      * Shared images follow compatible publications. Use releaseCopy, never dispose or pool this object.
      * @throws IllegalStateException if not prepared, not native or outside the acquisition phase
      */

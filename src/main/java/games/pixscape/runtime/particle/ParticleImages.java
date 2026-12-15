@@ -1,7 +1,5 @@
 package games.pixscape.runtime.particle;
 
-import com.badlogic.gdx.graphics.g2d.Sprite;
-import com.badlogic.gdx.graphics.g2d.TextureAtlas;
 import com.badlogic.gdx.utils.Array;
 import games.pixscape.runtime.service.AtlasRegionMetadata;
 import games.pixscape.runtime.service.AtlasRuntimeService;
@@ -33,28 +31,11 @@ final class ParticleImages {
         }
     }
 
-    static Sprite classicSprite(AtlasRegionMetadata m) {
-        TextureAtlas.AtlasRegion r = new TextureAtlas.AtlasRegion(ParticleQuad.borrow(m), m.x, m.y, m.pixelWidth(), m.pixelHeight());
-        r.setRegion(m.u1(), m.v1(), m.u2(), m.v2());
-        r.name = m.regionName();
-        r.index = m.index;
-        r.packedWidth = m.packedWidth;
-        r.packedHeight = m.packedHeight;
-        r.originalWidth = m.originalWidth;
-        r.originalHeight = m.originalHeight;
-        r.offsetX = m.offsetX;
-        r.offsetY = m.offsetY;
-        r.rotate = m.rotate;
-        r.degrees = m.degrees;
-        if (ParticleQuad.trimmed(m)) {
-            return new TextureAtlas.AtlasSprite(r);
+    static void requireClassic(boolean nativeSource) {
+        if (nativeSource) {
+            throw new IllegalStateException("Cannot use classic images or Batch with native scene particles. "
+                    + "Use CommonBatch.draw(Particle) for a live copy or load a separate classic effect.");
         }
-        Sprite sprite = new Sprite(r);
-        if (m.rotate) {
-            sprite.setSize(ParticleQuad.width(m), ParticleQuad.height(m));
-            sprite.rotate90(true);
-        }
-        return sprite;
     }
 
     static String imageName(String path) {

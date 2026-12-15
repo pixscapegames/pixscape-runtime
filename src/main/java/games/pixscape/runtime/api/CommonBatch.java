@@ -1,7 +1,6 @@
 package games.pixscape.runtime.api;
 
 import com.badlogic.gdx.graphics.Color;
-import com.badlogic.gdx.graphics.Texture;
 import games.pixscape.runtime.particle.ParticleEmitter.Particle;
 import games.pixscape.runtime.render.BlendMode;
 
@@ -35,13 +34,6 @@ public interface CommonBatch {
 
     /** Copy transformed corners, independent colors and local UVs without further trim. */
     void draw(AssetRegionRef image, Quad quad);
-
-    /**
-     * Borrow an already mapped classic page of this engine's current array.
-     * UVs span the whole texture. The owner keeps it alive and unchanged through
-     * submission and all replays. Unmapped and disposed textures are rejected.
-     */
-    void draw(Texture texture, Quad quad);
 
     /**
      * Copy complete twenty-float quads in the format of {@link Quad#copyVertices}.

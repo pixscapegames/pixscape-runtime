@@ -27,6 +27,8 @@ public interface ParticleFacade {
      * completion, resource invalidation, scene replacement or engine disposal. Do not retain
      * or use it afterward, even if a pool later returns the same Java object to another entity.
      *
+     * <p>The ECS advances this effect. For manual simulation use {@link ParticlesAPI#copyPrepared(String)}.
+     *
      * @return the borrowed effect, or null for a stale/deleted entity handle
      * @throws IllegalStateException for a live entity without particle/transform capability,
      *         a missing particle system, or a resource absent from Runtime Availability

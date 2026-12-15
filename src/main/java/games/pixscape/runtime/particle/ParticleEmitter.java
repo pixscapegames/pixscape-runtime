@@ -85,6 +85,7 @@ public class ParticleEmitter {
     private float accumulator;
     private Array<Sprite> sprites;
     private AtlasRegionMetadata[] images;
+    private boolean detached;
     private SpriteMode spriteMode = SpriteMode.single;
     /**
      * Emitter-owned particle storage retained for Runtime/Studio extraction compatibility.
@@ -130,6 +131,7 @@ public class ParticleEmitter {
 
     public ParticleEmitter(ParticleEmitter emitter) {
         images = emitter.images;
+        detached = emitter.detached;
         sprites = new Array<Sprite>(emitter.sprites);
         name = emitter.name;
         imagePaths = new Array<String>(emitter.imagePaths);
@@ -288,7 +290,13 @@ public class ParticleEmitter {
         this.activeCount = activeCount;
     }
 
+    final void requireClassicImages() {
+        ParticleImages.requireClassic(images != null || detached);
+    }
+
+    /** @throws IllegalStateException for native images, even without active particles */
     public void draw(Batch batch) {
+        requireClassicImages();
         if (premultipliedAlpha) {
             batch.setBlendFunction(GL20.GL_ONE, GL20.GL_ONE_MINUS_SRC_ALPHA);
         } else if (additive) {
@@ -310,8 +318,10 @@ public class ParticleEmitter {
     /**
      * Updates and draws the particles. This is slightly more efficient than calling {@link #update(float)} and
      * {@link #draw(Batch)} separately.
+     * @throws IllegalStateException before simulation for native images
      */
     public void draw(Batch batch, float delta) {
+        requireClassicImages();
         accumulator += delta * 1000;
         if (accumulator < 1) {
             draw(batch);
@@ -462,10 +472,11 @@ public class ParticleEmitter {
     }
 
     final void detachImages() {
+        detached = true;
         images = null;
         for (Particle particle : particles) {
             if (particle != null) {
-                particle.useClassic(null);
+                particle.detachImage();
             }
         }
     }
@@ -786,8 +797,12 @@ public class ParticleEmitter {
         }
     }
 
+    /**
+     * Borrows sprites for a classic emitter.
+     * @throws IllegalStateException if this emitter uses native scene images
+     */
     public void setSprites(Array<Sprite> sprites) {
-        images = null;
+        requireClassicImages();
         this.sprites = sprites;
         if (sprites.size == 0) return;
         for (int i = 0, n = particles.length; i < n; i++) {
@@ -854,21 +869,12 @@ public class ParticleEmitter {
         return allowCompletion;
     }
 
-    /** Explicit mutable LibGDX view. Only this emitter opts into classic sprites. */
+    /**
+     * Returns the mutable sprite list of a classic emitter.
+     * @throws IllegalStateException if this emitter uses native scene images
+     */
     public Array<Sprite> getSprites() {
-        if (images != null) {
-            Array<Sprite> borrowed = new Array<>(images.length);
-            for (AtlasRegionMetadata image : images) {
-                borrowed.add(ParticleImages.classicSprite(image));
-            }
-            for (Particle p : particles) {
-                if (p != null) {
-                    p.classic();
-                }
-            }
-            sprites = borrowed;
-            images = null;
-        }
+        requireClassicImages();
         return sprites;
     }
 

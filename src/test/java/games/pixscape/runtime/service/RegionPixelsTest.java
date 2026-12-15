@@ -92,7 +92,7 @@ public class RegionPixelsTest {
 
     @Test
     public void readsDescriptorWithoutTexturesOrRoundedUvs() {
-        assertThrows(IllegalStateException.class, () -> index.get(1).reference(0).region());
+        assertThrows(IllegalStateException.class, () -> index.get(1).regionAt(0));
         check(1, 6, 7, 1, 2, 2, A, B, C, D, E, F);
         check(2, 2, 3, 0, 0, 2, A, B, C, D, E, F);
         check(3, 6, 7, 2, 4, 3, B, D, F, A, C, E);

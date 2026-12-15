@@ -159,7 +159,8 @@ final class RegionPixelsGlCheck {
             try {
                 opaque.addRegion("opaque__a1", new Texture(2048, 2048, Pixmap.Format.RGBA8888), 0, 0, 4, 4);
                 service.loadBorrowed(tag, opaque);
-                assertNotNull(assets.region(1).region().getTexture());
+                assertTrue(assets.region(1).isCurrent());
+                assertNotNull(service.resolveBinding(1, tag).firstRegion().getTexture());
                 assertThrows(UnsupportedOperationException.class, () -> assets.createPixmap(assets.region(1)));
                 service.unload(tag);
             } finally {

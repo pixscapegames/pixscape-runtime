@@ -1,6 +1,7 @@
 package games.pixscape.runtime.particle;
 
 import com.badlogic.gdx.Gdx;
+import com.badlogic.gdx.math.MathUtils;
 import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.graphics.GL20;
 import com.badlogic.gdx.graphics.Texture;
@@ -19,8 +20,142 @@ import java.io.StringWriter;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.Proxy;
 import java.net.URL;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Random;
 
 public class ParticleRuntimeAvailabilityTest {
+    @Test
+    public void nativeImagesRejectClassicAccessThroughoutTheirLifetime() throws Exception {
+        FileHandle file = fixture("libgdx-standard.p");
+        TextureAtlas atlas = atlasWithRegion("smoke");
+        AtlasRuntimeService service = new AtlasRuntimeService();
+        service.loadBorrowed("main", atlas);
+        ParticleRuntimeAvailability available = new ParticleRuntimeAvailability(service, file.parent());
+        available.prepare("main", file.name());
+        ParticleCopies copies = new ParticleCopies(available, service, "main", new Object());
+        ParticleEffectPool.PooledEffect loan = available.obtain("main", file.name());
+        ParticleEffect copy = copies.acquire(file.name());
+        try {
+            checkClassicRefusal(available.preparedTemplate("main", file.name()), atlas, file);
+            checkClassicRefusal(loan, atlas, file);
+            checkClassicRefusal(new ParticleEffect(loan), atlas, file);
+            checkClassicRefusal(copy, atlas, file);
+            copy.getEmitters().first().preAllocateParticles();
+            checkClassicRefusal(copy, atlas, file);
+            copy.start();
+            copy.update(.01f);
+            ParticleEmitter.Particle p = copy.getEmitters().first().getParticles()[0];
+            checkClassicRefusal(copy, atlas, file);
+            int age = copies.age(p);
+            copy.update(.04f);
+            Assert.assertEquals(age + 40, copies.age(p));
+            service.loadBorrowed("main", atlasWithRegion("smoke"));
+            Assert.assertSame(service.particleImage("main", "smoke"), copies.frame(p));
+            copies.release(copy);
+            checkClassicRefusal(copy, atlas, file);
+            Assert.assertThrows(IllegalArgumentException.class, () -> copies.age(p));
+        } finally {
+            copies.retire();
+            loan.free();
+            available.clear();
+            service.unloadAll();
+        }
+    }
+
+    @Test
+    public void mixedDrawAndImageLoadsCheckTheSecondEmitterBeforeTouchingTheFirst() throws Exception {
+        FileHandle file = fixture("libgdx-standard.p");
+        TextureAtlas atlas = atlasWithRegion("smoke");
+        AtlasRuntimeService service = new AtlasRuntimeService();
+        service.loadBorrowed("main", atlas);
+        ParticleRuntimeAvailability available = new ParticleRuntimeAvailability(service, file.parent());
+        available.prepare("main", file.name());
+        ParticleEffect mixed = new ParticleEffect();
+        mixed.load(file, atlas);
+        mixed.start();
+        mixed.update(.01f);
+        mixed.getEmitters().add(new ParticleEmitter(available.preparedTemplate("main", file.name()).getEmitters().first()));
+        try {
+            checkClassicRefusal(mixed, atlas, file);
+        } finally {
+            available.clear();
+            service.unloadAll();
+        }
+    }
+
+    private static void checkClassicRefusal(ParticleEffect effect, TextureAtlas atlas, FileHandle file) throws Exception {
+        ParticleEmitter emitter = effect.getEmitters().peek();
+        Batch spy = (Batch) Proxy.newProxyInstance(Batch.class.getClassLoader(), new Class<?>[]{Batch.class},
+                (proxy, method, args) -> {
+                    throw new AssertionError(method.getName());
+                });
+        rejects(effect, emitter::getSprites);
+        rejects(effect, () -> emitter.setSprites(new Array<>()));
+        rejects(effect, () -> emitter.setSprites(Array.with(atlas.createSprite("smoke"))));
+        rejects(effect, () -> emitter.draw(spy));
+        rejects(effect, () -> emitter.draw(spy, .0005f));
+        rejects(effect, () -> emitter.draw(spy, .05f));
+        rejects(effect, () -> effect.draw(spy));
+        rejects(effect, () -> effect.draw(spy, .0005f));
+        rejects(effect, () -> effect.draw(spy, .05f));
+        rejects(effect, () -> effect.loadEmitterImages(atlas));
+        rejects(effect, () -> effect.loadEmitterImages(file.parent()));
+        rejects(effect, () -> effect.load(file, atlas));
+        rejects(effect, () -> effect.load(file, file.parent()));
+        for (ParticleEmitter.Particle p : emitter.getParticles()) {
+            if (p != null) {
+                rejects(effect, p::getTexture);
+                rejects(effect, () -> p.draw(spy));
+            }
+        }
+    }
+
+    private static void rejects(ParticleEffect effect, Runnable operation) throws Exception {
+        List<Object> before = state(effect);
+        Random previous = MathUtils.random;
+        try {
+            MathUtils.random = new Random(87);
+            IllegalStateException failure = Assert.assertThrows(IllegalStateException.class, operation::run);
+            Assert.assertTrue(failure.getMessage(), failure.getMessage().contains("native"));
+            Assert.assertEquals(new Random(87).nextLong(), MathUtils.random.nextLong());
+            Assert.assertEquals(before, state(effect));
+        } finally {
+            MathUtils.random = previous;
+        }
+    }
+
+    private static List<Object> state(ParticleEffect effect) throws Exception {
+        List<Object> result = new ArrayList<>();
+        StringWriter settings = new StringWriter();
+        effect.save(settings);
+        result.add(settings.toString());
+        for (ParticleEmitter e : effect.getEmitters()) {
+            result.add(e);
+            result.add(e.nativeImages());
+            result.add(e.getActiveCount());
+            result.add(e.getActiveArray());
+            result.add(Arrays.toString(e.getActiveArray()));
+            result.add(e.getParticles());
+            result.add(e.durationTimer);
+            for (ParticleEmitter.Particle p : e.getParticles()) {
+                result.add(p);
+                if (p != null) {
+                    result.add(p.nativeFrame());
+                    result.add(p.slot);
+                    result.add(p.life);
+                    result.add(p.currentLife);
+                    result.add(p.getColor().cpy());
+                    result.add(p.getOriginX());
+                    result.add(p.getOriginY());
+                    result.add(Arrays.toString(p.getVertices()));
+                }
+            }
+        }
+        return result;
+    }
+
     @Test
     public void applicationCopiesOwnTheirConfigurationAndSlots() throws Exception {
         FileHandle file = fixture("libgdx-standard.p");
@@ -267,7 +402,8 @@ public class ParticleRuntimeAvailabilityTest {
             Assert.assertEquals(region.getV2(), v[Batch.V1], 0f);
             Assert.assertEquals(region.getU(), v[Batch.U3], 0f);
             Assert.assertEquals(region.getV(), v[Batch.V3], 0f);
-            Assert.assertSame(region.getTexture(), p.getTexture());
+            Assert.assertSame(service.particleImage("main", "smoke"), p.nativeFrame());
+            Assert.assertThrows(IllegalStateException.class, p::getTexture);
             live.free();
             ParticleEffectPool.PooledEffect reused = available.obtain("main", file.name());
             Assert.assertSame(live, reused);
@@ -303,9 +439,16 @@ public class ParticleRuntimeAvailabilityTest {
         availability.rebindAtlas("main", com.badlogic.gdx.utils.ObjectSet.with(file.name()));
         ParticleEffectPool.PooledEffect rebound = availability.obtain("main", file.name());
         Assert.assertSame(dormant, rebound);
-        Assert.assertSame(next.findRegion("smoke").getTexture(), rebound.getEmitters().first().getSprites().first().getTexture());
-        Assert.assertSame(first.findRegion("smoke").getTexture(),
-                availability.obtain("other", file.name()).getEmitters().first().getSprites().first().getTexture());
+        ParticleEffectPool.PooledEffect other = availability.obtain("other", file.name());
+        rebound.start();
+        other.start();
+        rebound.update(.01f);
+        other.update(.01f);
+        Assert.assertSame(atlases.particleImage("main", "smoke"),
+                rebound.getEmitters().first().getParticles()[0].nativeFrame());
+        Assert.assertSame(atlases.particleImage("other", "smoke"),
+                other.getEmitters().first().getParticles()[0].nativeFrame());
+        other.free();
         Assert.assertEquals(constructions, availability.effectConstructionCount());
         Assert.assertEquals(parses, availability.fileParseCount());
         Assert.assertEquals(2, availability.poolConstructionCount());
@@ -349,7 +492,7 @@ public class ParticleRuntimeAvailabilityTest {
         ParticleEmitter.Particle p = emitter.getParticles()[0];
         Assert.assertEquals(service.particleImage("main", "smoke").textureHandle(), p.renderHandle());
         Assert.assertThrows(IllegalStateException.class, p::getTexture);
-        Assert.assertThrows(IllegalStateException.class, emitter::getSprites);
+        checkClassicRefusal(live, atlasWithRegion("smoke"), file);
         live.update(.27f);
         Assert.assertEquals(service.particleImage("main", "other").textureHandle(), p.renderHandle());
         ParticleEmitter.Particle selected = random.getParticles()[0];
@@ -534,9 +677,10 @@ public class ParticleRuntimeAvailabilityTest {
         Assert.assertNotNull(emitter);
         Assert.assertEquals(1, emitter.getImagePaths().size);
         Assert.assertEquals("particles/smoke.png", emitter.getImagePaths().first());
-        Assert.assertEquals(1, emitter.getSprites().size);
-        Assert.assertSame(atlas.findRegion("smoke").getTexture(),
-                emitter.getSprites().first().getTexture());
+        Assert.assertThrows(IllegalStateException.class, emitter::getSprites);
+        effect.start();
+        effect.update(.01f);
+        Assert.assertSame(atlases.particleImage("main", "smoke"), emitter.getParticles()[0].nativeFrame());
         Assert.assertEquals(4, emitter.getCapacity());
         effect.free();
 

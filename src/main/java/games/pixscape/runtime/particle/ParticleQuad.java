@@ -38,6 +38,7 @@ abstract class ParticleQuad {
     private boolean dirty = true;
     private Rectangle bounds;
     private Texture borrowed;
+    private boolean detached;
     private AtlasRegionMetadata image;
     int slot;
     private boolean flippedX, flippedY, animatedRegion;
@@ -51,17 +52,21 @@ abstract class ParticleQuad {
         borrowed = texture;
     }
 
-    final void classic() {
-        if (image != null) {
-            useClassic(getTexture());
-        }
+    final void detachImage() {
+        image = null;
+        detached = true;
     }
 
-    /** Borrows a classic page for explicit Batch use. A detached native page cannot be drawn this way. */
+    /**
+     * Returns the borrowed texture of a classic particle.
+     * @throws IllegalStateException for a native particle, including after release
+     */
     public Texture getTexture() {
-        return image == null ? borrowed : borrow(image);
+        ParticleImages.requireClassic(image != null || detached);
+        return borrowed;
     }
 
+    /** Draws a classic particle. Native particles reject Batch drawing before submission. */
     public void draw(Batch batch) {
         batch.draw(getTexture(), getVertices(), 0, vertices.length);
     }
@@ -154,14 +159,6 @@ abstract class ParticleQuad {
 
     public final int renderHandle() {
         return image == null ? TextureRegistry.handleOf(borrowed) : image.textureHandle();
-    }
-
-    static Texture borrow(AtlasRegionMetadata m) {
-        Texture page = TextureRegistry.getByHandle(m.textureHandle());
-        if (page == null) {
-            throw new IllegalStateException("Classic particle image is unavailable: " + m.regionName());
-        }
-        return page;
     }
 
     private void rotatePacked() {

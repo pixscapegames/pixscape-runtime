@@ -1,7 +1,6 @@
 package games.pixscape.runtime.service;
 
 import com.badlogic.gdx.graphics.Color;
-import com.badlogic.gdx.graphics.Texture;
 import com.badlogic.gdx.utils.Disposable;
 import com.badlogic.gdx.utils.NumberUtils;
 import games.pixscape.runtime.api.AssetRegionRef;
@@ -244,19 +243,6 @@ abstract class DrawingBatch implements CommonBatch, Disposable {
         scene.commands().admission.checkDrawingCount(1);
         System.arraycopy(vertices, 0, corners, 0, Quad.FLOATS);
         record(handle, frame.u1(), frame.v1(), frame.u2(), frame.v2());
-    }
-
-    @Override
-    public final void draw(Texture texture, Quad quad) {
-        check();
-        if (quad == null || texture == null || texture.getTextureObjectHandle() == 0) {
-            throw new IllegalArgumentException("Expected a live mapped texture and quad");
-        }
-        int handle = TextureRegistry.findHandle(texture);
-        requireMapped(handle);
-        quad.copyVertices(corners, 0);
-        scene.commands().admission.checkDrawingCount(1);
-        record(handle, 0, 0, 1, 1);
     }
 
     @Override

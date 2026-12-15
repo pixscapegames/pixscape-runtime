@@ -1,7 +1,6 @@
 package games.pixscape.runtime.service;
 
 import com.badlogic.gdx.graphics.g2d.TextureAtlas.AtlasRegion;
-import com.badlogic.gdx.graphics.g2d.TextureRegion;
 import com.badlogic.gdx.utils.Array;
 import games.pixscape.runtime.api.AssetRegionRef;
 
@@ -141,11 +140,6 @@ public final class AtlasAssetBinding {
         @Override
         public boolean isCurrent() {
             return frame.isCurrent();
-        }
-
-        @Override
-        public TextureRegion region() {
-            return new TextureRegion(regionAt(frame.ordinal));
         }
 
         @Override
