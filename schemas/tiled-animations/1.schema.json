@@ -20,6 +20,11 @@
             "type": "string",
             "pattern": "\\S"
           },
+          "baseTileAssetId": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
           "frameAssetIds": {
             "type": "array",
             "items": {

@@ -4,6 +4,7 @@ import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.graphics.Texture;
 import com.badlogic.gdx.graphics.g2d.TextureAtlas;
 import com.badlogic.gdx.utils.IntMap;
+import games.pixscape.runtime.configuration.AtlasFilter;
 
 import java.util.IdentityHashMap;
 
@@ -39,6 +40,15 @@ public final class NormalMapAtlas {
     private final IntMap<NormalMapBinding> bindings = new IntMap<NormalMapBinding>();
     com.badlogic.gdx.utils.Array<Texture> pages() {
         return AtlasRuntimeService.getPageTextures(atlas);
+    }
+
+    /** Embedded regions already borrow filtered world pages. */
+    public void applyFilter(AtlasFilter.Pair filter) {
+        if (ownsPages) {
+            for (Texture page : atlas.getTextures()) {
+                filter.apply(page);
+            }
+        }
     }
 
     private long bytes;

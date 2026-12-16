@@ -5,12 +5,12 @@ import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.graphics.Pixmap;
 import com.badlogic.gdx.graphics.Pixmap.Format;
 import com.badlogic.gdx.graphics.Texture;
-import com.badlogic.gdx.graphics.Texture.TextureFilter;
 import com.badlogic.gdx.graphics.TextureArray;
 import com.badlogic.gdx.graphics.TextureData;
 import com.badlogic.gdx.graphics.g2d.TextureAtlas;
 import com.badlogic.gdx.graphics.g2d.TextureAtlas.AtlasRegion;
 import com.badlogic.gdx.utils.*;
+import games.pixscape.runtime.configuration.AtlasFilter;
 import games.pixscape.runtime.render.InternalTextures;
 import games.pixscape.runtime.render.batch.GLCaps;
 
@@ -92,6 +92,38 @@ public class AtlasRuntimeService {
     public AtlasRuntimeService() {
     }
 
+    private AtlasFilter.Pair sceneFilter = AtlasFilter.Pair.LINEAR_LINEAR;
+
+    /** GL thread, outside submission. Applies to every live scene in this service. */
+    public void setSceneFilters(AtlasFilter.Pair filter) {
+        if (filter == null) {
+            throw new IllegalArgumentException("Scene filter pair is required.");
+        }
+        if (filter == sceneFilter) {
+            return;
+        }
+        sceneFilter = filter;
+        for (TextureAtlas atlas : atlases.values()) {
+            filterPages(atlas);
+        }
+        for (NormalMapAtlas normals : normalAtlases.values()) {
+            normals.applyFilter(filter);
+        }
+        for (TextureArrayBundle bundle : bundles.values()) {
+            filter.apply(bundle.textureArray);
+        }
+    }
+
+    public AtlasFilter.Pair sceneFilters() {
+        return sceneFilter;
+    }
+
+    private void filterPages(TextureAtlas atlas) {
+        for (Texture page : getPageTextures(atlas)) {
+            sceneFilter.apply(page);
+        }
+    }
+
     private NativeArrayUpload pendingUpload;
 
     /** Engine loading step. Returns one only after the complete world publication is installed. */
@@ -126,7 +158,7 @@ public class AtlasRuntimeService {
             throw new IllegalStateException("Another atlas is loading: " + upload.tag);
         }
         try {
-            if (!upload.advance()) {
+            if (!upload.advance(sceneFilter)) {
                 return upload.progress();
             }
             TextureArrayBundle bundle = upload.finish();
@@ -213,10 +245,9 @@ public class AtlasRuntimeService {
         AtlasAssetIndex index;
         try {
             index = candidateIndex(tag, atlas);
-            Array<Texture> pageTextures = getPageTextures(atlas);
-            for (int i = 0, n = pageTextures.size; i < n; i++) {
-                Texture texture = pageTextures.get(i);
-                texture.setFilter(TextureFilter.Linear, TextureFilter.Linear);
+            filterPages(atlas);
+            if (normals != null) {
+                normals.applyFilter(sceneFilter);
             }
         } catch (RuntimeException failure) {
             if (owned && (tag == null || atlas != atlases.get(tag))) {
@@ -369,7 +400,10 @@ public class AtlasRuntimeService {
         NormalMapAtlas next = descriptor != null && descriptor.exists()
                 ? NormalMapAtlas.withCatalogue(tag, descriptor, colors) : null;
         NormalMapAtlas previous = normalAtlases.remove(tag);
-        if (next != null) normalAtlases.put(tag, next);
+        if (next != null) {
+            next.applyFilter(sceneFilter);
+            normalAtlases.put(tag, next);
+        }
         publicationRevisions.put(tag, nextPublicationRevision());
         if (previous != null) previous.dispose();
     }
@@ -380,7 +414,10 @@ public class AtlasRuntimeService {
     public void publishNormalMaps(String tag, NormalMapAtlas next) {
         if (!allowsNormalPreview()) throw new IllegalStateException("Publish the complete scene atlas for " + tag);
         NormalMapAtlas previous = normalAtlases.remove(tag);
-        if (next != null) normalAtlases.put(tag, next);
+        if (next != null) {
+            next.applyFilter(sceneFilter);
+            normalAtlases.put(tag, next);
+        }
         publicationRevisions.put(tag, nextPublicationRevision());
         if (previous != null && previous != next) previous.dispose();
     }
@@ -657,7 +694,7 @@ public class AtlasRuntimeService {
 
     // --------------- bundle cache + active tag ---------------
 
-    private static TextureArrayBundle buildPublishedBundle(TextureAtlas atlas, AtlasAssetIndex index, NormalMapAtlas normals) {
+    private TextureArrayBundle buildPublishedBundle(TextureAtlas atlas, AtlasAssetIndex index, NormalMapAtlas normals) {
         Array<Texture> pages = getPageTextures(atlas);
         if (normals != null) {
             for (Texture page : normals.pages()) {
@@ -671,6 +708,9 @@ public class AtlasRuntimeService {
         TextureArrayBundle bundle = buildTextureArrayFromTextures(pages);
         try {
             bundle.catalogue = index.verifyLayers(bundle.handle2layer);
+            // Rebuilding just the array also ends any one-shot override on retained pages.
+            filterPages(atlas);
+            sceneFilter.apply(bundle.textureArray);
             return bundle;
         } catch (RuntimeException failure) {
             bundle.textureArray.dispose();
@@ -702,7 +742,7 @@ public class AtlasRuntimeService {
         if (index != null && index.nativePages()) {
             NativeArrayUpload upload = new NativeArrayUpload(tag, index);
             try {
-                while (!upload.advance()) {
+                while (!upload.advance(sceneFilter)) {
                     // Explicit synchronous reconstruction at a safe boundary.
                 }
                 TextureArrayBundle rebuilt = upload.finish();

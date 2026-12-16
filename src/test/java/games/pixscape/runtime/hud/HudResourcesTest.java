@@ -610,6 +610,13 @@ public class HudResourcesTest {
         }
     }
 
+    public static void checkFilters(HudResources resources, int min, int mag) {
+        for (var page : resources.atlas().getTextures()) {
+            games.pixscape.runtime.engine.GpuAtlasFilters.check(page, min, mag);
+        }
+        games.pixscape.runtime.engine.GpuAtlasFilters.check(resources.textureArrayBundle().textureArray, min, mag);
+    }
+
     public static void writeHudFiles(FileHandle root) {
         FileHandle ui = root.child("ui");
         ui.mkdirs();

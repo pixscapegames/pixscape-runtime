@@ -13,6 +13,7 @@ import com.badlogic.gdx.utils.Array;
 import com.badlogic.gdx.utils.Disposable;
 import com.badlogic.gdx.utils.ObjectMap;
 import com.github.tommyettinger.textra.Font;
+import games.pixscape.runtime.configuration.AtlasFilter;
 import games.pixscape.runtime.render.InternalTextures;
 import games.pixscape.runtime.render.batch.GLCaps;
 import games.pixscape.runtime.service.AtlasRuntimeService;
@@ -50,6 +51,25 @@ public final class HudResources implements Disposable {
     private TextureAtlas atlas;
     private Array<Texture> orderedPages;
 
+    private AtlasFilter.Pair effectiveFilter = AtlasFilter.Pair.LINEAR_LINEAR;
+
+    /** Change sampling only after the physical atlas has passed profile validation. GL thread only. */
+    public void setAtlasFilter(AtlasFilter.Pair filter) {
+        requireOpen();
+        if (filter == null) {
+            throw new IllegalArgumentException("HUD filter pair is required.");
+        }
+        effectiveFilter = filter;
+        if (orderedPages != null) {
+            for (Texture page : orderedPages) {
+                filter.apply(page);
+            }
+        }
+        if (textureArrayBundle != null) {
+            filter.apply(textureArrayBundle.textureArray);
+        }
+    }
+
     /** Rebuild only the HUD array. The managed pages, Skin and Stage remain live. */
     public void restoreContext() {
         if (textureArrayBundle != null && textureArrayBundle.contextLost()) {
@@ -57,6 +77,7 @@ public final class HudResources implements Disposable {
                     orderedPages, textureProfile.pageWidth(), textureProfile.pageHeight(), GLCaps.detect());
             textureArrayBundle.textureArray.dispose();
             textureArrayBundle = next;
+            setAtlasFilter(effectiveFilter);
         }
     }
 

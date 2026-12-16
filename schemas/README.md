@@ -56,6 +56,14 @@ payloads against the matching fully qualified type ID. The nonstandard
 `x-pixscape-components` mapping in `components/8.schema.json` provides that
 link; the short aliases are **not** global identifiers. The validator also
 rejects a Layer/EntityIndex combination inherited entirely from an archetype.
+
+For each scene, the validator resolves active Tiled layer IDs through
+`tiled-animations.json`. An animation requires atlas regions for its frames
+and any positive `baseTileAssetId`. Its logical ID needs no region of its own.
+The same checks apply to `runtimeAvailability.tiledAnimations`, where every
+ID must have a definition. Static tiles, `tiledTiles` and sprites still require
+their own regions. Unused animations add no dependencies to the scene.
+
 The self-test checks representative invalid fixtures, including nonpositive or nonfinite configured zone dimensions, wrong
 versions, a stale Layer field, null primitive, `"NaN"` on an unrelated field,
 a plain array in place of `IntArray`, unresolved alias, inherited Layer/content

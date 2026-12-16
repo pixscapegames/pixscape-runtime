@@ -4,10 +4,10 @@ import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.graphics.GL20;
 import com.badlogic.gdx.graphics.GL30;
 import com.badlogic.gdx.graphics.Pixmap;
-import com.badlogic.gdx.graphics.Texture;
 import com.badlogic.gdx.graphics.TextureArrayData;
 import com.badlogic.gdx.utils.BufferUtils;
 import com.badlogic.gdx.utils.IntIntMap;
+import games.pixscape.runtime.configuration.AtlasFilter;
 import games.pixscape.runtime.render.batch.GLCaps;
 import games.pixscape.runtime.service.AtlasRegionMetadata.Page;
 import games.pixscape.runtime.service.AtlasRuntimeService.TextureArrayBundle;
@@ -57,7 +57,7 @@ final class NativeArrayUpload {
         return (float) layer / storage.depth;
     }
 
-    boolean advance() {
+    boolean advance(AtlasFilter.Pair filter) {
         if (array != null && array.lost()) {
             // The CPU catalogue and its handles are still owned by this candidate.
             dispose();
@@ -71,13 +71,18 @@ final class NativeArrayUpload {
             Gdx.gl30.glPixelStorei(GL20.GL_UNPACK_ALIGNMENT, 1);
             if (array == null) {
                 array = new ContextTextureArray(storage);
-                array.setFilter(Texture.TextureFilter.Linear, Texture.TextureFilter.Linear);
                 checkGl();
             }
             array.bind();
             upload(page);
             checkGl();
-            return ++layer == storage.depth;
+            if (++layer == storage.depth) {
+                // Use the current preference even when it changed between upload steps.
+                filter.apply(array);
+                checkGl();
+                return true;
+            }
+            return false;
         } catch (RuntimeException failure) {
             // TextureArray binds its new name before allocating storage in the constructor.
             if (array == null) {

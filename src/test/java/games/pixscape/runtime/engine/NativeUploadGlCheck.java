@@ -1,5 +1,9 @@
 package games.pixscape.runtime.engine;
 
+import games.pixscape.runtime.hud.HudTextureProfile;
+import games.pixscape.runtime.hud.HudResources;
+import games.pixscape.runtime.hud.HudResourcesTest;
+import games.pixscape.runtime.configuration.AtlasFilter;
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.assets.AssetManager;
 import com.badlogic.gdx.files.FileHandle;
@@ -35,6 +39,7 @@ final class NativeUploadGlCheck {
         }
         borrowed();
         progressive();
+        projectFilters();
     }
 
     private static void meshReload() throws Exception {
@@ -197,6 +202,14 @@ final class NativeUploadGlCheck {
             service.advanceNative(TAG, data, null, RuntimeTilesetProfiles.empty());
             service.advanceNative(TAG, data, null, RuntimeTilesetProfiles.empty());
             service.unload(TAG);
+            service.advanceNative(TAG, data, null, RuntimeTilesetProfiles.empty());
+            service.setSceneFilters(AtlasFilter.Pair.LINEAR_NEAREST);
+            while (service.advanceNative(TAG, data, null, RuntimeTilesetProfiles.empty()) < 1f) {
+                assertNull(service.bundle(TAG));
+            }
+            GpuAtlasFilters.check(service.bundle(TAG).textureArray, GL20.GL_LINEAR, GL20.GL_NEAREST);
+            assertEquals(sentinel, state(GL30.GL_TEXTURE_BINDING_2D_ARRAY));
+            service.unload(TAG);
             int highest = 1;
             for (int i = 0; i < 3; i++) {
                 load(service, data);
@@ -232,6 +245,82 @@ final class NativeUploadGlCheck {
         }
     }
 
+    private static void projectFilters() throws Exception {
+        FileHandle root = DrawingFixture.create(1);
+        FileHandle project = root.child(PixscapeEngine.RUNTIME_DIR_NAME);
+        FileHandle json = project.child("project.json");
+        String initial = json.readString("UTF-8");
+        try {
+            HudResourcesTest.writeHudFiles(project);
+            // The test codes specify MIN then MAG independently of the production pair factory.
+            String[] modes = {"Linear", "Nearest"};
+            int[] gl = {GL20.GL_LINEAR, GL20.GL_NEAREST};
+            for (int scene = 0; scene < 4; scene++) {
+                for (int hud = 0; hud < 4; hud++) {
+                    json.writeString("{\"sceneAtlasMinFilter\":\"" + modes[scene / 2]
+                            + "\",\"sceneAtlasMagFilter\":\"" + modes[scene % 2]
+                            + "\",\"hudAtlasMinFilter\":\"" + modes[hud / 2]
+                            + "\",\"hudAtlasMagFilter\":\"" + modes[hud % 2]
+                            + "\"," + initial.substring(1), false, "UTF-8");
+                    PixscapeEngine engine = new PixscapeEngine();
+                    try {
+                        engine.loadProject(root);
+                        engine.resize(128, 96);
+                        var loading = engine.beginLoadScene(TAG);
+                        while (!loading.isReady() && !loading.isFailed()) {
+                            loading.update();
+                        }
+                        assertTrue(String.valueOf(loading.failure()), loading.isReady());
+                        var service = engine.getAtlasRuntimeService();
+                        assertNull(service.getAtlas(TAG));
+                        int min = gl[scene / 2];
+                        int mag = gl[scene % 2];
+                        var nativeArray = service.bundle(TAG).textureArray;
+                        GpuAtlasFilters.check(nativeArray, min, mag);
+                        engine.applyFilter(Texture.TextureFilter.Nearest, Texture.TextureFilter.Linear);
+                        GpuAtlasFilters.check(nativeArray, GL20.GL_NEAREST, GL20.GL_LINEAR);
+                        HudResources resources = HudResources.prepareEnvironment(project, "ui/game.atlas",
+                                HudTextureProfile.DEFAULT_ID, java.util.Collections.emptyList());
+                        try {
+                            resources.setAtlasFilter(engine.config().hudFilters());
+                            HudResourcesTest.checkFilters(resources, gl[hud / 2], gl[hud % 2]);
+                            service.setSceneFilters(engine.config().sceneFilters());
+                            GpuAtlasFilters.check(nativeArray, GL20.GL_NEAREST, GL20.GL_LINEAR);
+                        } finally {
+                            resources.dispose();
+                        }
+                        GpuAtlasFilters.check(service.rebuildBundle(TAG).textureArray, min, mag);
+                        assertNull(service.getAtlas(TAG));
+
+                        // The same ready engine can also host an explicit classic publication.
+                        service.unload(TAG);
+                        service.load(TAG, project.child("atlases/test.atlas"), false);
+                        var page = AtlasRuntimeService.getPageTextures(service.getAtlas(TAG)).first();
+                        var old = service.getOrBuildBundle(TAG);
+                        GpuAtlasFilters.check(page, min, mag);
+                        engine.applyFilter(Texture.TextureFilter.Nearest, Texture.TextureFilter.Linear);
+                        GpuAtlasFilters.check(page, GL20.GL_NEAREST, GL20.GL_LINEAR);
+                        GpuAtlasFilters.check(old.textureArray, GL20.GL_NEAREST, GL20.GL_LINEAR);
+                        var next = service.rebuildBundle(TAG);
+                        old.textureArray.dispose();
+                        assertSame(page, AtlasRuntimeService.getPageTextures(service.getAtlas(TAG)).first());
+                        GpuAtlasFilters.check(page, min, mag);
+                        GpuAtlasFilters.check(next.textureArray, min, mag);
+                        engine.applyFilter(Texture.TextureFilter.Nearest, Texture.TextureFilter.Linear);
+                        service.setSceneFilters(AtlasFilter.Pair.of(
+                                scene < 2 ? AtlasFilter.Nearest : AtlasFilter.Linear, engine.config().sceneAtlasMagFilter));
+                        GpuAtlasFilters.check(page, gl[1 - scene / 2], mag);
+                        GpuAtlasFilters.check(next.textureArray, gl[1 - scene / 2], mag);
+                    } finally {
+                        engine.dispose();
+                    }
+                }
+            }
+        } finally {
+            root.deleteDirectory();
+        }
+    }
+
     private static void progressive() throws Exception {
         FileHandle root = DrawingFixture.create(2);
         FileHandle page = root.child(PixscapeEngine.RUNTIME_DIR_NAME).child("atlases/2.png");
@@ -257,6 +346,7 @@ final class NativeUploadGlCheck {
             var white = games.pixscape.runtime.render.InternalTextures.whiteTexture();
             assertTrue("The internal white must participate in context invalidation", white.isManaged());
             int oldWhite = white.getTextureObjectHandle();
+            engine.getAtlasRuntimeService().setSceneFilters(AtlasFilter.Pair.LINEAR_NEAREST);
             var old = engine.getAtlasRuntimeService().bundle(TAG);
             int revision = engine.getAtlasRuntimeService().publicationRevision(TAG);
             int oldArray = old.textureArray.getTextureObjectHandle();
@@ -270,6 +360,7 @@ final class NativeUploadGlCheck {
                 engine.render();
                 var restored = engine.getAtlasRuntimeService().bundle(TAG);
                 assertNotSame(old, restored);
+                GpuAtlasFilters.check(restored.textureArray, GL20.GL_LINEAR, GL20.GL_NEAREST);
                 assertEquals(revision, engine.getAtlasRuntimeService().publicationRevision(TAG));
                 restored.publicationToken();
                 assertSame(before, engine.getWorld());

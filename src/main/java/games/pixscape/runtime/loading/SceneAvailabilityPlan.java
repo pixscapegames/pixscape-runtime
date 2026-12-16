@@ -3,6 +3,7 @@ package games.pixscape.runtime.loading;
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.graphics.g2d.TextureAtlas.TextureAtlasData;
+import games.pixscape.runtime.configuration.AtlasFilter;
 import games.pixscape.runtime.loading.RuntimeSceneAtlasLoader.Descriptor;
 import com.badlogic.gdx.utils.Array;
 import com.badlogic.gdx.utils.ObjectMap;
@@ -46,6 +47,7 @@ public final class SceneAvailabilityPlan {
     private boolean released;
     private final FileHandle runtimeProjectDir;
     private final String hudAtlasId;
+    private final AtlasFilter.Pair hudFilter;
     private final SceneHudFiles hudFiles;
     private HudResources hudResources;
     private boolean hudPrepared;
@@ -159,6 +161,7 @@ public final class SceneAvailabilityPlan {
         this.effectsRoot = runtimeProjectDir.child(config.effectsDir);
         this.gameObjectsRoot = runtimeProjectDir.child(config.gameObjectsDir);
         this.runtimeProjectDir = runtimeProjectDir;
+        this.hudFilter = config.hudFilters();
         this.hudAtlasId = RuntimeFs.DIR_ATLASES + "/hud/" + sceneTag + "/hud.atlas";
         List<String> hudRoots = roots == null ? SceneHudRoots.collect(meta) : roots;
         this.hudFiles = hudRoots.isEmpty() ? null : new SceneHudFiles(availability, runtimeProjectDir, hudAtlasId, hudRoots);
@@ -280,6 +283,7 @@ public final class SceneAvailabilityPlan {
             hudResources = HudResources.prepareEnvironment(runtimeProjectDir, hudAtlasId,
                     HudTextureProfile.DEFAULT_ID, hudFiles.skinIds(),
                     hudFiles.bitmapFontAssetIds());
+            hudResources.setAtlasFilter(hudFilter);
         }
         hudPrepared = true;
     }

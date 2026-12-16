@@ -325,6 +325,10 @@ write("project/1.schema.json", {
                    **{n: {"type": ["string", "null"], "default": n[:-3].lower() if n != "gameObjectsDir" else "gameobjects"}
                       for n in ("scenesDir", "atlasesDir", "effectsDir", "animationsDir", "shadersDir", "audioDir", "gameObjectsDir")},
                    "scenes": {"type": "object", "additionalProperties": SCENE_META},
+                   "sceneAtlasMinFilter": {"type": "string", "enum": ["Linear", "Nearest"], "default": "Linear"},
+                   "sceneAtlasMagFilter": {"type": "string", "enum": ["Linear", "Nearest"], "default": "Linear"},
+                   "hudAtlasMinFilter": {"type": "string", "enum": ["Linear", "Nearest"], "default": "Linear"},
+                   "hudAtlasMagFilter": {"type": "string", "enum": ["Linear", "Nearest"], "default": "Linear"},
                    "currentSceneName": NULLABLE_S, "glSamples": {"type": "integer", "default": 0}},
     "description": "Absent or blank version is normalized to 1 by Runtime; the schema documents the canonical value when present. Export-relative paths resolve beside project.json, not runtimeRootDir. PixscapeEngine.loadProject takes the parent of the pixscape-project directory."
 })
@@ -342,7 +346,10 @@ write("scene/8.schema.json", {
 })
 
 write("animations/unversioned.schema.json", {"title": "Pixscape sprite animation registry (no in-file version)", **obj({"animations": arr(obj({"assetId": POS, "name": NONS, "fps": N, "currentClip": S, "frameCount": NONNEG, "clips": arr(obj({"name": NONS, "start": NONNEG, "end": NONNEG, "flipX": B}))}))}, ("animations",))})
-write("tiled-animations/1.schema.json", {"title": "Pixscape tiled animation registry 1", **obj({"version": {"const": "1"}, "animations": arr(obj({"id": POS, "name": NONS, "frameAssetIds": arr(POS), "frameDurationsMs": arr(POS)}))}, ("animations",))})
+write("tiled-animations/1.schema.json", {"title": "Pixscape tiled animation registry 1", **obj({"version": {"const": "1"}, "animations": arr(obj({
+    "id": POS, "name": NONS, "baseTileAssetId": {**NONNEG, "maximum": 2147483647},
+    "frameAssetIds": arr(POS), "frameDurationsMs": arr(POS),
+}))}, ("animations",))})
 write("tileset-profiles/3.schema.json", {"title": "Pixscape tileset profiles 3", **obj({"format": {"const": "pixscape.tileset-profiles"}, "version": {"const": 3}, "tilesets": arr(obj({"tilesetId": POS, "logicalPath": NONS, "tileWidth": POS, "tileHeight": POS, "referenceCellWidth": POS, "referenceCellHeight": POS, "projection": {"enum": ["orthogonal", "isometric"]}, "anchor": S, "offsetX": N, "offsetY": N, "renderSize": S, "tileAssetIds": arr(POS), "properties": ref(COMMON + "#/$defs/propertySet"), "tiles": arr(obj({"localId": NONNEG, "assetId": POS, "properties": ref(COMMON + "#/$defs/propertySet")}))}, ("properties",)))}, ("format", "version", "tilesets"))})
 
 go_transform = obj({n: {"type": "number", "default": 0} for n in "x y rotationRad scaleX scaleY originX originY".split()})

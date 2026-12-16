@@ -1,5 +1,7 @@
 package games.pixscape.runtime.hud;
 
+import games.pixscape.runtime.engine.GpuAtlasFilters;
+import games.pixscape.runtime.configuration.AtlasFilter;
 import com.badlogic.gdx.ApplicationAdapter;
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.backends.lwjgl3.Lwjgl3Application;
@@ -68,13 +70,25 @@ public class HudMaterializerGlSmokeTest {
                             Gdx.files.internal(
                                     "shaders/core/desktop-gl30/hud-texture-array.frag"));
                     Assert.assertTrue(shader.getLog(), shader.isCompiled());
-                    runtime = new HudScreenRuntime(root, shader);
+                    runtime = new HudScreenRuntime(root, shader, AtlasFilter.Pair.NEAREST_LINEAR);
                     ActiveHudScreen active = runtime.show("game");
                     HudResources resources = active.resources();
                     HudSession session = active.session();
                     MaterializedHud hud = active.materializedHud();
                     int layersBefore = resources.textureArrayBundle().handle2layer.size;
                     Object bundleBefore = resources.textureArrayBundle();
+                    GpuAtlasFilters.check(resources.textureArrayBundle().textureArray,
+                            GL20.GL_NEAREST, GL20.GL_LINEAR);
+                    for (AtlasFilter min : AtlasFilter.values()) {
+                        for (AtlasFilter mag : AtlasFilter.values()) {
+                            resources.setAtlasFilter(AtlasFilter.Pair.of(min, mag));
+                            HudResourcesTest.checkFilters(resources,
+                                    min == AtlasFilter.Linear ? GL20.GL_LINEAR : GL20.GL_NEAREST,
+                                    mag == AtlasFilter.Linear ? GL20.GL_LINEAR : GL20.GL_NEAREST);
+                            Assert.assertSame(bundleBefore, resources.textureArrayBundle());
+                        }
+                    }
+                    resources.setAtlasFilter(AtlasFilter.Pair.LINEAR_NEAREST);
                     Gdx.gl.glClearColor(0f, 0f, 0f, 0f);
                     Gdx.gl.glClear(GL20.GL_COLOR_BUFFER_BIT);
                     runtime.act(0f);
@@ -92,6 +106,29 @@ public class HudMaterializerGlSmokeTest {
                     Assert.assertNotNull(hud.actor("smoke-button"));
                     Assert.assertTrue(((Container<?>) hud.actor("smoke-clip")).getClip());
                     Assert.assertNull(ScissorStack.peekScissors());
+
+                    // Trigger the same managed-texture generation change as a context restore.
+                    var white = InternalTextures.whiteTexture();
+                    int oldWhite = white.getTextureObjectHandle();
+                    int oldArray = resources.textureArrayBundle().textureArray.getTextureObjectHandle();
+                    var reload = com.badlogic.gdx.graphics.Texture.class.getDeclaredMethod("reload");
+                    reload.setAccessible(true);
+                    reload.invoke(white);
+                    try {
+                        runtime.restoreContext();
+                        Assert.assertNotSame(bundleBefore, resources.textureArrayBundle());
+                        Assert.assertSame(resources.textureArrayBundle(), session.hudBatch().getTextureArrayBundle());
+                        Assert.assertSame(hud, active.materializedHud());
+                        GpuAtlasFilters.check(resources.textureArrayBundle().textureArray,
+                                GL20.GL_LINEAR, GL20.GL_NEAREST);
+                        for (var page : resources.atlas().getTextures()) {
+                            GpuAtlasFilters.check(page, GL20.GL_LINEAR, GL20.GL_NEAREST);
+                        }
+                        runtime.draw();
+                    } finally {
+                        Gdx.gl.glDeleteTexture(oldWhite);
+                        Gdx.gl.glDeleteTexture(oldArray);
+                    }
                 } catch (Throwable smokeFailure) {
                     failure[0] = smokeFailure;
                 } finally {

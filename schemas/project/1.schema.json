@@ -252,6 +252,38 @@
         ]
       }
     },
+    "sceneAtlasMinFilter": {
+      "type": "string",
+      "enum": [
+        "Linear",
+        "Nearest"
+      ],
+      "default": "Linear"
+    },
+    "sceneAtlasMagFilter": {
+      "type": "string",
+      "enum": [
+        "Linear",
+        "Nearest"
+      ],
+      "default": "Linear"
+    },
+    "hudAtlasMinFilter": {
+      "type": "string",
+      "enum": [
+        "Linear",
+        "Nearest"
+      ],
+      "default": "Linear"
+    },
+    "hudAtlasMagFilter": {
+      "type": "string",
+      "enum": [
+        "Linear",
+        "Nearest"
+      ],
+      "default": "Linear"
+    },
     "currentSceneName": {
       "type": [
         "string",

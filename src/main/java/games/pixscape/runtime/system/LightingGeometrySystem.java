@@ -74,6 +74,14 @@ public final class LightingGeometrySystem extends BaseSystem {
         disposeAuthoringNormals();
         authoringNormals = normals;
         authoringNormalCleanup = cleanup;
+        refreshAuthoringNormalFilter();
+    }
+
+    /** Cold change to the independently owned Game Object authoring atlas. */
+    public void refreshAuthoringNormalFilter() {
+        if (authoringNormals != null && atlasService != null) {
+            authoringNormals.applyFilter(atlasService.sceneFilters());
+        }
     }
 
     private void disposeAuthoringNormals() {

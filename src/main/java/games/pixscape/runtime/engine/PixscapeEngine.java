@@ -186,10 +186,10 @@ public final class PixscapeEngine {
      * are rejected, even if an individual borrowed page has mipmaps. No mipmaps are generated.
      * Arguments, scene availability and GL availability are checked before any texture changes.</p>
      *
-     * <p>No preference is retained for later loads/rebuilds. Atlas publication currently reapplies
-     * Linear to the color pages, and new Runtime arrays also start with Linear. Normal maps, fonts
-     * and independent HUD textures are not targeted. Any consumers sharing the same color pages
-     * or array (including borrowed textures and array layer zero) see the change.</p>
+     * <p>No preference is retained for later loads/rebuilds. Publication and reconstruction restore
+     * the project's scene MIN and MAG filters on retained color pages and the new array. Independent
+     * normal pages, fonts and HUD textures are not targeted. Any consumers sharing the same color pages
+     * or array (including shared normals, borrowed textures and array layer zero) see the change.</p>
      *
      * @return this engine
      * @throws IllegalArgumentException if either filter is null or is not Nearest or Linear
@@ -1573,7 +1573,7 @@ public final class PixscapeEngine {
 
         ShaderRegistry.initDefaults(platformTarget, projectDir, config.shadersDir);
         hudScreenRuntime = new HudScreenRuntime(
-                projectDir, ShaderRegistry.get(RuntimeFs.HUD_TEXTURE_ARRAY));
+                projectDir, ShaderRegistry.get(RuntimeFs.HUD_TEXTURE_ARRAY), config.hudFilters());
 
         dynamicEntityState = new DynamicEntityRenderState();
         layerState = new LayerStateSOA();
@@ -1584,6 +1584,7 @@ public final class PixscapeEngine {
 
         GLCaps caps = GLCaps.detect();
         atlasRuntimeService = new AtlasRuntimeService();
+        atlasRuntimeService.setSceneFilters(config.sceneFilters());
         BatchFactory.Result r = BatchFactory.create(atlasRuntimeService, caps);
         metricsBatch = r.batch;
         defaultShaderName = r.defaultShaderName;

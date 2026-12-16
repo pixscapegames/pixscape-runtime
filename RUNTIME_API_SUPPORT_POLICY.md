@@ -27,6 +27,25 @@ atlas group for homonyms; IDs disambiguate. Externally owned atlas edits require
 a safe lifecycle point. Region views expose immutable metadata and publication status.
 They never provide a borrowed page texture.
 
+### Project atlas filtering
+
+Each domain in `project.json` has independent minification (MIN) and magnification (MAG) settings. MIN applies when a texture is displayed smaller than its original size. MAG applies when displayed larger. The following project fragment smooths reduced scene artwork and enlarged HUD elements.
+
+```json
+{
+  "sceneAtlasMinFilter": "Linear",
+  "sceneAtlasMagFilter": "Nearest",
+  "hudAtlasMinFilter": "Nearest",
+  "hudAtlasMagFilter": "Linear"
+}
+```
+
+Each omitted field defaults independently to `Linear`. A supplied value must be the exact string `"Linear"` or `"Nearest"`. Nulls, other types and mipmap filters fail project loading with the field name. No mipmaps are generated. `RuntimeConfig.sceneFilters()` and `hudFilters()` return immutable `AtlasFilter.Pair` values in MIN, MAG order.
+
+After scene readiness, call `engine.applyFilter(Texture.TextureFilter.Nearest, Texture.TextureFilter.Linear)` on the GL thread between batches to temporarily use nearest minification and linear magnification. This changes every current scene color page and its array, including embedded normals and the white layer. Borrowers of the same texture see the change. The call leaves the configuration, independent normal pages, HUD, framebuffers and lookup tables unchanged. Scene publication, reload, array reconstruction and context restoration restore the project setting even on retained color pages. A change to either scene axis restores both project values. Updating only HUD sampling or confirming unchanged settings preserves a scene override.
+
+The HUD keeps the physical packing profile `hud-fixed-2048-linear-clamp`. Sampling applies after validation to its pages and array, including shared images, bitmap fonts and skin regions. Standalone `HudScreenRuntime` and `HudScreenLoader` accept an explicit pair such as `AtlasFilter.Pair.of(AtlasFilter.Nearest, AtlasFilter.Linear)` and default to `AtlasFilter.Pair.LINEAR_LINEAR`. Use `HudResources.setAtlasFilter` between batches to change live HUD sampling. The resource retains this choice through context restoration.
+
 ## 1. API levels
 
 ### `HIGH_LEVEL`
@@ -375,7 +394,7 @@ automatic completion, replacement, invalidation, scene change or disposal; reacq
 Particle slots and their geometry are borrowed only while active in the current effect.
 `ParticleEmitter.Particle` no longer extends LibGDX `Sprite` or `TextureRegion`. Review and
 recompile clients relying on inherited methods or assignability. Explicit classic drawing
-requires a classic emitter supplied with real, live textures. See [Particle migration](PARTICLE_MIGRATION.md).
+requires a classic emitter supplied with real, live textures.
 
 Game Object `despawn()` remains removal, not pool return. Artemis may reuse reset components,
 but old handles stay invalid through entity generations and World ownership. Complete Game Object
