@@ -11,12 +11,9 @@ import com.artemis.utils.IntBag;
 import com.badlogic.gdx.Application;
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.Graphics;
-import com.badlogic.gdx.assets.AssetDescriptor;
 import com.badlogic.gdx.assets.AssetLoaderParameters;
 import com.badlogic.gdx.assets.AssetManager;
 import com.badlogic.gdx.assets.loaders.FileHandleResolver;
-import com.badlogic.gdx.assets.loaders.SynchronousAssetLoader;
-import com.badlogic.gdx.assets.loaders.TextureAtlasLoader;
 import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.graphics.GL20;
 import com.badlogic.gdx.graphics.GL30;
@@ -1147,6 +1144,9 @@ public class PixscapeEnginePhysicsLifecycleTest {
 
         projectDir.child("project.json").writeString(
                 projectJson(), false, "UTF-8");
+        for (String tag : new String[]{"a", "b", "c", "d"}) {
+            projectDir.child("atlases").child(tag + ".atlas").writeString("", false);
+        }
         writeScene(scenesDir.child("a.json"), false, false);
         writeScene(scenesDir.child("b.json"), true, false);
         writeScene(scenesDir.child("c.json"), false, true);
@@ -1159,7 +1159,6 @@ public class PixscapeEnginePhysicsLifecycleTest {
             @Override
             public AssetManager create(FileHandleResolver resolver) {
                 CountingAssetManager manager = new CountingAssetManager(resolver);
-                manager.setLoader(TextureAtlas.class, new EmptyAtlasLoader(resolver));
                 createdManager[0] = manager;
                 return manager;
             }
@@ -1569,49 +1568,29 @@ public class PixscapeEnginePhysicsLifecycleTest {
 
     private static final class NoOpAtlasRuntimeService
             extends AtlasRuntimeService {
-        private final TextureAtlas emptyAtlas = new TextureAtlas();
-
         @Override
-        public TextureAtlas getAtlas(String tag) {
-            return emptyAtlas;
+        public float advanceNative(String tag, TextureAtlas.TextureAtlasData colors, TextureAtlas.TextureAtlasData normals,
+                                   games.pixscape.runtime.tiled.profile.RuntimeTilesetProfiles profiles) {
+            return 1f;
         }
 
         @Override
-        public void loadBorrowed(String tag, TextureAtlas atlas) {
+        public boolean hasCatalogue(String tag) {
+            return true;
         }
 
         @Override
-        public TextureArrayBundle rebuildBundle(String tag) {
-            return null;
-        }
-
-        @Override
-        public TextureArrayBundle bundle(String tag) {
-            return null;
-        }
-    }
-
-    private static final class EmptyAtlasLoader extends SynchronousAssetLoader<
-            TextureAtlas, TextureAtlasLoader.TextureAtlasParameter> {
-
-        EmptyAtlasLoader(FileHandleResolver resolver) {
-            super(resolver);
-        }
-
-        @Override
-        public TextureAtlas load(AssetManager manager, String fileName, FileHandle file,
-                                 TextureAtlasLoader.TextureAtlasParameter parameter) {
-            return new TextureAtlas();
-        }
-
-        @Override
-        public Array<AssetDescriptor> getDependencies(String fileName, FileHandle file,
-                                                      TextureAtlasLoader.TextureAtlasParameter parameter) {
+        public TextureArrayBundle getOrBuildBundle(String tag) {
             return null;
         }
     }
 
     private static final class NoOpMetricsBatch implements MetricsBatch {
+        @Override
+        public void abort() {
+            // This fixture never queues GPU work.
+        }
+
         @Override
         public void begin(Matrix4 combined, RenderStats stats) {
         }

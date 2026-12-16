@@ -2,7 +2,8 @@ package games.pixscape.runtime.loading;
 
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.files.FileHandle;
-import com.badlogic.gdx.graphics.g2d.TextureAtlas;
+import com.badlogic.gdx.graphics.g2d.TextureAtlas.TextureAtlasData;
+import games.pixscape.runtime.loading.RuntimeSceneAtlasLoader.Descriptor;
 import com.badlogic.gdx.utils.Array;
 import com.badlogic.gdx.utils.ObjectMap;
 import com.badlogic.gdx.utils.ObjectSet;
@@ -149,9 +150,10 @@ public final class SceneAvailabilityPlan {
         }
         this.scenePath = runtimeProjectDir.child(config.scenesDir)
                 .child(RuntimeFs.withExt(sceneTag, RuntimeFs.EXT_JSON)).path();
-        this.atlasPath = runtimeProjectDir.child(config.atlasesDir)
-                .child(RuntimeFs.withExt(sceneTag, RuntimeFs.EXT_ATLAS)).path();
-        this.normalCandidatePath = runtimeProjectDir.child(config.atlasesDir).child(sceneTag + games.pixscape.runtime.service.NormalMapAtlas.SUFFIX + ".atlas").path();
+        this.atlasPath = RuntimeSceneAtlasLoader.key(runtimeProjectDir.child(config.atlasesDir)
+                .child(RuntimeFs.withExt(sceneTag, RuntimeFs.EXT_ATLAS)).path());
+        this.normalCandidatePath = RuntimeSceneAtlasLoader.key(runtimeProjectDir.child(config.atlasesDir)
+                .child(sceneTag + games.pixscape.runtime.service.NormalMapAtlas.SUFFIX + ".atlas").path());
         this.normalProfiles = profiles;
         this.normalRequirementsChecked = !meta.useNormalMaps;
         this.effectsRoot = runtimeProjectDir.child(config.effectsDir);
@@ -189,9 +191,9 @@ public final class SceneAvailabilityPlan {
         requireActive();
         availability.update();
         expandIfSceneAvailable();
-        if (!normalRequirementsChecked && dependenciesExpanded && availability.isAvailable(atlasPath, TextureAtlas.class)) {
-            if (games.pixscape.runtime.service.NormalMapAtlas.requiresNormals(availability.get(atlasPath, TextureAtlas.class), normalProfiles)) {
-                availability.request(normalCandidatePath, TextureAtlas.class);
+        if (!normalRequirementsChecked && dependenciesExpanded && availability.isAvailable(atlasPath, Descriptor.class)) {
+            if (games.pixscape.runtime.service.NormalMapAtlas.requiresNormals(availability.get(atlasPath, Descriptor.class).data, normalProfiles)) {
+                availability.request(normalCandidatePath, Descriptor.class);
                 normalAtlasPath = normalCandidatePath;
                 normalAtlasRequested = true;
             }
@@ -213,8 +215,8 @@ public final class SceneAvailabilityPlan {
         if (!dependenciesExpanded) return false;
         if (!normalRequirementsChecked) return false;
         if (hudFiles != null && !hudFiles.isComplete()) return false;
-        if (!availability.isAvailable(atlasPath, TextureAtlas.class)) return false;
-        if (normalAtlasPath != null && !availability.isAvailable(normalAtlasPath, TextureAtlas.class)) return false;
+        if (!availability.isAvailable(atlasPath, Descriptor.class)) return false;
+        if (normalAtlasPath != null && !availability.isAvailable(normalAtlasPath, Descriptor.class)) return false;
         for (int i = 0; i < particlePaths.size; i++) {
             if (!availability.isFileAvailable(particlePaths.get(i))) return false;
         }
@@ -231,8 +233,8 @@ public final class SceneAvailabilityPlan {
         if (hudFiles != null) total += hudFiles.fileCount();
         int complete = availability.isFileAvailable(scenePath) ? 1 : 0;
         if (hudFiles != null) complete += hudFiles.completeFileCount();
-        if (dependenciesExpanded && availability.isAvailable(atlasPath, TextureAtlas.class)) complete++;
-        if (dependenciesExpanded && normalAtlasPath != null && availability.isAvailable(normalAtlasPath, TextureAtlas.class))
+        if (dependenciesExpanded && availability.isAvailable(atlasPath, Descriptor.class)) complete++;
+        if (dependenciesExpanded && normalAtlasPath != null && availability.isAvailable(normalAtlasPath, Descriptor.class))
             complete++;
         for (int i = 0; i < particlePaths.size; i++) {
             if (availability.isFileAvailable(particlePaths.get(i))) complete++;
@@ -243,14 +245,14 @@ public final class SceneAvailabilityPlan {
         return (float) complete / (float) total;
     }
 
-    public TextureAtlas atlas() {
+    public TextureAtlasData atlas() {
         if (!isComplete()) throw new IllegalStateException("Scene resources are not available: " + sceneName);
-        return availability.get(atlasPath, TextureAtlas.class);
+        return availability.get(atlasPath, Descriptor.class).data;
     }
 
-    public TextureAtlas normalAtlas() {
+    public TextureAtlasData normalAtlas() {
         if (!isComplete()) throw new IllegalStateException("Scene resources are not available: " + sceneName);
-        return normalAtlasPath == null ? null : availability.get(normalAtlasPath, TextureAtlas.class);
+        return normalAtlasPath == null ? null : availability.get(normalAtlasPath, Descriptor.class).data;
     }
 
     public void release() {
@@ -317,7 +319,7 @@ public final class SceneAvailabilityPlan {
         if (normalAtlasRequested) {
             normalAtlasRequested = false;
             try {
-                availability.release(normalAtlasPath, TextureAtlas.class);
+                availability.release(normalAtlasPath, Descriptor.class);
             } catch (RuntimeException cleanupFailure) {
                 if (failure == null) failure = cleanupFailure;
             }
@@ -325,7 +327,7 @@ public final class SceneAvailabilityPlan {
         if (atlasRequested) {
             atlasRequested = false;
             try {
-                availability.release(atlasPath, TextureAtlas.class);
+                availability.release(atlasPath, Descriptor.class);
             } catch (RuntimeException cleanupFailure) {
                 if (failure == null) failure = cleanupFailure;
             }
@@ -367,7 +369,7 @@ public final class SceneAvailabilityPlan {
             addParticle(it.next());
         }
 
-        availability.request(atlasPath, TextureAtlas.class);
+        availability.request(atlasPath, Descriptor.class);
         atlasRequested = true;
         for (int i = 0; i < particlePaths.size; i++) {
             requestFile(particlePaths.get(i));

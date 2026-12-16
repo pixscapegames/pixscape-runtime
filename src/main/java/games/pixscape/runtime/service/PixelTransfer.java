@@ -7,6 +7,10 @@ final class PixelTransfer {
     private PixelTransfer() {
     }
 
+    static void releaseUpload(Pixmap source) {
+        source.dispose();
+    }
+
     static Pixmap open(FileHandle file) {
         return new Pixmap(file);
     }

@@ -575,3 +575,9 @@ methods and recompile. Old implementations cannot service calls to them.
 ## Native lighting resources
 
 Use one active engine per application. Scene atlases and normal associations are immutable during gameplay. Lighting toggles use resources validated at scene load. Internal normal entries are excluded from `AssetsAPI`. A color reference and its optional normal can have different UVs and layers. Repack scenes with normal maps in Studio, export the project again and recompile consumers with the matching Runtime. Separate normal changes belong to Studio previews only.
+
+## Native world pages
+
+Use `AssetsAPI.region` and the scene drawing API. Use `createPixmap` for a caller-owned CPU copy. Explicit classic atlases, standalone textures and the HUD retain their own ownership. A shared AssetManager leases descriptor metadata separately from any preloaded classic atlas. Keep exported pages accessible throughout the scene.
+
+Expert callers must reacquire derived data after scene changes. Native scenes have no classic atlas or region. `getAtlas` returns null and classic region access throws. Use indexed frame metadata. The scene availability plan, loader and incremental upload steps are internal. Recompile consumers. World arrays are unmanaged. Rebuild and rebind at a safe boundary or reload the scene.

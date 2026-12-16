@@ -31,7 +31,7 @@ public class SceneAvailabilityPlanTest {
     public void disabledNormalsAreNeverAcquiredAndReactivationLoadsThem() throws Exception {
         File root = temp.newFolder("normal-option");
         write(root, "scenes/A.json", "{}");
-        write(root, "atlases/A.atlas", "");
+        write(root, "atlases/A.atlas", "p.png\nsize:1,1\ncolor__a7\nbounds:0,0,1,1\n");
         write(root, "atlases/A.normals.atlas", "");
         RuntimeConfig config = config();
         config.getSceneMeta("A").lightingEnabled = true;
@@ -42,34 +42,19 @@ public class SceneAvailabilityPlanTest {
         profile.normalMapSources.put(7, "normals/7.png");
         profiles.add(profile);
         RecordingAssetManager manager = manager(root);
-        manager.setLoader(TextureAtlas.class, new SynchronousAssetLoader<TextureAtlas, TextureAtlasLoader.TextureAtlasParameter>(manager.getFileHandleResolver()) {
-            public TextureAtlas load(AssetManager m, String name, FileHandle f, TextureAtlasLoader.TextureAtlasParameter p) {
-                TrackingAtlas atlas = new TrackingAtlas();
-                if (!name.contains(".normals")) {
-                    var region = new TextureAtlas.AtlasRegion(new PlanTexture(), 0, 0, 1, 1);
-                    region.name = "color__a7";
-                    atlas.getRegions().add(region);
-                }
-                return atlas;
-            }
-
-            public Array<AssetDescriptor> getDependencies(String n, FileHandle f, TextureAtlasLoader.TextureAtlasParameter p) {
-                return null;
-            }
-        });
         FileAvailabilityService availability = new FileAvailabilityService(manager, false);
         try {
             for (boolean enabled : new boolean[]{false, true, false}) {
                 config.getSceneMeta("A").useNormalMaps = enabled;
-                int before = manager.loadCounts.getOrDefault(path(root, "atlases/A.normals.atlas"), 0);
+                int before = manager.loadCounts.getOrDefault(RuntimeSceneAtlasLoader.key(path(root, "atlases/A.normals.atlas")), 0);
                 SceneAvailabilityPlan plan = new SceneAvailabilityPlan(availability, config, new FileHandle(root), "A", profiles);
                 while (!plan.update()) {
                 }
                 assertNotNull(plan.atlas());
                 assertEquals(enabled, plan.normalAtlas() != null);
-                assertEquals(before + (enabled ? 1 : 0), (int) manager.loadCounts.getOrDefault(path(root, "atlases/A.normals.atlas"), 0));
+                assertEquals(before + (enabled ? 1 : 0), (int) manager.loadCounts.getOrDefault(RuntimeSceneAtlasLoader.key(path(root, "atlases/A.normals.atlas")), 0));
                 plan.release();
-                assertFalse(manager.isLoaded(path(root, "atlases/A.normals.atlas")));
+                assertFalse(manager.isLoaded(RuntimeSceneAtlasLoader.key(path(root, "atlases/A.normals.atlas"))));
             }
             assertEquals("Authored normal references survive disabled sessions", "normals/7.png", profile.normalMapSources.get(7));
         } finally {
@@ -82,7 +67,7 @@ public class SceneAvailabilityPlanTest {
     public void normalAtlasIsAcquiredBeforeReadyAndReleasedWithScene() throws Exception {
         File root = temp.newFolder("normal-atlas");
         write(root, "scenes/A.json", "{}");
-        write(root, "atlases/A.atlas", "");
+        write(root, "atlases/A.atlas", "p.png\nsize:1,1\ncolor__a7\nbounds:0,0,1,1\n");
         write(root, "atlases/A.normals.atlas", "");
         RuntimeConfig config = config();
         config.getSceneMeta("A").lightingEnabled = true;
@@ -93,33 +78,16 @@ public class SceneAvailabilityPlanTest {
         profile.normalMapSources.put(7, "normals/7.png");
         profiles.add(profile);
         RecordingAssetManager manager = manager(root);
-        final Map<String, TrackingAtlas> objects = new LinkedHashMap<>();
-        manager.setLoader(TextureAtlas.class, new SynchronousAssetLoader<TextureAtlas, TextureAtlasLoader.TextureAtlasParameter>(manager.getFileHandleResolver()) {
-            public TextureAtlas load(AssetManager m, String name, FileHandle f, TextureAtlasLoader.TextureAtlasParameter p) {
-                TrackingAtlas a = new TrackingAtlas();
-                if (!name.contains(".normals")) {
-                    var r = new TextureAtlas.AtlasRegion(new PlanTexture(), 0, 0, 1, 1);
-                    r.name = "color__a7";
-                    a.getRegions().add(r);
-                }
-                objects.put(name, a);
-                return a;
-            }
-
-            public Array<AssetDescriptor> getDependencies(String n, FileHandle f, TextureAtlasLoader.TextureAtlasParameter p) {
-                return null;
-            }
-        });
         FileAvailabilityService availability = new FileAvailabilityService(manager, false);
         SceneAvailabilityPlan plan = new SceneAvailabilityPlan(availability, config, new FileHandle(root), "A", profiles);
         while (!plan.update()) {
         }
         assertEquals(1f, plan.progress(), 0f);
         assertNotSame(plan.atlas(), plan.normalAtlas());
-        assertEquals(Integer.valueOf(1), manager.loadCounts.get(path(root, "atlases/A.normals.atlas")));
+        assertEquals(Integer.valueOf(1), manager.loadCounts.get(RuntimeSceneAtlasLoader.key(path(root, "atlases/A.normals.atlas"))));
         plan.release();
-        for (TrackingAtlas a : objects.values()) assertTrue(a.disposed);
-        assertFalse(manager.isLoaded(path(root, "atlases/A.normals.atlas")));
+        assertFalse(manager.isLoaded(plan.atlasPath()));
+        assertFalse(manager.isLoaded(RuntimeSceneAtlasLoader.key(path(root, "atlases/A.normals.atlas"))));
         availability.dispose();
         manager.dispose();
     }
@@ -326,6 +294,9 @@ public class SceneAvailabilityPlanTest {
         TrackingAtlas realizedAtlas = new TrackingAtlas();
         manager.setLoader(TextureAtlas.class,
                 new StubAtlasLoader(manager.getFileHandleResolver(), realizedAtlas));
+        String clientKey = path(root, "atlases/A.atlas");
+        manager.load(clientKey, TextureAtlas.class, new TextureAtlasLoader.TextureAtlasParameter());
+        manager.finishLoading();
         FileAvailabilityService availability = new FileAvailabilityService(manager, false);
         SceneAvailabilityPlan plan = new SceneAvailabilityPlan(
                 availability, config, new FileHandle(root), "A");
@@ -334,10 +305,11 @@ public class SceneAvailabilityPlanTest {
                 // Progressive driver uses the same staged dependency logic as native.
             }
 
-            assertSame(realizedAtlas, plan.atlas());
-            assertEquals(6, manager.loadCounts.size());
+            assertNotNull(plan.atlas());
+            assertSame(realizedAtlas, manager.get(clientKey, TextureAtlas.class));
+            assertEquals(7, manager.loadCounts.size());
             assertEquals(Integer.valueOf(1), manager.loadCounts.get(path(root, "scenes/A.json")));
-            assertEquals(Integer.valueOf(1), manager.loadCounts.get(path(root, "atlases/A.atlas")));
+            assertEquals(Integer.valueOf(1), manager.loadCounts.get(plan.atlasPath()));
             assertEquals(Integer.valueOf(1), manager.loadCounts.get(path(root, "effects/shared.p")));
             assertEquals(Integer.valueOf(1), manager.loadCounts.get(path(root, "effects/onlyA.p")));
             assertEquals(Integer.valueOf(1), manager.loadCounts.get(path(root, "effects/dynamicButDeclaredA.p")));
@@ -353,6 +325,9 @@ public class SceneAvailabilityPlanTest {
             assertEquals(1f, plan.progress(), 0f);
         } finally {
             plan.release();
+            assertFalse(realizedAtlas.disposed);
+            assertEquals(1, manager.getReferenceCount(clientKey));
+            manager.unload(clientKey);
             assertTrue(realizedAtlas.disposed);
             availability.dispose();
             manager.dispose();
@@ -423,7 +398,8 @@ public class SceneAvailabilityPlanTest {
 
         assertFalse(manager.isLoaded(path(root, "scenes/A.json")));
         assertFalse(manager.isLoaded(path(root, "atlases/A.atlas")));
-        assertTrue(atlas.disposed);
+        assertFalse(atlas.disposed);
+        assertFalse(manager.isLoaded(plan.atlasPath()));
         availability.dispose();
         manager.dispose();
     }
@@ -452,7 +428,8 @@ public class SceneAvailabilityPlanTest {
 
         assertFalse(manager.isLoaded(path(root, "scenes/A.json")));
         assertFalse(manager.isLoaded(path(root, "atlases/A.atlas")));
-        assertTrue(atlas.disposed);
+        assertFalse(atlas.disposed);
+        assertFalse(manager.isLoaded(plan.atlasPath()));
         availability.dispose();
         manager.dispose();
     }
@@ -658,23 +635,6 @@ public class SceneAvailabilityPlanTest {
         public void dispose() {
             disposed = true;
             super.dispose();
-        }
-    }
-
-    private static final class PlanTexture extends com.badlogic.gdx.graphics.Texture {
-        PlanTexture() {
-            super();
-        }
-
-        public int getWidth() {
-            return 1;
-        }
-
-        public int getHeight() {
-            return 1;
-        }
-
-        public void dispose() {
         }
     }
 }

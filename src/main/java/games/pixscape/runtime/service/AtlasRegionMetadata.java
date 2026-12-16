@@ -122,7 +122,7 @@ public final class AtlasRegionMetadata {
     /** Stable internal render handle, independent of classic page lookup. CPU-only slots cannot escape. */
     public int textureHandle() {
         page.publication.requireCurrent();
-        if (page.publication.logical) {
+        if (page.publication.logical && !page.publication.uploaded) {
             throw new IllegalStateException("Descriptor page has no classic texture: " + regionName);
         }
         return page.handle;

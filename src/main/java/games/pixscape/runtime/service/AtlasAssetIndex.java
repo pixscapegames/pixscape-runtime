@@ -16,6 +16,7 @@ public final class AtlasAssetIndex implements Disposable {
     static final class Publication {
         final boolean logical;
         boolean current = true;
+        boolean uploaded;
 
         Publication(boolean logical) {
             this.logical = logical;
@@ -34,6 +35,16 @@ public final class AtlasAssetIndex implements Disposable {
     private final ObjectMap<String, AtlasRegionMetadata> exact;
     private final NameKey probe = new NameKey();
     private final Page[] pages;
+    final IntMap<NormalMapBinding> normals = new IntMap<>();
+
+    Page page(int index) {
+        publication.requireCurrent();
+        return pages[index];
+    }
+
+    boolean nativePages() {
+        return publication.logical && publication.uploaded;
+    }
     private final AtlasRegionMetadata[] unindexed;
     private final int buildRegionVisits;
 

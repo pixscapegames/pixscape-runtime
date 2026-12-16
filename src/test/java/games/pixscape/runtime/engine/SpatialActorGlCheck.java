@@ -665,13 +665,12 @@ final class SpatialActorGlCheck {
             assertEquals(0, Float.floatToRawIntBits(queue.drawColor(0, 1)));
             assertEquals(u, queue.drawU(3, 0), 0);
         }
-        var atlas = engine.getAtlasRuntimeService();
-        String tag = engine.getCurrentSceneAtlasTag();
-        atlas.loadBorrowed(tag, atlas.getAtlas(tag));
-        var fresh = engine.api().assets().region(1);
-        assertFalse(image.isCurrent());
+        var previous = image;
+        reset();
+        var fresh = image;
+        assertFalse(previous.isCurrent());
         render.actor(def(), (s, b) -> {
-            assertThrows(IllegalArgumentException.class, () -> b.draw(image, 10, 10));
+            assertThrows(IllegalArgumentException.class, () -> b.draw(previous, 10, 10));
             b.draw(fresh, 42, 3);
         });
         frame();

@@ -115,15 +115,10 @@ final class RegionPixelsGlCheck {
             assertTrue(size > 0);
             String tag = engine.getCurrentSceneAtlasTag();
             var service = engine.getAtlasRuntimeService();
-            var classic = service.resolveBinding(501, tag).firstRegion();
-            Texture texture = classic.getTexture();
-            classic.setTexture(null);
-            try {
-                kept = assets.createPixmap(first);
-            } finally {
-                classic.setTexture(texture);
-            }
-            assertEquals(0x102030ff, kept.getPixel(1, 2));
+            assertNull(service.getAtlas(tag));
+        assertThrows(IllegalStateException.class, () -> service.resolveBinding(501, tag).firstRegion());
+        kept = assets.createPixmap(first);
+        assertEquals(0x102030ff, kept.getPixel(1, 2));
             assertEquals(0, kept.getPixel(0, 0));
             pixel(assets, first, 2, 2, 0x113355ff);
             engine.render(() -> refused(assets, checks));

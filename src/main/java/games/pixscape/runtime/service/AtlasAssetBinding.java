@@ -55,6 +55,7 @@ public final class AtlasAssetBinding {
         return name;
     }
 
+    /** @throws IllegalStateException for native frames, which have no classic page */
     public AtlasRegion firstRegion() {
         return regionAt(0);
     }

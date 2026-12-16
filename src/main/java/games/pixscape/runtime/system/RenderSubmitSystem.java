@@ -18,7 +18,9 @@ import games.pixscape.runtime.render.batch.MultiTextureMeshBatch;
 import games.pixscape.runtime.render.batch.TextureArrayMeshBatch;
 import games.pixscape.runtime.render.batch.performance.RenderStats;
 import games.pixscape.runtime.render.batch.performance.RenderStatsSink;
+import games.pixscape.runtime.render.lighting.LightingSurface;
 import games.pixscape.runtime.service.ShaderRegistry;
+import games.pixscape.runtime.service.AtlasRuntimeService.TextureArrayBundle;
 
 public final class RenderSubmitSystem extends BaseSystem implements ProfiledSystem, AmbientContributionRenderer.MaterialReplay {
     private static final int MAX_REPEAT_DRAWS_PER_SLOT = 1024;
@@ -261,7 +263,33 @@ public final class RenderSubmitSystem extends BaseSystem implements ProfiledSyst
         disposeLightingResources();
     }
 
+    private void checkNativeQueue() {
+        TextureArrayBundle bundle = metricsBatch instanceof TextureArrayMeshBatch
+                ? ((TextureArrayMeshBatch) metricsBatch).getBundle() : null;
+        if (bundle == null || !bundle.nativePages()) {
+            frameQueue.requirePublication(null);
+            return;
+        }
+        frameQueue.requirePublication(bundle.publicationToken());
+        // Move color admission ahead of the first draw, including all multipass replays.
+        for (int i = 0; i < frameQueue.size; i++) {
+            int handle = frameQueue.textureHandle[i];
+            if (handle != 0) {
+                bundle.requireColor(handle);
+            }
+            if (frameQueue.lightingEnabled && useNormalMaps && !forwardEffective) {
+                LightingSurface surface = frameQueue.sourceDomain[i] == FrameRenderQueue.SOURCE_TILED
+                        ? frameQueue.lighting.tiles.get(frameQueue.sourceSlot[i])
+                        : frameQueue.lighting.entities.get(frameQueue.sourceEntity[i]);
+                if (surface != null && surface.normalMap != null) {
+                    bundle.normalLayer(surface.normalMap.textureHandle);
+                }
+            }
+        }
+    }
+
     void render() {
+        checkNativeQueue();
         if (!frameQueue.lightingEnabled) {
             stats.forwardLighting = false;
             direct.begin();
@@ -317,6 +345,10 @@ public final class RenderSubmitSystem extends BaseSystem implements ProfiledSyst
 
     @Override
     public void replayAmbientMaterials(int first, int end) {
+        if (metricsBatch instanceof TextureArrayMeshBatch) {
+            TextureArrayBundle bundle = ((TextureArrayMeshBatch) metricsBatch).getBundle();
+            frameQueue.requirePublication(bundle == null || !bundle.nativePages() ? null : bundle.publicationToken());
+        }
         renderPass(LightCompositionPass.AMBIENT, first, end);
     }
 
@@ -330,7 +362,7 @@ public final class RenderSubmitSystem extends BaseSystem implements ProfiledSyst
         TextureArrayMeshBatch activeTextureArrayBatch = null;
         if (metricsBatch instanceof TextureArrayMeshBatch) {
             TextureArrayMeshBatch taBatch = (TextureArrayMeshBatch) metricsBatch;
-            if (taBatch.getBundle() != null) {
+            if (taBatch.getBundle() != null && !taBatch.getBundle().nativePages()) {
                 activeTextureArrayBatch = taBatch;
             }
         }

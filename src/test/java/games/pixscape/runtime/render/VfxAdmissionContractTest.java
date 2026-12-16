@@ -14,7 +14,7 @@ public class VfxAdmissionContractTest {
     @Test
     public void rejectInvalidResourcesAndReservedPassBeforePublishing() {
         int slot = insert(EXPLICIT, 0);
-        for (int handle : new int[]{-1, 4096}) {
+        for (int handle : new int[]{-1, Integer.MIN_VALUE}) {
             vfx.textureHandle[slot] = handle;
             assertThrows(IllegalArgumentException.class, () -> vfx.admission.append(vfx, out, stats));
         }
@@ -22,6 +22,18 @@ public class VfxAdmissionContractTest {
         vfx.sortKey[slot] = SortKey64.packLocalMaterialFirst(3, 0, 1, 0, 0, 0);
         assertThrows(IllegalArgumentException.class, () -> vfx.admission.append(vfx, out, stats));
         assertEquals(0, out.size);
+    }
+
+    @Test
+    public void acceptsTheFullPositiveHandleDomain() {
+        int slot = insert(EXPLICIT, 0);
+        for (int handle : new int[]{4095, 4096, 65536, 16777217, Integer.MAX_VALUE}) {
+            out.clear();
+            vfx.textureHandle[slot] = handle;
+            vfx.admission.append(vfx, out, stats);
+            assertEquals(1, out.size);
+            assertEquals(handle, vfx.textureHandle[slot]);
+        }
     }
 
     private int insert(VfxAdmission.Priority priority, int rank) {

@@ -173,7 +173,7 @@ public final class PixscapeEngine {
     }
 
     /**
-     * Applies filtering once to the current scene's color atlas pages and its existing texture
+     * Applies filtering once to any explicit classic pages and the current world texture
      * array, if any. Call on the Runtime/GL thread, outside batch submission, after
      * {@link #loadScene(String)} returns or a progressive load reaches {@link SceneLoadPhase#READY}.
      * Normal scene preparation has already published the pages and built the array; this method
@@ -204,7 +204,7 @@ public final class PixscapeEngine {
         }
         String tag = getCurrentSceneAtlasTag();
         TextureAtlas atlas = atlasRuntimeService.getAtlas(tag);
-        if (atlas == null) {
+        if (atlas == null && !atlasRuntimeService.hasCatalogue(tag)) {
             throw new IllegalStateException("No color atlas is published for scene: " + tag);
         }
         AtlasRuntimeService.TextureArrayBundle bundle = atlasRuntimeService.bundle(tag);
@@ -212,10 +212,10 @@ public final class PixscapeEngine {
             throw new IllegalStateException("Atlas filtering requires the Runtime/GL thread with an active GL context.");
         }
 
-        // Use the same region-derived pages as atlas publication and texture-array preparation.
-        Array<Texture> pages = AtlasRuntimeService.getPageTextures(atlas);
-        for (int i = 0; i < pages.size; i++) {
-            pages.get(i).setFilter(minFilter, magFilter);
+        if (atlas != null) {
+            for (Texture page : AtlasRuntimeService.getPageTextures(atlas)) {
+                page.setFilter(minFilter, magFilter);
+            }
         }
         if (bundle != null && bundle.textureArray != null) {
             bundle.textureArray.setFilter(minFilter, magFilter);
@@ -1083,6 +1083,9 @@ public final class PixscapeEngine {
      */
     public void dispose() {
         requireOutsideRender();
+        if (activeSceneLoad != null && !activeSceneLoad.isReady() && !activeSceneLoad.isFailed()) {
+            activeSceneLoad.fail(new IllegalStateException("Scene loading cancelled by engine disposal"));
+        }
         disposeWorldAndRuntime();
         animationRegistry.clear();
         releasePendingSceneAvailability();
@@ -1644,6 +1647,9 @@ public final class PixscapeEngine {
     public PixscapeEngine initEmptyRuntime() {
         requireOutsideRender();
         applyConfiguredLogLevel();
+        if (activeSceneLoad != null && !activeSceneLoad.isReady() && !activeSceneLoad.isFailed()) {
+            activeSceneLoad.fail(new IllegalStateException("Scene loading cancelled by engine disposal"));
+        }
         disposeWorldAndRuntime();
         animationRegistry.clear();
         this.cfg = new RuntimeConfig();
@@ -1811,12 +1817,6 @@ public final class PixscapeEngine {
             case 0:
                 rebuildRuntimeRegistries();
                 rebuildTiledLayersRuntime();
-                RuntimeSceneAtlasLoader.loadSceneAtlas(
-                        cfg,
-                        candidate.sceneName(),
-                        runtimeProjectDir,
-                        atlasRuntimeService,
-                        candidate.atlas(), candidate.normalAtlas());
                 rebindAtlas(candidate.sceneTag());
                 forceFullDirtyAfterLoad();
                 candidate.prepareGameObjects(new GameObjectRuntimeFragmentSpawner(
@@ -1942,6 +1942,7 @@ public final class PixscapeEngine {
                 }
             }
             if (atlasRuntimeService != null && candidate != null) {
+                detachSceneBatch();
                 atlasRuntimeService.unload(candidate.sceneTag());
             }
             retireActiveSceneAvailability();
@@ -1982,9 +1983,17 @@ public final class PixscapeEngine {
         }
     }
 
+    private void detachSceneBatch() {
+        if (metricsBatch != null) {
+            metricsBatch.abort();
+            metricsBatch.setTextureArrayBundle(null);
+        }
+    }
+
     private void retireActiveSceneAvailability() {
         if (activeSceneAvailability == null) return;
         if (atlasRuntimeService != null) {
+            detachSceneBatch();
             atlasRuntimeService.unload(activeSceneAvailability.sceneTag());
         }
         releaseActiveSceneAvailability();
@@ -2100,15 +2109,9 @@ public final class PixscapeEngine {
         if (!atlasRuntimeService.hasCatalogue(sceneTag)) {
             throw new IllegalStateException("No atlas loaded for scene: " + sceneTag);
         }
-        AtlasRuntimeService.TextureArrayBundle previous = atlasRuntimeService.bundle(sceneTag);
-        AtlasRuntimeService.TextureArrayBundle bundle = atlasRuntimeService.rebuildBundle(sceneTag);
-
+        AtlasRuntimeService.TextureArrayBundle bundle = atlasRuntimeService.getOrBuildBundle(sceneTag);
         if (metricsBatch != null) {
             metricsBatch.setTextureArrayBundle(bundle);
-        }
-
-        if (atlasRuntimeService != null && previous != null && previous != bundle) {
-            atlasRuntimeService.deferDispose(previous);
         }
 
         rebuildSceneAssets(sceneTag);
@@ -2500,7 +2503,16 @@ public final class PixscapeEngine {
                         setProgress(0.70f);
                         return;
                     case RUNTIME:
-                        prepareSceneRuntime(candidate, runtimeStep);
+                        if (runtimeStep == 0) {
+                        SceneMetaRuntime meta = cfg.getSceneMeta(candidate.sceneName());
+                        float fraction = atlasRuntimeService.advanceNative(candidate.sceneTag(),
+                                candidate.atlas(), candidate.normalAtlas(), meta.useNormalMaps ? tilesetProfiles : null);
+                        if (fraction < 1f) {
+                            setProgress(0.70f + 0.29f * fraction / RUNTIME_STEP_COUNT);
+                            return;
+                        }
+                    }
+                    prepareSceneRuntime(candidate, runtimeStep);
                         runtimeStep++;
                         setProgress(0.70f + 0.29f
                                 * ((float) runtimeStep / (float) RUNTIME_STEP_COUNT));

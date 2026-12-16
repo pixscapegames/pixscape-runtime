@@ -92,6 +92,63 @@ public class AtlasRuntimeService {
     public AtlasRuntimeService() {
     }
 
+    private NativeArrayUpload pendingUpload;
+
+    /** Engine loading step. Returns one only after the complete world publication is installed. */
+    public float advanceNative(String tag, TextureAtlas.TextureAtlasData colors, TextureAtlas.TextureAtlasData normals,
+                               games.pixscape.runtime.tiled.profile.RuntimeTilesetProfiles profiles) {
+        if (pendingUpload == null) {
+            if (hasCatalogue(tag)) {
+                throw new IllegalStateException("Retire the scene before loading " + tag);
+            }
+            AtlasAssetIndex candidate = AtlasAssetIndexBuilder.fromDescriptor(tag, colors, normals, profiles != null);
+            try {
+                if (profiles != null) {
+                    NormalMapAtlas.validateDeclarations(tag, candidate, profiles);
+                }
+                ObjectSet<String> required = new ObjectSet<>();
+                for (ParticleImageGuard guard : particleGuards) {
+                    guard.collectImageNames(tag, required);
+                }
+                for (String name : required) {
+                    if (candidate.image(name) == null) {
+                        throw new games.pixscape.runtime.particle.MissingParticleAtlasRegionException(name);
+                    }
+                }
+                pendingUpload = new NativeArrayUpload(tag, candidate);
+            } catch (RuntimeException failure) {
+                candidate.dispose();
+                throw failure;
+            }
+        }
+        NativeArrayUpload upload = pendingUpload;
+        if (!upload.tag.equals(tag)) {
+            throw new IllegalStateException("Another atlas is loading: " + upload.tag);
+        }
+        try {
+            if (!upload.advance()) {
+                return upload.progress();
+            }
+            TextureArrayBundle bundle = upload.finish();
+            bundles.put(tag, bundle);
+            replaceIndex(tag, upload.index);
+            publicationRevisions.put(tag, nextPublicationRevision());
+            pendingPublications.remove(tag);
+            pendingUpload = null;
+            upload.dispose();
+            return 1f;
+        } catch (RuntimeException failure) {
+            unload(tag);
+            throw failure;
+        }
+    }
+
+    private void abandonUpload() {
+        pendingUpload.dispose();
+        pendingUpload.index.dispose();
+        pendingUpload = null;
+    }
+
     // ---------------- load/unload ----------------
 
     public void load(String tag, FileHandle atlasFile) {
@@ -109,7 +166,7 @@ public class AtlasRuntimeService {
                 if (normals == null && normalFile.exists()) normals = new NormalMapAtlas(tag, normalFile, atlas);
             }
         } catch (RuntimeException failure) {
-            atlas.dispose();
+            disposeOwned(atlas);
             if (normals != null) normals.dispose();
             throw failure;
         }
@@ -163,7 +220,7 @@ public class AtlasRuntimeService {
             }
         } catch (RuntimeException failure) {
             if (owned && (tag == null || atlas != atlases.get(tag))) {
-                atlas.dispose();
+                disposeOwned(atlas);
             }
             if (normals != null && (tag == null || normals != normalAtlases.get(tag))) {
                 normals.dispose();
@@ -187,7 +244,7 @@ public class AtlasRuntimeService {
         }
 
         if (previousAtlas != null && previousAtlas != atlas && ownedPreviousAtlas) {
-            previousAtlas.dispose();
+            disposeOwned(previousAtlas);
         }
         if (previousNormals != null && previousNormals != normals) previousNormals.dispose();
         if (previousBundle != null) {
@@ -196,13 +253,23 @@ public class AtlasRuntimeService {
         }
     }
 
+    private static void disposeOwned(TextureAtlas atlas) {
+        for (Texture page : atlas.getTextures()) {
+            TextureRegistry.release(page);
+        }
+        atlas.dispose();
+    }
+
     public void unload(String tag) {
+        if (pendingUpload != null && pendingUpload.tag.equals(tag)) {
+            abandonUpload();
+        }
         NormalMapAtlas normals = normalAtlases.remove(tag);
         if (normals != null) normals.dispose();
         replaceIndex(tag, null);
         boolean ownedAtlas = ownedAtlasTags.remove(tag);
         TextureAtlas a = atlases.remove(tag);
-        if (a != null && ownedAtlas) a.dispose();
+        if (a != null && ownedAtlas) disposeOwned(a);
         TextureArrayBundle b = bundles.remove(tag);
         if (b != null) {
             logBundleEvent("dispose", tag, b.textureArray);
@@ -229,6 +296,9 @@ public class AtlasRuntimeService {
     }
 
     public void unloadAll() {
+        if (pendingUpload != null) {
+            abandonUpload();
+        }
         for (AtlasAssetIndex index : indexesByTag.values()) {
             index.dispose();
         }
@@ -236,7 +306,7 @@ public class AtlasRuntimeService {
         normalAtlases.clear();
         // ObjectMap caches its Entries iterator and thus its last borrowed atlas even after clear().
         for (String tag : ownedAtlasTags) {
-            atlases.get(tag).dispose();
+            disposeOwned(atlases.get(tag));
         }
         atlases.clear();
         ownedAtlasTags.clear();
@@ -263,6 +333,7 @@ public class AtlasRuntimeService {
         return binding != null ? binding.metadata() : null;
     }
 
+    /** Returns the borrowed classic atlas, or null for a native scene or an absent tag. */
     public TextureAtlas getAtlas(String tag) {
         return atlases.get(tag);
     }
@@ -273,7 +344,11 @@ public class AtlasRuntimeService {
     public NormalMapBinding resolveNormal(int assetId, String tag) {
         if (assetId <= 0 || tag == null || isBlank(tag)) return null;
         NormalMapAtlas atlas = normalAtlases.get(tag);
-        return atlas == null ? null : atlas.resolve(assetId);
+        if (atlas != null) {
+            return atlas.resolve(assetId);
+        }
+        AtlasAssetIndex index = indexesByTag.get(tag);
+        return index == null ? null : index.normals.get(assetId);
     }
 
     public long normalTextureBytes() {
@@ -314,7 +389,7 @@ public class AtlasRuntimeService {
      * Returns whether at least one successfully published atlas is currently usable.
      */
     public boolean hasPublishedAtlases() {
-        return atlases.size > 0;
+        return indexesByTag.size > 0;
     }
 
     /**
@@ -451,9 +526,29 @@ public class AtlasRuntimeService {
             return layer;
         }
         private AtlasAssetIndex.Publication catalogue;
+        private boolean superseded;
+
+        /** Native queues require immutable mappings even for a direct, unlit pass. */
+        public boolean nativePages() {
+            return catalogue != null && catalogue.logical;
+        }
+
+        public void requireColor(int handle) {
+            int layer = handle2layer.get(handle, -1);
+            if (layer < 0 || layer != publishedLayers.get(handle, -1)) {
+                throw new games.pixscape.runtime.render.lighting.LightingAdmissionException(
+                        "Missing or stale native color mapping for handle " + handle);
+            }
+        }
+
+        void attachNative(AtlasAssetIndex index) {
+            catalogue = index.verifyLayers(handle2layer);
+            catalogue.uploaded = true;
+        }
 
         /** Borrowed immutable mapping. Replacing the GPU snapshot always changes this token. */
         public Object publicationToken() {
+            if (superseded) throw new IllegalStateException("Retired world array");
             if (catalogue != null) {
                 catalogue.requireCurrent();
             }
@@ -596,6 +691,25 @@ public class AtlasRuntimeService {
      */
     public TextureArrayBundle rebuildBundle(String tag) {
         if (tag == null || tag.isEmpty()) return null;
+        AtlasAssetIndex index = indexesByTag.get(tag);
+        if (index != null && index.nativePages()) {
+            NativeArrayUpload upload = new NativeArrayUpload(tag, index);
+            try {
+                while (!upload.advance()) {
+                    // Explicit synchronous reconstruction at a safe boundary.
+                }
+                TextureArrayBundle rebuilt = upload.finish();
+                TextureArrayBundle retired = bundles.put(tag, rebuilt);
+                publicationRevisions.put(tag, nextPublicationRevision());
+                if (retired != null) {
+                    retired.superseded = true;
+                deferDispose(retired);
+                }
+                return rebuilt;
+            } finally {
+                upload.dispose();
+            }
+        }
         TextureAtlas atlas = atlases.get(tag);
         if (atlas == null) {
             throw new IllegalStateException("No atlas for tag: " + tag);
@@ -706,8 +820,8 @@ public class AtlasRuntimeService {
     }
 
     public Array<String> listTags() {
-        Array<String> out = new Array<>(atlases.size);
-        for (ObjectMap.Keys<String> it = atlases.keys(); it.hasNext; ) {
+        Array<String> out = new Array<>(indexesByTag.size);
+        for (ObjectMap.Keys<String> it = indexesByTag.keys(); it.hasNext; ) {
             out.add(it.next());
         }
         out.sort();

@@ -200,7 +200,18 @@ public final class FrameRenderQueue {
         setCapacity(initialCapacity);
     }
 
+    private Object publication;
+
+    /** A replay must use the exact publication of its first submission. */
+    public void requirePublication(Object token) {
+        if (publication != null && publication != token) {
+            throw new IllegalStateException("Frame queue belongs to a retired world atlas");
+        }
+        publication = token;
+    }
+
     public void clear() {
+        publication = null;
         vfxUvs.count = 0;
         vfxColors.clear();
         size = 0;

@@ -156,6 +156,7 @@ public class NativeCatalogueTest {
 
     @Test
     public void malformedCandidatesDoNotConsumeSlots() throws Exception {
+        int initial = TextureRegistry.handleOf(new Image());
         TextureAtlasData data = data(false);
         TextureAtlasData.Page page = data.getPages().first();
         page.width = 0;
@@ -166,7 +167,7 @@ public class NativeCatalogueTest {
         data.getRegions().first().left = 0;
         data.getRegions().first().index = 19;
         assertThrows(IllegalStateException.class, () -> AtlasAssetIndex.fromDescriptor("bad", data));
-        assertEquals(2, TextureRegistry.handleOf(new Image()));
+        assertEquals(initial + 1, TextureRegistry.handleOf(new Image()));
     }
 
     @Test
@@ -370,7 +371,7 @@ public class NativeCatalogueTest {
     }
 
     @Test
-    public void repeatedRetirementReusesOnlyLogicalSlotsAndRejectsOldTokens() {
+    public void repeatedRetirementNeverReusesSlotsAndRejectsOldTokens() {
         TextureAtlasData data = pages(1);
         Image standalone = new Image();
         int pinned = TextureRegistry.handleOf(standalone);
@@ -380,14 +381,14 @@ public class NativeCatalogueTest {
         AtlasRegionMetadata old = null;
         int previous = 0;
         try {
-            for (int i = 0; i < 5000; i++) {
+            for (int i = 0; i < 8192; i++) {
                 AtlasAssetIndex candidate = AtlasAssetIndex.fromDescriptor("scene", data);
                 try {
                     int handle = candidate.pageHandle(candidate.get(1).metadata());
                     assertNotEquals(pinned, handle);
                     assertNotEquals(held, handle);
                     if (old != null) {
-                        assertEquals(previous, handle);
+                        assertTrue(handle > previous);
                         assertFalse(old.isCurrent());
                         assertFalse(candidate.owns(old));
                     }
@@ -408,33 +409,18 @@ public class NativeCatalogueTest {
     }
 
     @Test
-    public void realCapacityFailureIsAtomicForBothInputs() {
+    public void failedPreflightLeavesThePublishedCatalogueIntact() {
         AtlasRuntimeService service = new AtlasRuntimeService();
         Image original = new Image(), next = new Image();
         service.loadBorrowed("scene", atlas(original));
         AtlasRegionMetadata current = service.resolveCached(7, "scene");
         int revision = service.publicationRevision("scene");
-        int remaining = TextureRegistry.MAX_TEXTURE_HANDLE - 2;
-        AtlasAssetIndex full = AtlasAssetIndex.fromDescriptor("full", pages(remaining));
-        try {
-            boolean[] used = new boolean[4096];
-            used[current.textureHandle()] = true;
-            for (int id = 1; id <= remaining; id++) {
-                int handle = full.pageHandle(full.get(id).metadata());
-                assertTrue(handle >= 2 && handle <= 4095);
-                assertFalse(used[handle]);
-                used[handle] = true;
-            }
-            assertThrows(IllegalStateException.class, () -> AtlasAssetIndex.fromDescriptor("overflow", pages(1)));
-            assertThrows(IllegalStateException.class, () -> service.loadBorrowed("scene", atlas(next)));
-            assertThrows(IllegalArgumentException.class, () -> TextureRegistry.reserveHandle(2, next));
-            assertEquals(0, TextureRegistry.findHandle(next));
-            assertTrue(service.isCurrent("scene", current));
-            assertEquals(revision, service.publicationRevision("scene"));
-            assertSame(original, TextureRegistry.getByHandle(current.textureHandle()));
-        } finally {
-            full.dispose();
-        }
+        assertThrows(IllegalStateException.class, () -> TextureRegistry.requireCapacity("overflow", Integer.MAX_VALUE));
+        assertThrows(IllegalArgumentException.class, () -> TextureRegistry.reserveHandle(2, next));
+        assertEquals(0, TextureRegistry.findHandle(next));
+        assertTrue(service.isCurrent("scene", current));
+        assertEquals(revision, service.publicationRevision("scene"));
+        assertSame(original, TextureRegistry.getByHandle(current.textureHandle()));
         service.loadBorrowed("scene", atlas(next));
         assertFalse(current.isCurrent());
         service.unloadAll();

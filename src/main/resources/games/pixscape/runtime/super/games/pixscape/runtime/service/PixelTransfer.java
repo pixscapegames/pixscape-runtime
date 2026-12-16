@@ -11,6 +11,13 @@ final class PixelTransfer {
     private PixelTransfer() {
     }
 
+    static void releaseUpload(Pixmap source) {
+        if (!source.canUseImageElement()) {
+            source.getCanvasElement().setWidth(0);
+        }
+        source.dispose();
+    }
+
     static Pixmap open(FileHandle file) {
         ImageElement image = ((GwtFileHandle) file).preloader.images.get(file.path());
         if (image == null || !loaded(image) || image.getWidth() <= 0 || image.getHeight() <= 0) {

@@ -27,6 +27,8 @@ final class AtlasAssetIndexBuilder {
     private final Array<Source> pages = new Array<>();
     private final IntMap<MutableAssetGroup> groups = new IntMap<>();
     private final Array<MutableAssetGroup> orderedGroups = new Array<>();
+    private final Array<Frame> normals = new Array<>();
+    private final ObjectMap<String, Source> physical = new ObjectMap<>();
     private final Array<Frame> unindexed = new Array<>();
     private int visits;
 
@@ -83,20 +85,47 @@ final class AtlasAssetIndexBuilder {
     }
 
     static AtlasAssetIndex fromDescriptor(String tag, TextureAtlasData data) {
+        return fromDescriptor(tag, data, null, false);
+    }
+
+    static AtlasAssetIndex fromDescriptor(String tag, TextureAtlasData data, TextureAtlasData separate, boolean useNormals) {
         AtlasAssetIndexBuilder builder = new AtlasAssetIndexBuilder(tag, true);
+        builder.readPages(data, false, useNormals);
+        if (useNormals && separate != null) {
+            builder.readPages(separate, true, true);
+        }
+        return builder.finish();
+    }
+
+    private void readPages(TextureAtlasData data, boolean separate, boolean useNormals) {
         if (data == null) {
             throw new IllegalArgumentException("Missing descriptor for atlas '" + tag + "'");
         }
         for (TextureAtlasData.Region r : data.getRegions()) {
-            builder.visits++;
+            visits++;
             TextureAtlasData.Page p = r.page;
             if (p == null) {
                 throw new IllegalStateException("Atlas '" + tag + "' missing page for " + r.name);
             }
-            Source source = builder.sources.get(p);
+            if (p.useMipMaps || (p.format != null && p.format != com.badlogic.gdx.graphics.Pixmap.Format.RGBA8888
+                    && p.format != com.badlogic.gdx.graphics.Pixmap.Format.RGB888)) {
+                throw new IllegalStateException("Unsupported world page format for " + p.name
+                        + " in " + tag + ". Repack and re-export the scene in Studio.");
+            }
+            Source source = sources.get(p);
             if (source == null) {
-                source = builder.addPage(p, null, p.name, p.width, p.height);
-                source.file = p.textureFile;
+                String path = p.textureFile == null ? p.name : p.textureFile.path();
+                source = physical.get(path);
+                if (source == null) {
+                    source = addPage(p, null, p.name, p.width, p.height);
+                    source.file = p.textureFile;
+                    physical.put(path, source);
+                } else {
+                    if (source.width != p.width || source.height != p.height) {
+                        throw new IllegalStateException("Conflicting dimensions for page " + path + " in " + tag);
+                    }
+                    sources.put(p, source);
+                }
             }
             int width = r.rotate ? r.height : r.width;
             int height = r.rotate ? r.width : r.height;
@@ -105,10 +134,16 @@ final class AtlasAssetIndexBuilder {
                 throw new IllegalStateException("Atlas '" + tag + "' invalid bounds for " + r.name
                         + " on " + p.name + " (" + source.width + "x" + source.height + ")");
             }
-            if (NormalMapAtlas.isEmbedded(r.name)) continue;
-            builder.add(new Frame(source, null, r, r.name, r.index));
+            boolean embedded = NormalMapAtlas.isEmbedded(r.name);
+            if (embedded || separate) {
+                if (useNormals) {
+                    String name = embedded ? "normal__a" + r.name.substring(NormalMapAtlas.PREFIX.length()) : r.name;
+                    normals.add(new Frame(source, null, r, name, r.index));
+                }
+            } else {
+                add(new Frame(source, null, r, r.name, r.index));
+            }
         }
-        return builder.finish();
     }
 
     private Source addPage(Object key, Texture texture, String path, float width, float height) {
@@ -153,7 +188,7 @@ final class AtlasAssetIndexBuilder {
             }
         }
         TextureRegistry.requireCapacity(tag, required);
-        // Keep the old first-frame registration order for material-first keys.
+        // Preserve first-frame registration order for classic consumers.
         if (!publication.logical) {
             for (MutableAssetGroup group : orderedGroups) {
                 TextureRegistry.handleOf(group.regions.first().source.texture);
@@ -196,6 +231,23 @@ final class AtlasAssetIndexBuilder {
                 }
             }
             AtlasAssetIndex index = new AtlasAssetIndex(publication, published, extras, ordered, exact, visits);
+            for (Frame frame : normals) {
+                int marker = frame.name == null ? -1 : frame.name.lastIndexOf(ASSET_MARKER);
+                if (marker < 0) {
+                    throw new IllegalArgumentException("Invalid normal identity " + frame.name + " in " + tag);
+                }
+                int id = parseAssetId(tag, frame.name, marker);
+                AtlasAssetBinding binding = index.get(id);
+                if (binding == null || index.normals.containsKey(id)) {
+                    throw new IllegalArgumentException("Orphan or duplicate normal for asset " + id + " in " + tag);
+                }
+                AtlasRegionMetadata color = binding.metadata();
+                AtlasRegionMetadata normal = frame.snapshot(0);
+                if (color.originalWidth != normal.originalWidth || color.originalHeight != normal.originalHeight) {
+                    throw new IllegalArgumentException("Normal/color original dimensions differ for asset " + id + " in " + tag);
+                }
+                index.normals.put(id, NormalMapBinding.nativeFrame(color, normal));
+            }
             complete = true;
             return index;
         } finally {

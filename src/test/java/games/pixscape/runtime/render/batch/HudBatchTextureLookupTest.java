@@ -59,6 +59,10 @@ public class HudBatchTextureLookupTest {
 
     @Test
     public void unregisteredTextureFailsWithoutRegisteringIt() {
+        Texture marker = texture();
+        int next = TextureRegistry.handleOf(marker) + 1;
+        TextureRegistry.release(marker);
+        marker.dispose();
         Texture texture = texture();
         IntIntMap mapping = new IntIntMap();
         try {
@@ -73,7 +77,8 @@ public class HudBatchTextureLookupTest {
             Assert.assertEquals(TextureRegistry.INVALID_HANDLE,
                     TextureRegistry.findHandle(texture));
             Assert.assertEquals(0, mapping.size);
-            Assert.assertEquals(2, TextureRegistry.handleOf(texture));
+            Assert.assertEquals(next, TextureRegistry.handleOf(texture));
+            TextureRegistry.release(texture);
         } finally {
             texture.dispose();
         }

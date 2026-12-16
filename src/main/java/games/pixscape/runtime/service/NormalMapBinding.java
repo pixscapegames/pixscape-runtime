@@ -33,27 +33,41 @@ public final class NormalMapBinding {
     }
 
     private NormalMapBinding(float cw, float ch, float offsetX, float offsetY, AtlasRegion normal) {
-        textureHandle = TextureRegistry.handleOf(normal.getTexture());
+        this(cw, ch, offsetX, offsetY, TextureRegistry.handleOf(normal.getTexture()), normal.offsetX, normal.offsetY,
+                normal.getRegionWidth(), normal.getRegionHeight(), normal.rotate,
+                normal.getU(), normal.getV(), normal.getU2(), normal.getV2());
+    }
+
+    static NormalMapBinding nativeFrame(AtlasRegionMetadata color, AtlasRegionMetadata normal) {
+        return new NormalMapBinding(color.rotate ? color.pixelHeight() : color.pixelWidth(),
+                color.rotate ? color.pixelWidth() : color.pixelHeight(), color.offsetX, color.offsetY,
+                normal.page.handle, normal.offsetX, normal.offsetY, normal.pixelWidth(), normal.pixelHeight(),
+                normal.rotate, normal.u1(), normal.v1(), normal.u2(), normal.v2());
+    }
+
+    private NormalMapBinding(float cw, float ch, float offsetX, float offsetY, int handle, float nx, float ny,
+                             int width, int height, boolean rotated, float u, float v, float u2, float v2) {
+        textureHandle = handle;
         colorWidth = cw;
         colorHeight = ch;
-        float nw = normal.rotate ? normal.getRegionHeight() : normal.getRegionWidth();
-        float nh = normal.rotate ? normal.getRegionWidth() : normal.getRegionHeight();
-        float x = (offsetX - normal.offsetX) / nw;
-        float y = (offsetY - normal.offsetY) / nh;
+        float nw = rotated ? height : width;
+        float nh = rotated ? width : height;
+        float x = (offsetX - nx) / nw;
+        float y = (offsetY - ny) / nh;
         float sx = cw / nw, sy = ch / nh;
-        float du = normal.getU2() - normal.getU(), dv = normal.getV2() - normal.getV();
-        if (normal.rotate) {
-            u0 = normal.getU() + y * du;
+        float du = u2 - u, dv = v2 - v;
+        if (rotated) {
+            u0 = u + y * du;
             ux = 0;
             uy = sy * du;
-            v0 = normal.getV() + x * dv;
+            v0 = v + x * dv;
             vx = sx * dv;
             vy = 0;
         } else {
-            u0 = normal.getU() + x * du;
+            u0 = u + x * du;
             ux = sx * du;
             uy = 0;
-            v0 = normal.getV2() - y * dv;
+            v0 = v2 - y * dv;
             vx = 0;
             vy = -sy * dv;
         }

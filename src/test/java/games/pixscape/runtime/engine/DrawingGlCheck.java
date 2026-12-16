@@ -54,6 +54,7 @@ public final class DrawingGlCheck extends ApplicationAdapter {
             new SpatialActorGlCheck().verify();
             new RegionPixelsGlCheck().verify();
             new ParticleCopiesGlCheck().verify();
+            NativeUploadGlCheck.verify();
         } catch (Throwable problem) {
             failure = problem;
         } finally {
@@ -242,8 +243,9 @@ public final class DrawingGlCheck extends ApplicationAdapter {
     private void screenLifetime(PixscapeEngine engine, RenderAPI api, AssetRegionRef image) throws Exception {
         java.lang.reflect.Field pass = api.getClass().getDeclaredField("screen");
         pass.setAccessible(true);
-        com.badlogic.gdx.graphics.Texture texture = engine.getAtlasRuntimeService()
-                .resolveBinding(image.assetId(), engine.getCurrentSceneAtlasTag()).regionAt(image.frameIndex()).getTexture();
+        com.badlogic.gdx.graphics.TextureArray texture = engine.getAtlasRuntimeService()
+                .bundle(engine.getCurrentSceneAtlasTag()).textureArray;
+        Assert.assertNull(engine.getAtlasRuntimeService().getAtlas(engine.getCurrentSceneAtlasTag()));
         int handle = texture.getTextureObjectHandle();
         Object batch = engine.getMetricsBatch();
         Disposable world = api.world(0, b -> b.draw(image, 0, 0, 1, 1));

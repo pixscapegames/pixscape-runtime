@@ -109,11 +109,14 @@ public final class NormalMapAtlas {
     /**
      * Cold dependency discovery from declared IDs present in the acquired color atlas.
      */
-    public static boolean requiresNormals(TextureAtlas colors, games.pixscape.runtime.tiled.profile.RuntimeTilesetProfiles profiles) {
+    public static boolean requiresNormals(TextureAtlas.TextureAtlasData colors, games.pixscape.runtime.tiled.profile.RuntimeTilesetProfiles profiles) {
         if (profiles.size() == 0) return false;
-        for (TextureAtlas.AtlasRegion region : colors.getRegions())
-            if (isEmbedded(region.name)) return false;
-        for (TextureAtlas.AtlasRegion region : colors.getRegions()) {
+        for (TextureAtlas.TextureAtlasData.Region region : colors.getRegions()) {
+            if (isEmbedded(region.name)) {
+                return false;
+            }
+        }
+        for (TextureAtlas.TextureAtlasData.Region region : colors.getRegions()) {
             if (region.name == null) continue;
             int marker = region.name.lastIndexOf("__a");
             if (marker >= 0 && profiles.normalMapSourceForTileAsset(Integer.parseInt(region.name.substring(marker + 3))) != null)
@@ -122,8 +125,8 @@ public final class NormalMapAtlas {
         return false;
     }
 
-    public static void validateDeclarations(String tag, TextureAtlas colors, NormalMapAtlas normals,
-                                            games.pixscape.runtime.tiled.profile.RuntimeTilesetProfiles profiles, FileHandle project) {
+    static void validateDeclarations(String tag, AtlasAssetIndex index,
+                                            games.pixscape.runtime.tiled.profile.RuntimeTilesetProfiles profiles) {
         boolean declared = false;
         for (games.pixscape.runtime.tiled.profile.RuntimeTilesetProfile profile : profiles.profiles())
             if (profile.normalMapSources.size > 0) {
@@ -131,10 +134,9 @@ public final class NormalMapAtlas {
                 break;
             }
         if (!declared) return;
-        AtlasAssetIndex index = AtlasAssetIndexBuilder.build(tag, colors);
         for (games.pixscape.runtime.tiled.profile.RuntimeTilesetProfile profile : profiles.profiles())
             for (IntMap.Entry<String> entry : profile.normalMapSources)
-                if (index.get(entry.key) != null && (normals == null || normals.resolve(entry.key) == null))
+                if (index.get(entry.key) != null && !index.normals.containsKey(entry.key))
                     throw new IllegalArgumentException("Declared normal resource is unavailable: asset " + entry.key + " in scene " + tag + ". Repack and re-export the scene in Studio.");
     }
 

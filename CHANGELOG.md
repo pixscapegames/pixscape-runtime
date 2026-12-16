@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+* Stream native world pages directly into one texture array. Use equal page sizes and allow one layer for white. Keep exports accessible for pixel copies and reconstruction. Explicit classic atlases remain independent.
+* Remove the 4,095 handle ceiling. Scene handles are monotonic and expire on retirement. Recompile expert integrations and use frame metadata for native scenes.
+
 * Forward and multipass lighting sample normal maps from the world array. Repack and re-export scenes with normal maps in the matching Studio. Recompile consumers. Lighting activation uses the scene publication prepared before READY.
 * Tiled chunks store one-based positions in 16 bits up to 65,535 cells and use 32 bits for larger chunks.
 

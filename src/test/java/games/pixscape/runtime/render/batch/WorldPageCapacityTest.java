@@ -12,6 +12,6 @@ public class WorldPageCapacityTest {
         caps.validateTextureArray(2048, 2048, 3);
         assertThrows(IllegalStateException.class, () -> caps.validateTextureArray(2048, 2048, 4));
         assertThrows(IllegalStateException.class,
-                () -> TextureRegistry.requireCapacity("world", TextureRegistry.MAX_TEXTURE_HANDLE + 1));
+                () -> TextureRegistry.requireCapacity("world", Integer.MAX_VALUE));
     }
 }
