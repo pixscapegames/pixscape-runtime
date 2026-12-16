@@ -148,7 +148,7 @@ public final class RenderBuildDrawListSystem extends BaseSystem implements Profi
                     ensureRootCapacity(entityId);
                     rootsWithRenderWork[entityId] = true;
                 } else {
-                    composition.capture(RenderSourceDomain.SOURCE_ECS, slot, ecsState.layerIndex[slot], ecsState.sortKey[slot]);
+                    composition.captureLocal(RenderSourceDomain.SOURCE_ECS, slot, ecsState.layerIndex[slot], ecsState.sortKey[slot]);
                 }
                 if (!grouped || ecsState.drawings.drawsNative(entityId, ecsState.visible[slot])) {
                     stats.ecsEmittedRenderSlots++;
@@ -176,11 +176,11 @@ public final class RenderBuildDrawListSystem extends BaseSystem implements Profi
                 extractedQuads += tiledState.visibleTileLayerRefCount(group);
                 continue;
             }
-            composition.capture(
+            composition.captureLocal(
                     RenderSourceDomain.SOURCE_TILED,
                     group,
                     tiledState.visibleTileLayerLayerIndex(group),
-                    tiledState.visibleTileLayerCompositionKey(group)
+                    tiledState.visibleTileLayerLocalKey(group)
             );
             extractedQuads += tiledState.visibleTileLayerRefCount(group);
         }
@@ -190,7 +190,7 @@ public final class RenderBuildDrawListSystem extends BaseSystem implements Profi
             if (grouped) {
                 for (int i = 0; i < drawList.size; i++) {
                     int slot = drawList.get(i);
-                    composition.capture(RenderSourceDomain.SOURCE_VFX, slot, vfxState.layerIndex[slot], vfxState.sortKey[slot]);
+                    composition.captureLocal(RenderSourceDomain.SOURCE_VFX, slot, vfxState.layerIndex[slot], vfxState.sortKey[slot]);
                 }
                 drawList.clearEntries();
             } else {
@@ -350,9 +350,9 @@ public final class RenderBuildDrawListSystem extends BaseSystem implements Profi
                 continue;
             }
             long key = SortKey64.packLocalOrdered(
-                    BlendMode.PASS_ORDERED, 0, 0, 0,
+                    BlendMode.PASS_ORDERED, 0, 0,
                     index.layerIndex, index.zIndex, identity.stableId);
-            composition.capture(RenderSourceDomain.SOURCE_GAME_OBJECT, rootEntityId, index.layerIndex, key);
+            composition.captureLocal(RenderSourceDomain.SOURCE_GAME_OBJECT, rootEntityId, index.layerIndex, key);
         }
     }
 

@@ -1,5 +1,6 @@
 package games.pixscape.runtime.system;
 
+import games.pixscape.runtime.service.TextureRegistry;
 import com.artemis.Aspect;
 import com.artemis.BaseSystem;
 import com.artemis.ComponentMapper;
@@ -377,10 +378,10 @@ public final class RenderSpriteSyncSystem extends BaseSystem implements Profiled
                 state.runtimeOrder[renderSlot] = e;
 
                 if (orderDirty || matDirty) {
+                    TextureRegistry.checkHandleRange(state.textureHandle[renderSlot]);
                     state.sortKey[renderSlot] = SortKey64.packLocalForBlend(
                             state.shader[renderSlot],
                             state.blend[renderSlot],
-                            state.textureHandle[renderSlot],
                             layerIndex,
                             z,
                             state.runtimeOrder[renderSlot]

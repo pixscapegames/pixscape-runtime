@@ -11,9 +11,21 @@ public class VfxAdmissionContractTest {
     private final RenderCompositionList out = new DrawList(1).composition();
     private final RenderStats stats = new RenderStats();
 
+    @Test
+    public void rejectInvalidResourcesAndReservedPassBeforePublishing() {
+        int slot = insert(EXPLICIT, 0);
+        for (int handle : new int[]{-1, 4096}) {
+            vfx.textureHandle[slot] = handle;
+            assertThrows(IllegalArgumentException.class, () -> vfx.admission.append(vfx, out, stats));
+        }
+        vfx.textureHandle[slot] = 1;
+        vfx.sortKey[slot] = SortKey64.packLocalMaterialFirst(3, 0, 1, 0, 0, 0);
+        assertThrows(IllegalArgumentException.class, () -> vfx.admission.append(vfx, out, stats));
+        assertEquals(0, out.size);
+    }
+
     private int insert(VfxAdmission.Priority priority, int rank) {
-        long local = SortKey64.packLocalForBlend(0, 1, 1, 0, 0, rank);
-        return vfx.addParticleQuad(1, 0, 1, 0, 0, 0, 0, local,
+        return vfx.addParticleQuad(1, 0, 1, 0, 0, 0, 0, rank,
                 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 1, 1, 1, (byte) 0, -1, priority);
     }
 
@@ -28,9 +40,9 @@ public class VfxAdmissionContractTest {
             insert(EXPLICIT, 65537);
             assertEquals(3, vfx.admission.append(vfx, out, stats));
             assertEquals(4, stats.vfxProposed);
-            assertEquals(mode == EXPLICIT ? 0 : 1, SortKey64.localRank(out.sortKey[0]));
-            assertEquals(1, SortKey64.localRank(out.sortKey[1]));
-            assertEquals(65537, SortKey64.localRank(out.sortKey[2]));
+            assertEquals(mode == EXPLICIT ? 0 : 1, SortKey64.rankOfComposition(out.compositionKey[0]));
+            assertEquals(1, SortKey64.rankOfComposition(out.compositionKey[1]));
+            assertEquals(65537, SortKey64.rankOfComposition(out.compositionKey[2]));
         }
     }
 
@@ -41,7 +53,7 @@ public class VfxAdmissionContractTest {
         }
         insert(AUTOMATIC, 0);
         vfx.admission.append(vfx, out, stats);
-        assertEquals(1048575, SortKey64.localRank(out.sortKey[0]));
+        assertEquals(1048575, SortKey64.rankOfComposition(out.compositionKey[0]));
         assertEquals(1, vfx.getCapacity());
         out.clear();
         insert(AUTOMATIC, 0);
@@ -50,7 +62,7 @@ public class VfxAdmissionContractTest {
         out.clear();
         insert(EXPLICIT, 1048575);
         assertEquals(1, vfx.admission.append(vfx, out, stats));
-        assertEquals(1048575, SortKey64.localRank(out.sortKey[0]));
+        assertEquals(1048575, SortKey64.rankOfComposition(out.compositionKey[0]));
     }
 
     @Test
@@ -63,7 +75,7 @@ public class VfxAdmissionContractTest {
         assertEquals(0, insert(AUTOMATIC, 0));
         vfx.admission.append(vfx, out, stats);
         assertEquals(1, stats.vfxProposed);
-        assertEquals(0, SortKey64.localRank(out.sortKey[0]));
+        assertEquals(0, SortKey64.rankOfComposition(out.compositionKey[0]));
     }
 
     @Test
@@ -80,7 +92,7 @@ public class VfxAdmissionContractTest {
         assertEquals(4, stats.vfxRejectedHandle);
         assertEquals(2, stats.vfxOverflow);
         assertEquals(4, out.sourceIndex[0]);
-        assertEquals(16387, SortKey64.localRank(out.sortKey[16383]));
+        assertEquals(16387, SortKey64.rankOfComposition(out.compositionKey[16383]));
         vfx.shader[0] = 128;
         assertThrows(IllegalArgumentException.class, () -> vfx.admission.append(vfx, out, stats));
     }

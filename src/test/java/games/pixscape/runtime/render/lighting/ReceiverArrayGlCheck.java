@@ -142,8 +142,10 @@ public final class ReceiverArrayGlCheck extends ApplicationAdapter {
     }
 
     private void check(int count, PrintWriter log) throws Exception {
+        Array<Texture> published = new Array<>(pages);
+        published.addAll(normals);
         AtlasRuntimeService.TextureArrayBundle bundle =
-                AtlasRuntimeService.buildTextureArrayFromTextures(pages, 16, 16, GLCaps.detect());
+                AtlasRuntimeService.buildTextureArrayFromTextures(published, 16, 16, GLCaps.detect());
         try {
             for (int i = 0; i < count; i++) {
                 colors[i] = TextureRegistry.handleOf(pages.get(i));
@@ -299,10 +301,10 @@ public final class ReceiverArrayGlCheck extends ApplicationAdapter {
                 Assert.assertEquals(key, 0, pageBinds);
                 Assert.assertTrue(key, arrayBinds >= 2);
                 Assert.assertEquals(key, 0, allocations);
-                if (name.equals("capacity") || parameters || mapped) {
+                if (name.equals("capacity") || parameters) {
                     Assert.assertEquals(key, 2, stats.receiverDraws);
                 }
-                if (name.equals("legacy")) {
+                if (mapped || name.equals("legacy")) {
                     Assert.assertEquals(1, stats.receiverDraws);
                 }
                 if (name.equals("ambient")) {

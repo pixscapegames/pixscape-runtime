@@ -178,7 +178,7 @@ final class RepresentationGlCheck {
         engine.render();
         Assert.assertEquals(1, queue.size);
         Assert.assertEquals(3, queue.sourceDomain[0]);
-        Assert.assertEquals(1, SortKey64.localRank(queue.sortKey[0]));
+        Assert.assertEquals(1, SortKey64.rankOfLocal(queue.sortKey[0]));
         Assert.assertEquals(4, engine.getRenderStats().vfxProposed);
         Assert.assertEquals(2, engine.getRenderStats().vfxOverflow);
         Assert.assertEquals(1, engine.getRenderStats().vfxRejectedCamera);

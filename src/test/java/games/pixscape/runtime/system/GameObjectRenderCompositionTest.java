@@ -30,7 +30,7 @@ public class GameObjectRenderCompositionTest {
                 int originalRef = f.tiledMap(firstLayer, 0, 0, 20L)[0];
                 int otherLayerRef = f.tiledMap(secondLayer, 0, 1, 30L)[0];
                 int addedRef = f.tiledState.registerRef();
-                f.tiledState.setRenderDataForRef(addedRef, 3, 0, BlendMode.ALPHA.id,
+                f.tiledState.setLocalRenderDataForRef(addedRef, 3, 0, BlendMode.ALPHA.id,
                         0, 0, 0, 10L, 0, 0, 1, 0, 1, 1, 0, 1,
                         0, 0, 1, 1, 1, 1, RenderRepeatFlags.NONE);
                 int start = f.tiledState.getVisibleRefCount();
@@ -513,14 +513,13 @@ public class GameObjectRenderCompositionTest {
             ecsState.blend[slot] = BlendMode.ALPHA.id;
             ecsState.textureHandle[slot] = tie;
             ecsState.sortKey[slot] = SortKey64.packLocalOrdered(
-                    BlendMode.PASS_ORDERED, 0, 0, 0, layer, z, tie);
+                    BlendMode.PASS_ORDERED, 0, 0, layer, z, tie);
             return slot;
         }
 
         int vfx(int layer, int z) {
             return vfxState.addParticleQuad(1, 0, BlendMode.ALPHA.id, layer, z,
-                    0, 0, SortKey64.packLocalOrdered(BlendMode.PASS_ORDERED, 0, 0, 0,
-                            layer, z, 1),
+                    0, 0, 1,
                     0, 0, 1, 0, 1, 1, 0, 1,
                     0, 0, 1, 1, 1, RenderRepeatFlags.NONE, 0, games.pixscape.runtime.render.VfxAdmission.Priority.EXPLICIT);
         }
@@ -531,15 +530,15 @@ public class GameObjectRenderCompositionTest {
             for (int i = 0; i < refs.length; i++) {
                 int ref = tiledState.registerRef();
                 refs[i] = ref;
-                tiledState.setRenderDataForRef(ref, i + 1, 0, BlendMode.ALPHA.id,
+                tiledState.setLocalRenderDataForRef(ref, i + 1, 0, BlendMode.ALPHA.id,
                         0, 0, 0, internalKeys[i],
                         0, 0, 1, 0, 1, 1, 0, 1,
                         0, 0, 1, 1, 1, 1, RenderRepeatFlags.NONE);
                 tiledState.addVisibleRef(ref);
             }
-            long key = SortKey64.packLocalOrdered(BlendMode.PASS_ORDERED, 0, 0, 0,
+            long key = SortKey64.packLocalOrdered(BlendMode.PASS_ORDERED, 0, 0,
                     layer, z, entityId);
-            tiledState.addVisibleTileLayer(entityId, layer, z, key, start, refs.length);
+            tiledState.addLocalTileLayer(entityId, layer, z, key, start, refs.length);
             return refs;
         }
 

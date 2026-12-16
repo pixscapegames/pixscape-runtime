@@ -1,5 +1,6 @@
 package games.pixscape.runtime.system;
 
+import games.pixscape.runtime.service.TextureRegistry;
 import com.artemis.Aspect;
 import com.artemis.ComponentMapper;
 import com.artemis.annotations.All;
@@ -389,19 +390,18 @@ public final class RenderTiledSyncSystem extends IteratingSystem implements Prof
         if (visibleRefCount > 0) {
             // Texture handle zero is an explicit sentinel: tile materials are internal to the
             // group and must not participate in global composition ordering.
-            long compositionKey = SortKey64.packLocalForBlend(
+            long localKey = SortKey64.packLocalForBlend(
                     defaultShaderIdx,
                     BlendMode.ALPHA.id,
-                    0,
                     index.layerIndex,
                     index.zIndex,
                     e
             );
-            tiledState.addPreparedVisibleTileLayer(
+            tiledState.addPreparedLocalTileLayer(
                     e,
                     index.layerIndex,
                     index.zIndex,
-                    compositionKey,
+                    localKey,
                     visibleRefStart,
                     visibleRefCount,
                     currentRenderOrder
@@ -1013,11 +1013,9 @@ public final class RenderTiledSyncSystem extends IteratingSystem implements Prof
             int rank = currentTileOrder.rank(gx, gy);
             if (rank < 0) throw missingRequiredRank(map, gx, gy, assetId, layerIndex,
                     "missing-during-slot-write");
-            sortKey = SortKey64.packLocalForBlendOrder30(defaultShaderIdx, BlendMode.ALPHA.id,
-                    metadata.textureHandle(), layerIndex, rank);
+            sortKey = SortKey64.packLocalForBlendOrder30(defaultShaderIdx, BlendMode.ALPHA.id, layerIndex, rank);
         } else {
-            sortKey = SortKey64.packLocalForBlend(defaultShaderIdx, BlendMode.ALPHA.id,
-                    metadata.textureHandle(), layerIndex, z, tie);
+            sortKey = SortKey64.packLocalForBlend(defaultShaderIdx, BlendMode.ALPHA.id, layerIndex, z, tie);
         }
 
         // Admission must complete before publishing any quad, binding or renderable flag.
@@ -1031,7 +1029,7 @@ public final class RenderTiledSyncSystem extends IteratingSystem implements Prof
                 || tiledState.sortKey[tiledRenderRef] != sortKey) {
             currentRenderOrder.invalidate();
         }
-        tiledState.setRenderDataForRef(
+        tiledState.setLocalRenderDataForRef(
                 tiledRenderRef,
                 metadata.textureHandle(),
                 defaultShaderIdx,
@@ -1116,8 +1114,9 @@ public final class RenderTiledSyncSystem extends IteratingSystem implements Prof
                     throw missingRequiredRank(map, gx, gy, chunk.assetIds[local], layerIndex,
                             "missing-during-key-refresh");
                 }
+                TextureRegistry.checkHandleRange(tiledState.textureHandle[ref]);
                 long key = SortKey64.packLocalForBlendOrder30(
-                        tiledState.shader[ref], tiledState.blend[ref], tiledState.textureHandle[ref],
+                        tiledState.shader[ref], tiledState.blend[ref],
                         layerIndex, rank);
                 if (key != tiledState.sortKey[ref] || layerIndex != tiledState.layerIndex[ref]) {
                     currentRenderOrder.invalidate();

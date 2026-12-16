@@ -1897,7 +1897,7 @@ public class SpatialRenderOrderSystemTest {
         }
 
         private void addSingleRefMapGroup(int tiledRenderRef, int layerIndex) {
-            tiledState.addVisibleTileLayer(
+            tiledState.addLocalTileLayer(
                     tiledRenderRef,
                     layerIndex,
                     0,
@@ -1936,7 +1936,7 @@ public class SpatialRenderOrderSystemTest {
         }
 
         void writeTiledRenderData(int tiledRenderRef, int sourceSlot) {
-            tiledState.setRenderDataForRef(
+            tiledState.setLocalRenderDataForRef(
                     tiledRenderRef,
                     state.textureHandle[sourceSlot],
                     state.shader[sourceSlot],
@@ -2002,7 +2002,6 @@ public class SpatialRenderOrderSystemTest {
             ecsState.sortKey[renderSlot] = SortKey64.packLocalForBlend(
                     ecsState.shader[renderSlot],
                     ecsState.blend[renderSlot],
-                    ecsState.textureHandle[renderSlot],
                     layerIndex,
                     z,
                     runtimeOrder
@@ -2016,7 +2015,6 @@ public class SpatialRenderOrderSystemTest {
             state.sortKey[slot] = SortKey64.packLocalForBlend(
                     state.shader[slot],
                     state.blend[slot],
-                    state.textureHandle[slot],
                     layerIndex,
                     z,
                     runtimeOrder
@@ -2030,7 +2028,6 @@ public class SpatialRenderOrderSystemTest {
                 ecsState.sortKey[slot] = SortKey64.packLocalForBlend(
                         ecsState.shader[slot],
                         ecsState.blend[slot],
-                        ecsState.textureHandle[slot],
                         layerIndex,
                         z,
                         runtimeOrder

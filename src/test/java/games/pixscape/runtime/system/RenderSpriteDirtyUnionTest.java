@@ -119,7 +119,7 @@ public class RenderSpriteDirtyUnionTest {
         Assert.assertEquals(3, state.layerIndex[s]);
         Assert.assertEquals(17, state.z[s]);
         Assert.assertEquals(a, state.runtimeOrder[s]);
-        Assert.assertEquals(SortKey64.packLocalForBlend(3, BlendMode.ALPHA.id, 42, 3, 17, a), state.sortKey[s]);
+        Assert.assertEquals(SortKey64.packLocalForBlend(3, BlendMode.ALPHA.id, 3, 17, a), state.sortKey[s]);
         Assert.assertEquals(ALL, dirty.coarseBits(a));
         assertTicketsMatch(a);
     }

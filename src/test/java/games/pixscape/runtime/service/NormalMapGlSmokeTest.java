@@ -59,7 +59,7 @@ public class NormalMapGlSmokeTest {
                     TextureRegistry.clear();
                     Gdx.gl.glClearColor(0, 0, 0, 0);
                     verifyVisualFlipContentAndSpatialPublication();
-                    cp = new Pixmap(1, 1, Pixmap.Format.RGBA8888);
+                    cp = new Pixmap(2, 2, Pixmap.Format.RGBA8888);
                     cp.setColor(Color.WHITE);
                     cp.fill();
                     color = new Texture(cp);
@@ -70,17 +70,21 @@ public class NormalMapGlSmokeTest {
                     np.drawPixel(3, 0, 0xda80daff);
                     np.drawPixel(4, 0, 0x008080ff);
                     np.drawPixel(5, 0, 0x800080ff);
-                    Texture normal = new Texture(np);
-                    np.dispose();
                     TextureAtlas ca = new TextureAtlas(), na = new TextureAtlas();
                     for (int i = 0; i < 6; i++) {
-                        TextureAtlas.AtlasRegion c = ca.addRegion("color__a" + (i + 1), color, 0, 0, 1, 1);
-                        c.originalWidth = c.originalHeight = 1;
-                        TextureAtlas.AtlasRegion n = na.addRegion("normal__a" + (i + 1), normal, i, 0, 1, 1);
-                        n.originalWidth = n.originalHeight = 1;
+                        ca.addRegion("color__a" + (i + 1), color, 0, 0, 1, 1);
+                        Pixmap axis = new Pixmap(2, 2, Pixmap.Format.RGBA8888);
+                        axis.setColor(np.getPixel(i, 0));
+                        axis.fill();
+                        na.addRegion("normal__a" + (i + 1), new Texture(axis), 0, 0, 1, 1);
+                    }
+                    np.dispose();
+                    for (int flip = 0; flip < 4; flip++) {
+                        ca.addRegion("color__a" + (7 + flip), color, 0, 0, 2, 2);
+                        na.addRegion("asymmetric__a" + (7 + flip), reflectedPage(flip), 0, 0, 2, 2);
                     }
                     normals = new NormalMapAtlas("scene", na, ca);
-                    normal.setFilter(Texture.TextureFilter.Nearest, Texture.TextureFilter.Nearest);
+                    for (Texture page : normals.pages()) page.setFilter(Texture.TextureFilter.Nearest, Texture.TextureFilter.Nearest);
                     FrameRenderQueue q = new FrameRenderQueue(4);
                     LayerStateSOA layers = new LayerStateSOA(1);
                     layers.enabled[0] = true;
@@ -308,7 +312,10 @@ public class NormalMapGlSmokeTest {
                     if (cp != null) cp.dispose();
                     if (world != null) world.dispose();
                     if (batch != null) batch.close();
-                    if (normals != null) normals.dispose();
+                    if (normals != null) {
+                        for (Texture page : normals.pages()) page.getTextureData().consumePixmap().dispose();
+                        normals.dispose();
+                    }
                     if (color != null) color.dispose();
                     ShaderRegistry.disposeAll();
                     TextureRegistry.clear();
@@ -322,10 +329,13 @@ public class NormalMapGlSmokeTest {
     private static void verifyForwardActorShadows(LayerStateSOA layers, FrameRenderQueue queue,
                                                   OrthographicCamera camera, Pixmap colorPixels, Texture color, NormalMapAtlas normals,
                                                   LightingSurface receiver, LightingFrame.Caster other, LightingFrame.Light light) {
-        var bundle = AtlasRuntimeService.buildTextureArrayFromTextures(Array.with(color),
+        Array<Texture> pages = Array.with(color);
+        pages.addAll(normals.pages());
+        var bundle = AtlasRuntimeService.buildTextureArrayFromTextures(pages,
                 colorPixels.getWidth(), colorPixels.getHeight(), GLCaps.detect());
         var batch = new TextureArrayMeshBatch(64);
         batch.setTextureArrayBundle(bundle);
+        bundle.textureArray.setFilter(Texture.TextureFilter.Nearest, Texture.TextureFilter.Nearest);
         var submit = new RenderSubmitSystem(layers, queue, camera, 0, 0, 0, batch,
                 new RenderStats(), new RenderStatsSink(100), true);
         World world = new World(new WorldConfigurationBuilder().with(submit).build());
@@ -356,7 +366,7 @@ public class NormalMapGlSmokeTest {
         surface.actor = true;
         queue.lighting.diagnostic = 2;
         try {
-            verifyAsymmetricNormalSampling(world, queue, surface);
+            verifyAsymmetricNormalSampling(world, queue, surface, normals);
             for (int flip = 0; flip < 4; flip++) {
                 boolean x = (flip & 1) != 0, y = (flip & 2) != 0;
                 replaceQuadUvs(queue, x ? 1 : 0, y ? 1 : 0, x ? 0 : 1, y ? 0 : 1);
@@ -384,7 +394,7 @@ public class NormalMapGlSmokeTest {
         light.quality = 0;
         int width = Gdx.graphics.getBackBufferWidth(), height = Gdx.graphics.getBackBufferHeight();
         try {
-            verifyAsymmetricNormalSampling(world, queue, surface);
+            verifyAsymmetricNormalSampling(world, queue, surface, normals);
             for (int axis = 0; axis < 2; axis++) {
                 surface.normalMap = normals.resolve(axis == 0 ? 2 : 3);
                 byte[] original = renderBytes(world, width, height);
@@ -411,17 +421,29 @@ public class NormalMapGlSmokeTest {
         }
     }
 
-    private static void verifyAsymmetricNormalSampling(World world, FrameRenderQueue queue,
-                                                        LightingSurface surface) {
+    private static Texture reflectedPage(int flip) {
         int[] normals = {0xff8080ff, 0x80ff80ff, 0x8080ffff, 0xda80daff};
-        Pixmap pixels = new Pixmap(2, 2, Pixmap.Format.RGBA8888);
-        for (int i = 0; i < 4; i++) {
-            pixels.drawPixel(i % 2, i / 2, normals[i]);
+        boolean x = (flip & 1) != 0, y = (flip & 2) != 0;
+        Pixmap bakedPixels = new Pixmap(2, 2, Pixmap.Format.RGBA8888);
+        for (int row = 0; row < 2; row++) {
+            for (int col = 0; col < 2; col++) {
+                int rgba = normals[(y ? 1 - row : row) * 2 + (x ? 1 - col : col)];
+                // Independent image-space reflection of the encoded normal vector.
+                if (x) {
+                    rgba ^= 0xff000000;
+                }
+                if (y) {
+                    rgba ^= 0x00ff0000;
+                }
+                bakedPixels.drawPixel(col, row, rgba);
+            }
         }
-        Texture texture = new Texture(pixels);
-        pixels.dispose();
-        TextureAtlas.AtlasRegion region = new TextureAtlas.AtlasRegion(texture, 0, 0, 2, 2);
-        NormalMapBinding original = new NormalMapBinding(region, region);
+        return new Texture(bakedPixels);
+    }
+
+    private static void verifyAsymmetricNormalSampling(World world, FrameRenderQueue queue,
+                                                       LightingSurface surface, NormalMapAtlas maps) {
+        NormalMapBinding original = maps.resolve(7);
         NormalMapBinding previous = surface.normalMap;
         int width = Gdx.graphics.getBackBufferWidth(), height = Gdx.graphics.getBackBufferHeight();
         try {
@@ -430,39 +452,17 @@ public class NormalMapGlSmokeTest {
                 surface.normalMap = original;
                 replaceQuadUvs(queue, x ? 1 : 0, y ? 1 : 0, x ? 0 : 1, y ? 0 : 1);
                 byte[] actual = renderBytes(world, width, height);
-                Pixmap bakedPixels = new Pixmap(2, 2, Pixmap.Format.RGBA8888);
-                for (int row = 0; row < 2; row++) {
-                    for (int col = 0; col < 2; col++) {
-                        int rgba = normals[(y ? 1 - row : row) * 2 + (x ? 1 - col : col)];
-                        // Independent image-space reflection of the encoded normal vector.
-                        if (x) {
-                            rgba ^= 0xff000000;
-                        }
-                        if (y) {
-                            rgba ^= 0x00ff0000;
-                        }
-                        bakedPixels.drawPixel(col, row, rgba);
-                    }
-                }
-                Texture baked = new Texture(bakedPixels);
-                bakedPixels.dispose();
-                try {
-                    TextureAtlas.AtlasRegion bakedRegion = new TextureAtlas.AtlasRegion(baked, 0, 0, 2, 2);
-                    surface.normalMap = new NormalMapBinding(bakedRegion, bakedRegion);
-                    replaceQuadUvs(queue, 0, 0, 1, 1);
-                    byte[] reference = renderBytes(world, width, height);
-                    for (int i = 0; i < actual.length; i++) {
-                        Assert.assertEquals("Asymmetric normal sampling, flip=" + flip,
-                                reference[i] & 255, actual[i] & 255, 1);
-                    }
-                } finally {
-                    baked.dispose();
+                surface.normalMap = maps.resolve(7 + flip);
+                replaceQuadUvs(queue, 0, 0, 1, 1);
+                byte[] reference = renderBytes(world, width, height);
+                for (int i = 0; i < actual.length; i++) {
+                    Assert.assertEquals("Asymmetric normal sampling, flip=" + flip,
+                            reference[i] & 255, actual[i] & 255, 1);
                 }
             }
         } finally {
             surface.normalMap = previous;
             replaceQuadUvs(queue, 0, 0, 1, 1);
-            texture.dispose();
         }
     }
 

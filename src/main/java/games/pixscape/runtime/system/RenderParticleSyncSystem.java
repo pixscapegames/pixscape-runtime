@@ -24,7 +24,6 @@ import games.pixscape.runtime.profiling.SystemProfiler;
 import games.pixscape.runtime.profiling.SystemProfilers;
 import games.pixscape.runtime.render.BlendMode;
 import games.pixscape.runtime.render.RenderRepeatFlags;
-import games.pixscape.runtime.render.SortKey64;
 import games.pixscape.runtime.render.VfxRenderState;
 import games.pixscape.runtime.service.AtlasRuntimeService;
 import games.pixscape.runtime.service.PhysicsService;
@@ -558,8 +557,6 @@ public final class RenderParticleSyncSystem extends BaseSystem implements Profil
         float vMax = Math.max(Math.max(vv1, vv2), Math.max(vv3, vv4));
 
         // The final tie is assigned in logical order after mutable direct slots are finalized.
-        long sortKey = SortKey64.packLocalForBlend(defaultShaderIdx, blendId, texHandle, layerIndex, zIndex, 0);
-
         int slot = vfxState.addParticleQuad(
                 texHandle,
                 defaultShaderIdx,
@@ -568,7 +565,7 @@ public final class RenderParticleSyncSystem extends BaseSystem implements Profil
                 zIndex,
                 0,
                 0,
-                sortKey,
+                0,
                 x1,
                 y1,
                 x2,

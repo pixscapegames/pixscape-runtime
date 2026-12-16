@@ -9,8 +9,7 @@ public final class RenderCompositionList {
 
     public byte[] sourceDomain;
     public int[] sourceIndex;
-    public long[] sortKey;
-    public short[] effectiveLayer;
+    public long[] compositionKey;
     public int size;
 
     public RenderCompositionList() {
@@ -22,8 +21,7 @@ public final class RenderCompositionList {
         }
         sourceDomain = new byte[capacity];
         sourceIndex = new int[capacity];
-        sortKey = new long[capacity];
-        effectiveLayer = new short[capacity];
+        compositionKey = new long[capacity];
         size = 0;
     }
 
@@ -31,38 +29,26 @@ public final class RenderCompositionList {
         size = 0;
     }
 
-    /** Raw unsigned number, zero extended to 70 bits, no inspection of material fields. */
-    public void addRaw(byte domain, int index, long raw) {
-        append(domain, index, (short) (raw >>> 61), raw & SortKey64.LOCAL_MAX);
-    }
-
-    /** Capture one structured order on the owner thread. The four columns precede size publication. */
-    public void capture(byte domain, int index, int layer, long local) {
-        if (layer < 0 || layer > 511 || local < 0 || local > SortKey64.LOCAL_MAX) {
-            throw new IllegalArgumentException("Invalid order pair");
-        }
-        append(domain, index, (short) layer, local);
+    /** Capture a validated source order, prefixing the effective layer exactly once. */
+    public void captureLocal(byte domain, int index, int layer, long local) {
+        long key = SortKey64.compose(layer, local);
+        ensureCapacity(size + 1);
+        sourceDomain[size] = domain;
+        sourceIndex[size] = index;
+        compositionKey[size] = key;
+        size++;
     }
 
     /** INTERNAL. Composition-only reference to a group with an ordered prefix. */
     public void captureActor(int slot, int layer, int z) {
-        capture(RenderSourceDomain.SOURCE_VFX, slot, layer, SortKey64.orderedAnchor(z));
-    }
-
-    private void append(byte domain, int index, short upper, long low) {
-        ensureCapacity(size + 1);
-        sourceDomain[size] = domain;
-        sourceIndex[size] = index;
-        sortKey[size] = low;
-        effectiveLayer[size] = upper;
-        size++;
+        captureLocal(RenderSourceDomain.SOURCE_VFX, slot, layer, SortKey64.orderedAnchor(z));
     }
 
     public void ensureCapacity(int required) {
         if (required < 0 || required > (1 << 27)) {
             throw new IllegalArgumentException("Unsafe column growth " + required);
         }
-        if (sourceIndex == null || sourceDomain == null || sortKey == null) {
+        if (sourceIndex == null || sourceDomain == null || compositionKey == null) {
             throw new IllegalStateException(
                     "RenderCompositionList capacity not initialized. Call setCapacity(...)."
             );
@@ -78,17 +64,14 @@ public final class RenderCompositionList {
 
         byte[] oldDomains = sourceDomain;
         int[] oldIndices = sourceIndex;
-        short[] oldLayers = effectiveLayer;
-        long[] oldKeys = sortKey;
+        long[] oldKeys = compositionKey;
         sourceDomain = new byte[next];
         sourceIndex = new int[next];
-        sortKey = new long[next];
-        effectiveLayer = new short[next];
+        compositionKey = new long[next];
         if (size > 0) {
             System.arraycopy(oldDomains, 0, sourceDomain, 0, size);
             System.arraycopy(oldIndices, 0, sourceIndex, 0, size);
-            System.arraycopy(oldLayers, 0, effectiveLayer, 0, size);
-            System.arraycopy(oldKeys, 0, sortKey, 0, size);
+            System.arraycopy(oldKeys, 0, compositionKey, 0, size);
         }
     }
 }

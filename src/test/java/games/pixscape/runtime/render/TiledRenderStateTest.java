@@ -16,9 +16,9 @@ public class TiledRenderStateTest {
         orderA.prepare(state);
         orderB.prepare(state);
         state.addVisibleRef(0);
-        state.addPreparedVisibleTileLayer(42, 3, 17, 99L, 0, 1, orderA);
+        state.addPreparedLocalTileLayer(42, 3, 17, 99L, 0, 1, orderA);
         state.addVisibleRef(1);
-        state.addPreparedVisibleTileLayer(43, 3, 18, 100L, 1, 1, orderB);
+        state.addPreparedLocalTileLayer(43, 3, 18, 100L, 1, 1, orderB);
 
         state.addVisibleRef(2);
         state.addVisibleRef(3);
@@ -44,8 +44,8 @@ public class TiledRenderStateTest {
         Assert.assertEquals(3, state.visibleTileLayerLayerIndex(1));
         Assert.assertEquals(17, state.visibleTileLayerZIndex(0));
         Assert.assertEquals(18, state.visibleTileLayerZIndex(1));
-        Assert.assertEquals(99L, state.visibleTileLayerCompositionKey(0));
-        Assert.assertEquals(100L, state.visibleTileLayerCompositionKey(1));
+        Assert.assertEquals(99L, state.visibleTileLayerLocalKey(0));
+        Assert.assertEquals(100L, state.visibleTileLayerLocalKey(1));
         for (int ref : new int[]{0, 2, 3}) {
             Assert.assertEquals(42, state.entityForVisibleRef(ref));
         }
@@ -64,18 +64,18 @@ public class TiledRenderStateTest {
         state.addVisibleRef(1);
         TiledRenderOrder order = state.prepareOrderForLayer(42, new TiledLayerData(1, 1, 16, 16, 1));
         order.prepare(state);
-        state.addPreparedVisibleTileLayer(42, 3, 17, 99L, 0, 1, order);
+        state.addPreparedLocalTileLayer(42, 3, 17, 99L, 0, 1, order);
 
         Assert.assertThrows(IllegalStateException.class,
-                () -> state.addVisibleTileLayer(42, 4, 18, 100L, 1, 1));
+                () -> state.addLocalTileLayer(42, 4, 18, 100L, 1, 1));
         Assert.assertThrows(IllegalStateException.class,
-                () -> state.addPreparedVisibleTileLayer(42, 4, 18, 100L, 1, 1, null));
+                () -> state.addPreparedLocalTileLayer(42, 4, 18, 100L, 1, 1, null));
 
         Assert.assertEquals(1, state.getVisibleTileLayerCount());
         Assert.assertEquals(0, state.visibleLayerForEntity(42));
         Assert.assertEquals(3, state.visibleTileLayerLayerIndex(0));
         Assert.assertEquals(17, state.visibleTileLayerZIndex(0));
-        Assert.assertEquals(99L, state.visibleTileLayerCompositionKey(0));
+        Assert.assertEquals(99L, state.visibleTileLayerLocalKey(0));
         Assert.assertSame(order, state.visibleTileLayerPreparedOrder(0));
         Assert.assertTrue(order.isPrepared());
         assertLayerRefs(state, 42, 0);
@@ -88,7 +88,7 @@ public class TiledRenderStateTest {
         state.addVisibleRef(0);
         TiledRenderOrder order = state.prepareOrderForLayer(42, new TiledLayerData(1, 1, 16, 16, 1));
         order.prepare(state);
-        state.addPreparedVisibleTileLayer(42, 3, 17, 99L, 0, 1, order);
+        state.addPreparedLocalTileLayer(42, 3, 17, 99L, 0, 1, order);
         state.addVisibleRef(1);
 
         state.appendVisibleTileLayerRefs(42, 1, 1);
@@ -111,9 +111,9 @@ public class TiledRenderStateTest {
             Assert.assertEquals(-1, state.visibleLayerForEntity(42));
             Assert.assertEquals(-1, state.visibleLayerForEntity(43));
             state.addVisibleRef(0);
-            state.addVisibleTileLayer(42, 3, 17, 99L, 0, 1);
+            state.addLocalTileLayer(42, 3, 17, 99L, 0, 1);
             state.addVisibleRef(1);
-            state.addVisibleTileLayer(43, 4, 18, 100L, 1, 1);
+            state.addLocalTileLayer(43, 4, 18, 100L, 1, 1);
             state.addVisibleRef(2);
             state.appendVisibleTileLayerRefs(42, 2, 1);
             state.addVisibleRef(3);
@@ -125,8 +125,8 @@ public class TiledRenderStateTest {
             Assert.assertEquals(5, state.getVisibleRefCount());
             assertLayerRefs(state, 42, 0, 2, 4);
             assertLayerRefs(state, 43, 1, 3);
-            Assert.assertEquals(99L, state.visibleTileLayerCompositionKey(0));
-            Assert.assertEquals(100L, state.visibleTileLayerCompositionKey(1));
+            Assert.assertEquals(99L, state.visibleTileLayerLocalKey(0));
+            Assert.assertEquals(100L, state.visibleTileLayerLocalKey(1));
             Assert.assertEquals(42, state.entityForVisibleRef(2));
             Assert.assertEquals(43, state.entityForVisibleRef(3));
             if (extension != null) {
@@ -136,7 +136,7 @@ public class TiledRenderStateTest {
         }
         state.clearVisibleRefs();
         state.addVisibleRef(4);
-        state.addVisibleTileLayer(99, 0, 0, 1L, 0, 1);
+        state.addLocalTileLayer(99, 0, 0, 1L, 0, 1);
         Assert.assertSame(state.getVisibleRefs(), state.visibleTileLayerRefs(0));
         assertLayerRefs(state, 99, 4);
         Assert.assertEquals(-1, state.visibleLayerForEntity(42));
@@ -147,7 +147,7 @@ public class TiledRenderStateTest {
         TiledRenderState state = new TiledRenderState(4);
         state.registerRefs(2);
         state.addVisibleRef(0);
-        state.addVisibleTileLayer(42, 0, 0, 1L, 0, 1);
+        state.addLocalTileLayer(42, 0, 0, 1L, 0, 1);
 
         Assert.assertThrows(IllegalStateException.class, () -> state.appendVisibleTileLayerRefs(99, 0, 1));
         Assert.assertThrows(IllegalArgumentException.class, () -> state.appendVisibleTileLayerRefs(42, 1, 1));
@@ -220,13 +220,13 @@ public class TiledRenderStateTest {
         state.addVisibleRef(refStart);
         state.addVisibleRef(refStart + 1);
 
-        state.addVisibleTileLayer(42, 3, 17, 99L, 0, 2);
+        state.addLocalTileLayer(42, 3, 17, 99L, 0, 2);
 
         Assert.assertEquals(1, state.getVisibleTileLayerCount());
         Assert.assertEquals(42, state.visibleTileLayerEntityId(0));
         Assert.assertEquals(3, state.visibleTileLayerLayerIndex(0));
         Assert.assertEquals(17, state.visibleTileLayerZIndex(0));
-        Assert.assertEquals(99L, state.visibleTileLayerCompositionKey(0));
+        Assert.assertEquals(99L, state.visibleTileLayerLocalKey(0));
         Assert.assertEquals(0, state.visibleTileLayerRefStart(0));
         Assert.assertEquals(2, state.visibleTileLayerRefCount(0));
 
@@ -237,7 +237,7 @@ public class TiledRenderStateTest {
     @Test(expected = IllegalArgumentException.class)
     public void visibleMapGroupRejectsRangeOutsidePublishedRefs() {
         TiledRenderState state = new TiledRenderState(4);
-        state.addVisibleTileLayer(42, 0, 0, 0L, 0, 1);
+        state.addLocalTileLayer(42, 0, 0, 0L, 0, 1);
     }
 
     @Test
@@ -317,7 +317,7 @@ public class TiledRenderStateTest {
     }
 
     private static void writeRenderData(TiledRenderState state, int ref, int base) {
-        state.setRenderDataForRef(
+        state.setLocalRenderDataForRef(
                 ref,
                 base + 1,
                 base + 2,

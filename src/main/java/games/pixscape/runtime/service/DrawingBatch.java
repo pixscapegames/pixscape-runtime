@@ -12,7 +12,6 @@ import games.pixscape.runtime.api.WorldBatch;
 import games.pixscape.runtime.particle.ParticleEmitter.Particle;
 import games.pixscape.runtime.render.BlendMode;
 import games.pixscape.runtime.render.RenderRepeatFlags;
-import games.pixscape.runtime.render.SortKey64;
 import games.pixscape.runtime.render.VfxAdmission;
 import games.pixscape.runtime.render.VfxRenderState;
 import games.pixscape.runtime.render.batch.TextureArrayMeshBatch;
@@ -290,8 +289,7 @@ abstract class DrawingBatch implements CommonBatch, Disposable {
                 v[i] = NumberUtils.intToFloatColor(color);
             }
         }
-        long key = SortKey64.packLocalForBlend(shader, blend.id, handle, layer, z, 0);
-        int slot = state.addParticleQuad(handle, shader, blend.id, layer, z, 0, 0, key,
+        int slot = state.addParticleQuad(handle, shader, blend.id, layer, z, 0, 0, 0,
                 v[0], v[1], v[5], v[6], v[10], v[11], v[15], v[16], left, top, right, bottom,
                 v[2], RenderRepeatFlags.NONE, -1, v, null, -1, 1f, VfxAdmission.Priority.AUTOMATIC);
         state.ignoreAmbientLighting[slot] = exempt;

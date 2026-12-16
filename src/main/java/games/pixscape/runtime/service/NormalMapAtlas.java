@@ -14,8 +14,33 @@ public final class NormalMapAtlas {
     public static final String SUFFIX = ".normals";
     // Overlapping AssetManager leases can expose the same page to two generations.
     private static final IdentityHashMap<Texture, Integer> pageBindings = new IdentityHashMap<Texture, Integer>();
+    /** Reserved descriptor namespace. Not part of animation or particle lookup. */
+    public static final String PREFIX = "__pixscape_normal__/";
+
+    public static boolean isEmbedded(String name) {
+        return name != null && name.startsWith(PREFIX);
+    }
+
+    /** Borrows the world pages. The color atlas alone owns their handles and textures. */
+    public static NormalMapAtlas embedded(String tag, TextureAtlas colors) {
+        TextureAtlas view = null;
+        for (TextureAtlas.AtlasRegion region : colors.getRegions()) {
+            if (!isEmbedded(region.name)) continue;
+            if (view == null) view = new TextureAtlas();
+            TextureAtlas.AtlasRegion copy = new TextureAtlas.AtlasRegion(region);
+            copy.name = "normal__a" + region.name.substring(PREFIX.length());
+            view.getRegions().add(copy);
+        }
+        // Deliberately keep the owning texture set empty on this non-owning view.
+        return view == null ? null : new NormalMapAtlas(tag, view, colors, false);
+    }
+
     private final TextureAtlas atlas;
     private final IntMap<NormalMapBinding> bindings = new IntMap<NormalMapBinding>();
+    com.badlogic.gdx.utils.Array<Texture> pages() {
+        return AtlasRuntimeService.getPageTextures(atlas);
+    }
+
     private long bytes;
     private boolean disposed;
     private final boolean ownsPages;
@@ -86,6 +111,8 @@ public final class NormalMapAtlas {
      */
     public static boolean requiresNormals(TextureAtlas colors, games.pixscape.runtime.tiled.profile.RuntimeTilesetProfiles profiles) {
         if (profiles.size() == 0) return false;
+        for (TextureAtlas.AtlasRegion region : colors.getRegions())
+            if (isEmbedded(region.name)) return false;
         for (TextureAtlas.AtlasRegion region : colors.getRegions()) {
             if (region.name == null) continue;
             int marker = region.name.lastIndexOf("__a");
@@ -108,7 +135,7 @@ public final class NormalMapAtlas {
         for (games.pixscape.runtime.tiled.profile.RuntimeTilesetProfile profile : profiles.profiles())
             for (IntMap.Entry<String> entry : profile.normalMapSources)
                 if (index.get(entry.key) != null && (normals == null || normals.resolve(entry.key) == null))
-                    throw new IllegalArgumentException("Declared normal resource is unavailable: asset " + entry.key + " in scene " + tag);
+                    throw new IllegalArgumentException("Declared normal resource is unavailable: asset " + entry.key + " in scene " + tag + ". Repack and re-export the scene in Studio.");
     }
 
     public long textureBytes() {

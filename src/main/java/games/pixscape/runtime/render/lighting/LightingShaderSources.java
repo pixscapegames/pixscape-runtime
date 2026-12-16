@@ -14,6 +14,15 @@ public final class LightingShaderSources {
      * NormalMapBasis encodes the horizontal frame in the high bank of the flat slot.
      * Source +V is image-up. Atlas rotation only affects UVs, not the sampled channels.
      */
+    private static final String NORMAL_BASIS =
+            "s=s*2.-1.;"
+                    + "if(ground&&dot(s,s)==0.)return geometric;"
+                    + "s=normalize(s);"
+                    + "vec2 xy=normalBasis.xy*s.x+normalBasis.zw*s.y;"
+                    + "if(ground)return normalize(vec3(.7071067812*(xy.x+xy.y),.7071067812*(xy.y-xy.x),s.z));"
+                    + "return normalize(xy.x*vec3(.7071067812,-.7071067812,0)+xy.y*vec3(.4082482905,.4082482905,.8164965809)+s.z*vec3(-.5773502692,-.5773502692,.5773502692));"
+                    + "}";
+
     static final String NORMAL_SAMPLE =
             "in vec2 normalUV;"
                     + "flat in float normalSlot;"
@@ -28,13 +37,18 @@ public final class LightingShaderSources {
                     + "else if(slot<1.5)s=texture(u_normal1,normalUV).rgb;"
                     + "else if(slot<2.5)s=texture(u_normal2,normalUV).rgb;"
                     + "else s=texture(u_normal3,normalUV).rgb;"
-                    + "s=s*2.-1.;"
-                    + "if(ground&&dot(s,s)==0.)return geometric;"
-                    + "s=normalize(s);"
-                    + "vec2 xy=normalBasis.xy*s.x+normalBasis.zw*s.y;"
-                    + "if(ground)return normalize(vec3(.7071067812*(xy.x+xy.y),.7071067812*(xy.y-xy.x),s.z));"
-                    + "return normalize(xy.x*vec3(.7071067812,-.7071067812,0)+xy.y*vec3(.4082482905,.4082482905,.8164965809)+s.z*vec3(-.5773502692,-.5773502692,.5773502692));"
-                    + "}";
+                    + NORMAL_BASIS;
+
+    // Signed one-based layer. Zero retains the geometric face, negative selects Ground.
+    private static final String ARRAY_SAMPLE =
+            "in vec2 normalUV;"
+                    + "flat in float normalSlot;"
+                    + "flat in vec4 normalBasis;"
+                    + "vec3 lightingNormal(vec3 geometric){"
+                    + "if(normalSlot==0.)return geometric;"
+                    + "bool ground=normalSlot<0.;"
+                    + "vec3 s=texture(ARRAY_NAME,vec3(normalUV,abs(normalSlot))).rgb;"
+                    + NORMAL_BASIS;
 
     /**
      * Macro normal used to orient curved facades without changing geometric shadow depth.
@@ -220,7 +234,7 @@ public final class LightingShaderSources {
     }
 
     static String legacyMappedReceiver(String version, String inputs, String image, String surface) {
-        return version + inputs + image + surface + MACRO_NORMAL + NORMAL_SAMPLE
+        return version + inputs + image + surface + MACRO_NORMAL + (image.contains("sampler2DArray") ? ARRAY_SAMPLE.replace("ARRAY_NAME", "u_colorArray") : NORMAL_SAMPLE)
                 + LIGHT_UNIFORMS + SHADOW_COORDINATES + SHADOW_DEPTH_SELECTION
                 + LEGACY_RECEIVER_OPEN + LEGACY_DIRECT_LIGHT_SETUP
                 + "vec3 normal=lightingNormal(facade);"
@@ -269,7 +283,7 @@ public final class LightingShaderSources {
                 + colorUniforms + "vec4 surfaceImageAt(vec2 uv){return " + colorSample + ";}"
                 + "uniform vec3 u_ambient;"
                 + LIGHT_UNIFORMS + SHADOW_COORDINATES + SHADOW_DEPTH_SELECTION
-                + (useNormalMaps ? NORMAL_SAMPLE : "vec3 lightingNormal(vec3 geometric){return geometric;}") + MACRO_NORMAL
+                + (useNormalMaps ? (colorUniforms.contains("sampler2DArray") ? ARRAY_SAMPLE.replace("ARRAY_NAME", "u_array") : NORMAL_SAMPLE) : "vec3 lightingNormal(vec3 geometric){return geometric;}") + MACRO_NORMAL
                 + forwardMaterial(colorSample) + FORWARD_DIRECT_LIGHT_SETUP
                 + "vec3 normal=lightingNormal(facade);"
                 + DIRECT_LIGHT_BIAS + DIRECT_LIGHT_VISIBILITY + DIRECT_LIGHT_CONE_ATTENUATION_HORIZON

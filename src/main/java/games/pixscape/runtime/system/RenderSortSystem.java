@@ -11,7 +11,7 @@ import games.pixscape.runtime.profiling.SystemProfilers;
 import games.pixscape.runtime.render.*;
 
 /**
- * Stable LSD sort of captured layer/local pairs, followed by block expansion.
+ * Stable LSD sort of 58-bit composition keys in six passes, followed by block expansion.
  * <p>
  * Important:
  * - drawList entries carry a source domain and a source slot/index.
@@ -29,9 +29,8 @@ public final class RenderSortSystem extends BaseSystem implements ProfiledSystem
     private int[] tmpSlots = new int[0];
     private byte[] tmpDomains = new byte[0];
     private long[] tmpKeys = new long[0];
-    private short[] tmpLayers = new short[0];
     private int[] tmpTiledRefs = new int[0];
-    private final int[] count = new int[512];
+    private final int[] count = new int[1024];
     private final IntArray hierarchyStack = new IntArray(false, 32);
     private final IntArray childScratch = new IntArray(false, 16);
     @SkipWire
@@ -99,18 +98,14 @@ public final class RenderSortSystem extends BaseSystem implements ProfiledSystem
         ensureTmpCapacity(n);
         int[] slots = c.sourceIndex, destSlots = tmpSlots;
         byte[] domains = c.sourceDomain, destDomains = tmpDomains;
-        long[] keys = c.sortKey, destKeys = tmpKeys;
-        short[] upper = c.effectiveLayer, destUpper = tmpLayers;
-        // Six 9-bit digits, seven remaining bits, then the whole layer.
-        // Eight swaps leave all four sorted columns in the original arrays.
-        for (int pass = 0; pass < 8; pass++) {
-            boolean last = pass == 7;
-            int shift = pass * 9;
-            int bins = (pass == 6 ? 128 : 512);
+        long[] keys = c.compositionKey, destKeys = tmpKeys;
+        for (int pass = 0; pass < 6; pass++) {
+            int shift = 10 * pass;
+            int bins = pass == 5 ? 256 : 1024;
             int mask = bins - 1;
             java.util.Arrays.fill(count, 0, bins, 0);
             for (int i = 0; i < n; i++) {
-                count[last ? upper[i] : (int) (keys[i] >>> shift) & mask]++;
+                count[(int) (keys[i] >>> shift) & mask]++;
             }
             int sum = 0;
             for (int b = 0; b < bins; b++) {
@@ -119,10 +114,9 @@ public final class RenderSortSystem extends BaseSystem implements ProfiledSystem
                 sum += length;
             }
             for (int i = 0; i < n; i++) {
-                int b = last ? upper[i] : (int) (keys[i] >>> shift) & mask;
+                int b = (int) (keys[i] >>> shift) & mask;
                 int to = count[b]++;
                 destKeys[to] = keys[i];
-                destUpper[to] = upper[i];
                 destSlots[to] = slots[i];
                 destDomains[to] = domains[i];
             }
@@ -135,9 +129,6 @@ public final class RenderSortSystem extends BaseSystem implements ProfiledSystem
             long[] sk = keys;
             keys = destKeys;
             destKeys = sk;
-            short[] sh = upper;
-            upper = destUpper;
-            destUpper = sh;
         }
     }
 
@@ -246,11 +237,10 @@ public final class RenderSortSystem extends BaseSystem implements ProfiledSystem
             } else if (domain == RenderSourceDomain.SOURCE_TILED && tiledState != null && slot >= 0 && slot < tiledState.getRefCount()) {
                 layer = tiledState.layerIndex[slot];
             }
-            if (layer == 0 || (domain == RenderSourceDomain.SOURCE_ECS && layer == DynamicEntityRenderState.NO_SLOT)) {
-                snapshot.addRaw(domain, slot, sortKeyForEntry(domain, slot));
-            } else {
-                snapshot.capture(domain, slot, layer, sortKeyForEntry(domain, slot));
+            if (domain == RenderSourceDomain.SOURCE_ECS && layer == DynamicEntityRenderState.NO_SLOT) {
+                layer = 0;
             }
+            snapshot.captureLocal(domain, slot, layer, sortKeyForEntry(domain, slot));
         }
         sortComposition(snapshot);
         System.arraycopy(snapshot.sourceDomain, 0, drawList.domainData(), 0, n);
@@ -281,7 +271,6 @@ public final class RenderSortSystem extends BaseSystem implements ProfiledSystem
             tmpSlots = new int[next];
             tmpDomains = new byte[next];
             tmpKeys = new long[next];
-            tmpLayers = new short[next];
         }
     }
 

@@ -1,5 +1,6 @@
 package games.pixscape.runtime.render;
 
+import games.pixscape.runtime.service.TextureRegistry;
 import com.badlogic.gdx.graphics.Color;
 
 /**
@@ -93,7 +94,7 @@ public final class VfxRenderState {
         growthCount++;
     }
 
-    /** Direct slots require AUTOMATIC or EXPLICIT. The returned slot remains editable until list build. */
+    /** Supply a 20-bit rank (zero for automatic allocation). Direct slots require AUTOMATIC or EXPLICIT. The returned slot remains editable until list build. */
     public int addParticleQuad(
             int textureHandle,
             int shader,
@@ -102,7 +103,7 @@ public final class VfxRenderState {
             int z,
             int paramsId,
             int customParamsId,
-            long sortKey,
+            int rank,
             float x1,
             float y1,
             float x2,
@@ -119,7 +120,7 @@ public final class VfxRenderState {
             byte repeatFlags,
             int sourceEmitter,
             VfxAdmission.Priority priority) {
-        return addParticleQuad(textureHandle, shader, blend, layerIndex, z, paramsId, customParamsId, sortKey,
+        return addParticleQuad(textureHandle, shader, blend, layerIndex, z, paramsId, customParamsId, rank,
                 x1, y1, x2, y2, x3, y3, x4, y4, u1, v1, u2, v2, colorPacked, repeatFlags, sourceEmitter, null, null, -1, 1f, priority);
     }
 
@@ -136,7 +137,7 @@ public final class VfxRenderState {
             int z,
             int paramsId,
             int customParamsId,
-            long sortKey,
+            int rank,
             float x1,
             float y1,
             float x2,
@@ -160,7 +161,8 @@ public final class VfxRenderState {
         if (vertices != null && vertices.length < 20) {
             throw new IllegalArgumentException("Expected four Batch vertices");
         }
-        SortKey64.validateVfx(layerIndex, z, shader, blend, textureHandle, sortKey);
+        TextureRegistry.checkHandleRange(textureHandle);
+        long sortKey = SortKey64.packLocalForBlend(shader, blend, layerIndex, z, rank);
         admission.checkInsertion(priority);
         ensureCapacity(activeCount + 1);
 

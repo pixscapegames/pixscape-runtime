@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+* Forward and multipass lighting sample normal maps from the world array. Repack and re-export scenes with normal maps in the matching Studio. Recompile consumers. Lighting activation uses the scene publication prepared before READY.
+* Tiled chunks store one-based positions in 16 bits up to 65,535 cells and use 32 bits for larger chunks.
+
 * Breaking change. Removed `AssetRegionRef.region()` and `CommonBatch.draw(Texture, Quad)`, including the inherited world and screen overloads. Migrate and recompile callers. Use `AssetsAPI.region(...)` and draw the reference directly. For a separate LibGDX batch, call `AssetsAPI.createPixmap(ref)` and own both the pixmap and the texture you create from it.
 * Native scene particles reject classic texture, sprite and Batch operations before changing state. Draw application particles with `CommonBatch.draw(particle)` or capture them with `ParticlesAPI.copyQuad`. Standalone classic effects keep their existing behavior.
 
@@ -18,7 +21,7 @@
 
 * Register custom world and screen drawing with PixscapeAPI.render(). Recompile custom PixscapeAPI implementations and supply the new scene-bound RenderAPI. Draw images, reusable quads and vertex ranges before or after HUD rendering or in the sorted world pass.
 
-* Render order now captures the effective layer and a local key with a 20-bit rank and full texture handle. The 16,384 VFX slots are an initial reserve. Explicit budgets still apply after visibility checks.
+* Breaking change. Recompile expert render clients. Use `captureLocal` with a handle-free local order and supply an integer rank to `addParticleQuad`. Raw composition keys were removed. Stable 58-bit composition preserves submission order across equal keys and atlas repacks. The 16,384 VFX slots are an initial reserve. Explicit budgets still apply after visibility checks.
 * Expert API break. Recompile callers, migrate local key construction and declare VFX priority at insertion. See [the rendering migration](RUNTIME_API_SUPPORT_POLICY.md#render-order-and-vfx-migration).
 
 * Extract contiguous VFX runs column by column while preserving frame snapshots and draw order.

@@ -20,11 +20,11 @@ import games.pixscape.runtime.service.TextureRegistry;
 import java.nio.IntBuffer;
 
 /**
- * Ordered one-light renderer. Units: color array 0; existing material table reserves 1;
- * one borrowed normal page 2; borrowed d1/id1/d2 shadow atlases 3/4/5. Eleven attributes with normal maps, nine without;
- * twelve varying declarations (identity and region are flat),
- * eight sampler uniforms (the four normal samplers alias unit 2),
- * no texture uploads or topology work.
+ * Ordered one-light renderer. Native colors and normals share the world array on unit 0.
+ * Their layers and UVs are independent. Changing a normal alone never flushes the batch.
+ * The material table uses unit 1. Units 3 to 5 hold the borrowed shadow atlases.
+ * Unit 2 is reserved for standalone preview textures.
+ * The vertex layout uses eleven attributes with normal maps and nine without.
  */
 public class ForwardLightingRenderer {
     static final int VERTEX_STRIDE = 32;
@@ -133,7 +133,6 @@ public class ForwardLightingRenderer {
             shader.setUniformi("u_shadow", 3);
             shader.setUniformi("u_shadowIdentity", 4);
             shader.setUniformi("u_shadowSecond", 5);
-            if (useNormalMaps) for (int i = 0; i < 4; i++) shader.setUniformi("u_normal" + i, 2);
             unlitShader.bind();
             unlitShader.setUniformi("u_array", 0);
         }
@@ -284,12 +283,7 @@ public class ForwardLightingRenderer {
             shader.setUniformi("u_shadow", 3);
             shader.setUniformi("u_shadowIdentity", 4);
             shader.setUniformi("u_shadowSecond", 5);
-            if (preparedNormalMaps) {
-                shader.setUniformi("u_normal0", 2);
-                shader.setUniformi("u_normal1", 2);
-                shader.setUniformi("u_normal2", 2);
-                shader.setUniformi("u_normal3", 2);
-            }
+
         }
         // Borrowed receiver programs retain the existing general-light uniform contract.
         if (receiverShader != unlitShader) lightUniforms(queue.lighting, shadows);
@@ -334,13 +328,13 @@ public class ForwardLightingRenderer {
             (second == null ? TextureRegistry.getByHandle(TextureRegistry.WHITE_HANDLE) : second).bind(5);
             stats.textureBinds += 3;
         }
-        if (preparedNormalMaps && normalHandle != page) {
+        if (preparedNormalMaps && receiverShader != packedShader && normalHandle != page) {
             if (vertices != 0) normalFlushes++;
             flush();
             TextureRegistry.getByHandle(page).bind(2);
             stats.textureBinds++;
         }
-        normalHandle = page;
+        normalHandle = receiverShader == packedShader ? 0 : page;
         int mode = q.blend[i];
         if (blend != mode) {
             if (vertices != 0) blendFlushes++;
@@ -366,6 +360,13 @@ public class ForwardLightingRenderer {
             basis.set(normal, quad, groundMap, false, mirrorNormalX, mirrorNormalY);
         }
         int encodedSlot = groundMap ? NormalMapBasis.GROUND_OFFSET : normal == null ? -1 : 0;
+        if (preparedNormalMaps && receiverShader == packedShader) {
+            encodedSlot = 0;
+            if (normal != null) {
+                int mappedLayer = bundle.normalLayer(normal.textureHandle);
+                encodedSlot = groundMap ? -mappedLayer : mappedLayer;
+            }
+        }
         ForwardTopology topology = s == null ? ForwardTopology.NATIVE : s.forwardTopology;
         games.pixscape.runtime.render.TileCornerSplit.Piece piece = q.tilePiece[i];
         if (piece != null) topology = piece.topology;

@@ -246,7 +246,7 @@ final class SpatialActorGlCheck {
         mask = false;
         frame();
         assertEquals(1, queue.size);
-        assertEquals(1, SortKey64.localRank(queue.sortKey[0]));
+        assertEquals(1, SortKey64.rankOfLocal(queue.sortKey[0]));
         a.move(10, 10, 0);
         frame();
         assertEquals(0, queue.size);
@@ -294,14 +294,14 @@ final class SpatialActorGlCheck {
             assertEquals(queue.sourceSlot[0], queue.sourceSlot[1]);
             assertEquals(48, queue.drawX(index, 0), .001);
             assertEquals(47, queue.drawX(1 - index, 0), .001);
-            assertEquals(0, SortKey64.unpackZOrdered(queue.sortKey[index]));
+            assertEquals(0, SortKey64.zOfLocal(queue.sortKey[index]));
         }
         actor.dispose();
         var replacement = render.actor(shape, paint);
         replacement.move(16, 20, 0);
         frame();
         assertEquals(3, queue.sourceDomain[0]);
-        assertEquals(12, SortKey64.unpackZOrdered(queue.sortKey[0]));
+        assertEquals(12, SortKey64.zOfLocal(queue.sortKey[0]));
         replacement.dispose();
         frame();
         assertEquals(1, queue.size);
@@ -362,8 +362,8 @@ final class SpatialActorGlCheck {
             assertEquals(3, g.sourceDomain[0]);
             assertEquals(2, g.sourceIndex[0]);
             assertEquals(4, g.sourceIndex[1]);
-            assertEquals(g.sortKey[0], g.sortKey[1]);
-            assertTrue(g.sortKey[1] < g.sortKey[2]);
+            assertEquals(g.compositionKey[0], g.compositionKey[1]);
+            assertTrue(g.compositionKey[1] < g.compositionKey[2]);
             step++;
         }
     }
@@ -410,13 +410,12 @@ final class SpatialActorGlCheck {
         var v = engine.getVfxState();
         float[] p = new float[20];
         new Quad().reset().setBounds(5, 5, 4, 4).copyVertices(p, 0);
-        long key = SortKey64.packLocalForBlend(shader, 1, handle, 0, 0, 0);
         for (int i = 0; i < 2; i++) {
             boolean particle = i == 1;
             if (particle && !v.admission.acceptParticle(handle, 0, shader, 5, 5, 5, 9, 9, 9, 9, 5)) {
                 continue;
             }
-            v.addParticleQuad(handle, shader, 1, 0, 0, 0, 0, key, 5, 5, 5, 9, 9, 9, 9, 5,
+            v.addParticleQuad(handle, shader, 1, 0, 0, 0, 0, 0, 5, 5, 5, 9, 9, 9, 9, 5,
                     0, 0, 1, 1, p[2], (byte) 0, particle ? 67 : -1, p, null, -1, 1,
                     particle ? VfxAdmission.Priority.PARTICLE : VfxAdmission.Priority.EXPLICIT);
         }
@@ -460,7 +459,7 @@ final class SpatialActorGlCheck {
                     int slot = queue.sourceSlot[i];
                     assertFalse(seen[slot]);
                     seen[slot] = true;
-                    assertEquals(slot < 3 ? slot : slot + 1, SortKey64.localRank(queue.sortKey[i]));
+                    assertEquals(slot < 3 ? slot : slot + 1, SortKey64.rankOfLocal(queue.sortKey[i]));
                 }
                 assertTrue(anchor >= 0);
                 assertEquals(kept + 1, queue.size);

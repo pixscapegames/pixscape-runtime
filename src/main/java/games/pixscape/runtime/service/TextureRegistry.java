@@ -3,13 +3,21 @@ package games.pixscape.runtime.service;
 import com.badlogic.gdx.graphics.Texture;
 import com.badlogic.gdx.utils.Array;
 import com.badlogic.gdx.utils.IntArray;
-import games.pixscape.runtime.render.SortKey64;
 
 import java.util.IdentityHashMap;
 
 public final class TextureRegistry {
 
     private TextureRegistry() {
+    }
+
+    public static final int MAX_TEXTURE_HANDLE = 4095;
+
+    /** Zero marks an absent resource. Producers must reject it before drawing. */
+    public static void checkHandleRange(int handle) {
+        if (handle < 0 || handle > MAX_TEXTURE_HANDLE) {
+            throw new IllegalArgumentException("Invalid texture handle " + handle);
+        }
     }
 
     public static final int INVALID_HANDLE = 0;
@@ -25,19 +33,21 @@ public final class TextureRegistry {
     private static final IntArray available = new IntArray();
     private static int logicalCount;
 
-    static void requireCapacity(String tag, int count) {
-        int remaining = SortKey64.MAX_TEXTURE_HANDLE + 1 - nextId + available.size;
+    /** Cold preflight for a complete scene upload. Does not reserve or recycle handles. */
+    public static void requireCapacity(String tag, int count) {
+        if (count < 0) throw new IllegalArgumentException("Invalid handle count");
+        int remaining = MAX_TEXTURE_HANDLE + 1 - nextId + available.size;
         if (count > remaining) {
             throw new IllegalStateException("TextureRegistry exhausted for '" + tag
                     + "', requested " + count + ", available " + remaining
-                    + ", maximum handle " + SortKey64.MAX_TEXTURE_HANDLE);
+                    + ", maximum handle " + MAX_TEXTURE_HANDLE);
         }
     }
 
     private static int allocate(boolean logical) {
         requireCapacity(logical ? "logical page" : "classic texture", 1);
         // Keep the historical monotone order of classic material keys when possible.
-        if (available.size > 0 && (logical || nextId > SortKey64.MAX_TEXTURE_HANDLE)) {
+        if (available.size > 0 && (logical || nextId > MAX_TEXTURE_HANDLE)) {
             return available.pop();
         }
         return nextId++;

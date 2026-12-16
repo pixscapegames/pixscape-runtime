@@ -138,7 +138,7 @@ final class GroundReceiverGlCheck {
         }
         s.publish();
         Pixmap pages = s.read();
-        assertEquals(s.forward ? 10 : 1, s.forward ? s.submit.forwardRenderer().worldDraws : s.stats.receiverDraws);
+        assertEquals(1, s.forward ? s.submit.forwardRenderer().worldDraws : s.stats.receiverDraws);
         // Compare each page to an isolated draw with the same coverage and UVs.
         for (int i = 0; i < 5; i++) {
             for (int j = 0; j < 12; j++) {

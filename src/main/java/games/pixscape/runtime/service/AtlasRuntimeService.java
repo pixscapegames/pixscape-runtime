@@ -85,6 +85,10 @@ public class AtlasRuntimeService {
         return AtlasAssetIndexBuilder.build(tag, atlas, required);
     }
 
+    protected boolean allowsNormalPreview() {
+        return false;
+    }
+
     public AtlasRuntimeService() {
     }
 
@@ -99,7 +103,11 @@ public class AtlasRuntimeService {
         NormalMapAtlas normals = null;
         try {
             FileHandle normalFile = atlasFile.sibling(tag + NormalMapAtlas.SUFFIX + ".atlas");
-            if (useNormalMaps && normalFile.exists()) normals = new NormalMapAtlas(tag, normalFile, atlas);
+            if (useNormalMaps) {
+                if (allowsNormalPreview() && normalFile.exists()) normals = new NormalMapAtlas(tag, normalFile, atlas);
+                else normals = NormalMapAtlas.embedded(tag, atlas);
+                if (normals == null && normalFile.exists()) normals = new NormalMapAtlas(tag, normalFile, atlas);
+            }
         } catch (RuntimeException failure) {
             atlas.dispose();
             if (normals != null) normals.dispose();
@@ -275,9 +283,10 @@ public class AtlasRuntimeService {
     }
 
     /**
-     * Cold scene-local publication. A null descriptor releases only this tag's normal lease.
+     * Editor preview only. A null descriptor releases just this tag’s normal lease.
      */
     public void replaceNormalMaps(String tag, FileHandle descriptor) {
+        if (!allowsNormalPreview()) throw new IllegalStateException("Publish the complete scene atlas for " + tag);
         AtlasAssetIndex colors = indexesByTag.get(tag);
         if (colors == null) {
             return;
@@ -291,9 +300,10 @@ public class AtlasRuntimeService {
     }
 
     /**
-     * Publish a validated normal mapping while keeping the color atlas and its identity.
+     * Editor preview only. Native scenes must publish a complete atlas.
      */
     public void publishNormalMaps(String tag, NormalMapAtlas next) {
+        if (!allowsNormalPreview()) throw new IllegalStateException("Publish the complete scene atlas for " + tag);
         NormalMapAtlas previous = normalAtlases.remove(tag);
         if (next != null) normalAtlases.put(tag, next);
         publicationRevisions.put(tag, nextPublicationRevision());
@@ -430,6 +440,16 @@ public class AtlasRuntimeService {
 
         // Snapshots built by Studio have their own publication barrier, independent of atlas tags.
         private final Object identity = new Object();
+        private final IntIntMap publishedLayers;
+
+        /** Detect stale handles, layer zero, and mutations of the borrowed map before drawing. */
+        public int normalLayer(int handle) {
+            int layer = handle2layer.get(handle, -1);
+            if (layer <= 0 || layer >= textureArray.getDepth() || publishedLayers.get(handle, -1) != layer)
+                throw new games.pixscape.runtime.render.lighting.LightingAdmissionException(
+                        "Invalid normal layer " + layer + " for handle " + handle + " in active publication");
+            return layer;
+        }
         private AtlasAssetIndex.Publication catalogue;
 
         /** Borrowed immutable mapping. Replacing the GPU snapshot always changes this token. */
@@ -446,6 +466,7 @@ public class AtlasRuntimeService {
         public TextureArrayBundle(TextureArray ta, IntIntMap map) {
             this.textureArray = ta;
             this.handle2layer = map;
+            publishedLayers = map == null ? null : new IntIntMap(map);
         }
     }
 
@@ -485,6 +506,10 @@ public class AtlasRuntimeService {
 
         if (caps == null) throw new IllegalArgumentException("GLCaps must not be null.");
         caps.validateTextureArray(arrayWidth, arrayHeight, 1 + sources.size);
+        int missing = 0;
+        for (Texture source : sources)
+            if (TextureRegistry.findHandle(source) == TextureRegistry.INVALID_HANDLE) missing++;
+        TextureRegistry.requireCapacity("world array", missing);
 
         Array<Pixmap> srcs = new Array<>(sources.size);
         Array<Pixmap> uploadLayers = new Array<>(1 + sources.size);
@@ -530,8 +555,18 @@ public class AtlasRuntimeService {
 
     // --------------- bundle cache + active tag ---------------
 
-    private static TextureArrayBundle buildPublishedBundle(TextureAtlas atlas, AtlasAssetIndex index) {
-        TextureArrayBundle bundle = buildTextureArrayFromAtlas(atlas);
+    private static TextureArrayBundle buildPublishedBundle(TextureAtlas atlas, AtlasAssetIndex index, NormalMapAtlas normals) {
+        Array<Texture> pages = getPageTextures(atlas);
+        if (normals != null) {
+            for (Texture page : normals.pages()) {
+                if (pages.contains(page, true)) continue;
+                if (page.getWidth() != fixedLayerSize() || page.getHeight() != fixedLayerSize())
+                    throw new IllegalStateException("Incompatible normal page " + page.getWidth() + "x"
+                            + page.getHeight() + ". Repack and re-export the scene in Studio.");
+                pages.add(page);
+            }
+        }
+        TextureArrayBundle bundle = buildTextureArrayFromTextures(pages);
         try {
             bundle.catalogue = index.verifyLayers(bundle.handle2layer);
             return bundle;
@@ -546,7 +581,7 @@ public class AtlasRuntimeService {
         if (b != null) return b;
         TextureAtlas a = atlases.get(tag);
         if (a == null) throw new IllegalStateException("No atlas for tag: " + tag);
-        b = buildPublishedBundle(a, indexesByTag.get(tag));
+        b = buildPublishedBundle(a, indexesByTag.get(tag), normalAtlases.get(tag));
         bundles.put(tag, b);
         logBundleEvent("build", tag, b.textureArray);
         return b;
@@ -571,7 +606,7 @@ public class AtlasRuntimeService {
         AtlasAssetIndex next = candidateIndex(tag, atlas);
         TextureArrayBundle rebuilt;
         try {
-            rebuilt = buildPublishedBundle(atlas, next);
+            rebuilt = buildPublishedBundle(atlas, next, normalAtlases.get(tag));
         } catch (RuntimeException failure) {
             next.dispose();
             throw failure;

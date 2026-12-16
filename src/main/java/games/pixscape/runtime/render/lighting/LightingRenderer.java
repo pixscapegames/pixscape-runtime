@@ -587,11 +587,17 @@ public final class LightingRenderer {
     // All retained lights traverse the same queue. Scissoring changes pixels, not admitted entries.
     private TextureArrayBundle receiverColors(FrameRenderQueue queue, LayerStateSOA layers) {
         TextureArrayBundle bundle = currentPublication();
-        if (allowStandalone && bundle != null) {
+        if (bundle != null) {
             for (int i = 0; i < queue.size; i++) {
-                if (drawsReceiver(queue, layers, i) && colorLayer(bundle, queue.textureHandle[i], true) < 0) {
-                    return null;
-                }
+                if (!drawsReceiver(queue, layers, i)) continue;
+                if (colorLayer(bundle, queue.textureHandle[i], allowStandalone) < 0) return null;
+                if (!useNormalMaps) continue;
+                LightingSurface surface = queue.sourceDomain[i] == FrameRenderQueue.SOURCE_TILED
+                        ? queue.lighting.tiles.get(queue.sourceSlot[i]) : queue.lighting.entities.get(queue.sourceEntity[i]);
+                if (surface == null || surface.normalMap == null) continue;
+                int handle = surface.normalMap.textureHandle;
+                if (allowStandalone && !bundle.handle2layer.containsKey(handle)) return null;
+                bundle.normalLayer(handle);
             }
         }
         if (bundle == null && !allowStandalone) {
@@ -614,8 +620,7 @@ public final class LightingRenderer {
             mapped = surface != null && surface.normalMap != null;
         }
         int lightCount = frame.diagnostic == 0 ? frame.lights.size : 1;
-        boolean selected = false;
-        TextureArrayBundle colors = null;
+        TextureArrayBundle colors = lightCount == 0 ? null : receiverColors(queue, layers);
         boolean clipped = frame.diagnostic == 0 && lightCount != 0;
         if (clipped) {
             LightingGlState.readScissor(saved, savedScissorBounds);
@@ -645,12 +650,7 @@ public final class LightingRenderer {
                 start = System.nanoTime();
                 draws = stats.drawCalls;
                 if (frame.timer != null) frame.timer.begin(LightingPassTimer.RECEIVERS);
-                if (!selected) {
-                    colors = receiverColors(queue, layers);
-                    selected = true;
-                } else {
-                    currentPublication();
-                }
+                currentPublication();
                 ShaderProgram lightReceiver = mapped ? mappedReceiver : receiver;
                 if (colors == null && publication != null) {
                     lightReceiver = mapped ? classicMappedReceiver : classicReceiver;
@@ -740,7 +740,7 @@ public final class LightingRenderer {
             shader.setUniformi("u_tex2", 2);
             shader.setUniformi("u_tex3", 3);
         }
-        if (mapped) {
+        if (mapped && !array) {
             shader.setUniformi("u_normal0", 5);
             shader.setUniformi("u_normal1", 6);
             shader.setUniformi("u_normal2", 7);

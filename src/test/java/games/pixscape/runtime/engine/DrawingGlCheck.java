@@ -126,7 +126,7 @@ public final class DrawingGlCheck extends ApplicationAdapter {
             Assert.assertEquals(0, calls);
             FrameRenderQueue q = engine.getFrameQueue();
             Assert.assertEquals(1, q.size);
-            Assert.assertEquals(2, SortKey64.localRank(q.sortKey[0]));
+            Assert.assertEquals(2, SortKey64.rankOfLocal(q.sortKey[0]));
             Assert.assertEquals(22, q.drawX(0, 0), 0);
             Assert.assertEquals(38, q.drawY(0, 0), 0);
             Assert.assertEquals(122, q.drawX(0, 2), 0);
@@ -331,14 +331,14 @@ public final class DrawingGlCheck extends ApplicationAdapter {
         engine.render();
         FrameRenderQueue queue = engine.getFrameQueue();
         Assert.assertEquals(1, queue.size);
-        Assert.assertEquals(1048575, SortKey64.localRank(queue.sortKey[0]));
+        Assert.assertEquals(1048575, SortKey64.rankOfLocal(queue.sortKey[0]));
         holes[0]++;
         Assert.assertThrows(IllegalArgumentException.class, engine::render);
         Assert.assertEquals(1, queue.size);
-        Assert.assertEquals(1048575, SortKey64.localRank(queue.sortKey[0]));
+        Assert.assertEquals(1048575, SortKey64.rankOfLocal(queue.sortKey[0]));
         holes[0] = 0;
         engine.render();
-        Assert.assertEquals(0, SortKey64.localRank(queue.sortKey[0]));
+        Assert.assertEquals(0, SortKey64.rankOfLocal(queue.sortKey[0]));
         h.dispose();
     }
 
@@ -496,7 +496,7 @@ public final class DrawingGlCheck extends ApplicationAdapter {
                 FrameRenderQueue queue = engine.getFrameQueue();
                 Assert.assertEquals(visible ? 2 : 1, queue.size);
                 if (visible) {
-                    Assert.assertEquals(1, SortKey64.localRank(queue.sortKey[1]));
+                    Assert.assertEquals(1, SortKey64.rankOfLocal(queue.sortKey[1]));
                 }
             } finally {
                 Gdx.gl.glViewport(0, 0, 128, 96);

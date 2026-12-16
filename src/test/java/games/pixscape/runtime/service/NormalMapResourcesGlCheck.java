@@ -35,7 +35,12 @@ public final class NormalMapResourcesGlCheck {
                 throw e.getCause();
             }
         });
-        AtlasRuntimeService service = new AtlasRuntimeService();
+        AtlasRuntimeService service = new AtlasRuntimeService() {
+            @Override
+            protected boolean allowsNormalPreview() {
+                return true;
+            }
+        };
         try {
             Gdx.gl = Gdx.gl20 = Gdx.gl30 = counted;
             service.load("A", root.child("A.atlas"), false);

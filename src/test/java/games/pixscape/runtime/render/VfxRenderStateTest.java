@@ -100,7 +100,7 @@ public class VfxRenderStateTest {
                 base + 5,
                 base + 6,
                 base + 7,
-                base + 8L,
+                base + 8,
                 base + 0.1f,
                 base + 0.2f,
                 base + 0.3f,
@@ -127,7 +127,7 @@ public class VfxRenderStateTest {
         Assert.assertEquals(base + 5, state.z[index]);
         Assert.assertEquals(base + 6, state.paramsId[index]);
         Assert.assertEquals(base + 7, state.customParamsId[index]);
-        Assert.assertEquals(base + 8L, state.sortKey[index]);
+        Assert.assertEquals(SortKey64.packLocalForBlend(base + 2, base + 3, base + 4, base + 5, base + 8), state.sortKey[index]);
         Assert.assertEquals(base + 0.1f, state.x1[index], 0f);
         Assert.assertEquals(base + 0.2f, state.y1[index], 0f);
         Assert.assertEquals(base + 0.3f, state.x2[index], 0f);

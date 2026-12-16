@@ -2223,29 +2223,14 @@ public final class PixscapeEngine {
     }
 
     /**
-     * Render-thread activation boundary. Returns false while normal assets are loading (HTML included).
-     * Call again before rendering until true. The previous mode remains effective until validation
+     * Render-thread activation uses the scene resources validated before READY.
+     * The previous mode remains effective until validation
      * succeeds; exceptions carry the admission/asset diagnostic. Individual lights are never changed.
      */
     public boolean setLightingEnabled(boolean enabled) {
         if (enabled == lightingEnabled) return true;
         if (world == null || !sceneLoaded) throw new IllegalStateException("Load a scene before changing lighting");
-        if (enabled && useNormalMaps && activeSceneAvailability != null) {
-            activeSceneAvailability.requestLightingNormals();
-            if (!activeSceneAvailability.update()) return false;
-            com.badlogic.gdx.graphics.g2d.TextureAtlas normals = activeSceneAvailability.normalAtlas();
-            String tag = activeSceneAvailability.sceneTag();
-            games.pixscape.runtime.service.NormalMapAtlas candidate = normals == null ? null
-                    : new games.pixscape.runtime.service.NormalMapAtlas(tag, normals, activeSceneAvailability.atlas(), false);
-            try {
-                games.pixscape.runtime.service.NormalMapAtlas.validateDeclarations(tag, activeSceneAvailability.atlas(), candidate,
-                        RuntimeProjectIO.loadTilesetProfiles(runtimeProjectDir), runtimeProjectDir);
-                atlasRuntimeService.publishNormalMaps(tag, candidate);
-            } catch (RuntimeException failure) {
-                if (candidate != null) candidate.dispose();
-                throw failure;
-            }
-        }
+        // Normal bindings belong to the immutable scene publication, even while lighting is disabled.
         boolean previous = frameQueue.lightingEnabled;
         try {
             frameQueue.setLightingEnabled(enabled);

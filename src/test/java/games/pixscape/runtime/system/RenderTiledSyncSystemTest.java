@@ -407,12 +407,14 @@ public class RenderTiledSyncSystemTest {
         Assert.assertEquals(prepared, order.preparationCount());
         int ref = refFor(f.map, 0, 0);
         long oldKey = f.tiledState.sortKey[ref];
+        int oldHandle = f.tiledState.textureHandle[ref];
         chunk.setAnimationFrameIndex(0, 2);
         chunk.dirtyLocalIndices.add(0);
         chunk.dirtyState = TileChunk.DirtyState.PARTIAL;
         f.world.process();
         Assert.assertEquals(prepared + 1, order.preparationCount());
-        Assert.assertNotEquals(oldKey, f.tiledState.sortKey[ref]);
+        Assert.assertEquals(oldKey, f.tiledState.sortKey[ref]);
+        Assert.assertNotEquals(oldHandle, f.tiledState.textureHandle[ref]);
         f.world.dispose();
     }
 
@@ -470,8 +472,8 @@ public class RenderTiledSyncSystemTest {
         Assert.assertEquals(1, fixture.tiledState.getVisibleTileLayerCount());
         Assert.assertEquals(mapEntity, fixture.tiledState.visibleTileLayerEntityId(0));
         Assert.assertEquals(25, fixture.tiledState.visibleTileLayerZIndex(0));
-        Assert.assertEquals(25, SortKey64.unpackZOrdered(
-                fixture.tiledState.visibleTileLayerCompositionKey(0)));
+        Assert.assertEquals(25, SortKey64.zOfLocal(
+                fixture.tiledState.visibleTileLayerLocalKey(0)));
         Assert.assertEquals(internalKey, fixture.tiledState.sortKey[firstRef]);
         Assert.assertEquals(compilations, fixture.tiledSync.persistentChunkCompilationCount());
     }

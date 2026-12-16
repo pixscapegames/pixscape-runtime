@@ -460,39 +460,34 @@ Geometry updates at normal publication and changed influence may grow shadow rep
 
 ## Render order and VFX migration
 
-Recompile all producers and consumers together, including GWT sources. Old packers,
-the single-word layer decoder, the ambiguous composition append and both
-mode-less VFX overloads were removed. Compiled Java clients may have inlined
-`TIE_BITS`, `MAX_TIE` and `DEFAULT_VFX_BUDGET`. Invalidate stored order caches
-and rebuild from authored fields. An old global word cannot serve as a local key.
+Recompile Runtime, Studio and expert clients together, including GWT sources.
+Discard cached orders and rebuild from authored fields. `addRaw`, the old
+`capture` method, handle-based packers and material IDs are gone. Recheck
+inlined constants including `TEX_BITS`, `LOCAL_MAX` and the handle limit
+(now on `TextureRegistry`). There is no conversion from old integers.
 
-A structured reference captures the effective layer (0 through 511) and a
-nonnegative 61-bit local key. Compare both values with `SortKey64.compareGlobal`.
-Retain both when detaching or caching. Handle lifetime is independent of the
-captured order. A recycled handle cannot make an old command drawable again.
+Sources and extracted quads retain a 49-bit local order and a separate layer.
+Composition stores one nonnegative 58-bit key. Compare composition keys directly.
+Read ranks with `rankOfLocal` or `rankOfComposition` at the corresponding site.
 
 ```java
-long k = SortKey64.packLocalForBlend(shader, blend, handle, layer, z, rank);
-composition.capture(domain, slot, layer, k);
+long local = SortKey64.packLocalForBlend(shader, blend, layer, z, rank);
+composition.captureLocal(domain, slot, layer, local);
 ```
 
-Local keys sort by signed Z and pass. Ordered pass 1 puts the rank before
-shader, blend and the full 12-bit handle. Passes 0 and 2 put the rank last.
-Code 3 is reserved. The material-first primitive can represent it for low-level
-tests. Rank is 0 through 1,048,575. Tiled canonical order still splits at 14 bits.
-One stable, global radix sort precedes group expansion and Spatial constraints.
-A group's layer orders the block. Each child retains its own drawing metadata.
-The extracted queue owns independent snapshots in final order. Do not resort it.
-
-`addRaw(domain, slot, raw)` is only for opaque unsigned numbers. Zero extension
-yields the same order as the pair `(raw >>> 61, raw & SortKey64.LOCAL_MAX)`.
-This defines mixed ordering including ties in arrival order. In a flat expert
-list, layer zero and an unassigned ECS layer use this numeric convention.
-Structured capture always requires a valid layer. No bit pattern selects a format.
+Effective layer (0 through 511), signed Z and pass precede all other fields.
+Pass 1 compares rank, shader and blend. Passes 0 and 2 compare shader, blend
+and rank. Complete ties retain arrival order across domains. Atlas placement
+and handle recycling cannot affect order or extend resource lifetime.
+Pass 3 is reserved and representable only for low-level layout tests.
+Rank is 0 through 1,048,575. Tiled canonical order still splits at 14 bits.
+Only an unassigned ECS layer in a flat list defaults to layer zero.
+One global sort precedes group expansion and Spatial constraints. Children
+retain their drawing metadata. Never resort the extracted queue.
 
 For each direct `VfxRenderState.addParticleQuad` supply the final argument
-`VfxAdmission.Priority.AUTOMATIC` or `EXPLICIT`. Supply a valid local key in
-both cases. Use a placeholder rank of zero for automatic draws. The engine
+`VfxAdmission.Priority.AUTOMATIC` or `EXPLICIT`. Both overloads take an int rank
+instead of a long key. Use a placeholder rank of zero for automatic draws. The engine
 counts proposals across producers including rejections. Never mask a slot
 number to derive a rank. Explicit ranks remain exact even at zero or when
 equal to the physical slot. Controlled emitters alone use `PARTICLE` immediately
@@ -576,3 +571,7 @@ remain Runtime-owned and must not be passed to releaseCopy.
 Third-party ParticlesAPI and CommonBatch implementations (including WorldBatch
 and ScreenBatch implementations) must implement the additional abstract
 methods and recompile. Old implementations cannot service calls to them.
+
+## Native lighting resources
+
+Use one active engine per application. Scene atlases and normal associations are immutable during gameplay. Lighting toggles use resources validated at scene load. Internal normal entries are excluded from `AssetsAPI`. A color reference and its optional normal can have different UVs and layers. Repack scenes with normal maps in Studio, export the project again and recompile consumers with the matching Runtime. Separate normal changes belong to Studio previews only.

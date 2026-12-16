@@ -50,12 +50,8 @@ final class GroundBatchGlCheck {
             Pixmap result = s.read();
             assertEquals(12, s.queue.size);
             int receiverDraws = s.forward ? s.submit.forwardRenderer().worldDraws : s.stats.receiverDraws;
-            if (scenario == 'F' && s.forward) {
-                assertEquals(8, s.submit.forwardRenderer().normalFlushes);
-                assertEquals(9, receiverDraws);
-            } else {
-                assertEquals(1, receiverDraws);
-            }
+            if (s.forward) assertEquals(0, s.submit.forwardRenderer().normalFlushes);
+            assertEquals(1, receiverDraws);
             if (scenario == 'C') {
                 baseline = s.stats.flushes;
             }

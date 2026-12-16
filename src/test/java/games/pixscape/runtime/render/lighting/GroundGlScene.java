@@ -53,20 +53,24 @@ final class GroundGlScene implements AutoCloseable {
         layers.touchLayerIndex(1);
         layers.enabled[0] = layers.enabled[1] = true;
         shader = ShaderRegistry.indexOf((forward ? ShaderMode.TEXTURE_ARRAY : ShaderMode.MULTI_TEXTURE).defaultShaderName());
-        Pixmap color = new Pixmap(32, 32, Pixmap.Format.RGBA8888);
+        Pixmap color = new Pixmap(128, 96, Pixmap.Format.RGBA8888);
         color.setColor(Color.WHITE);
         color.fill();
         white = new Texture(color);
         other = new Texture(color);
-        Pixmap alpha = new Pixmap(32, 32, Pixmap.Format.RGBA8888);
+        Pixmap alpha = new Pixmap(128, 96, Pixmap.Format.RGBA8888);
         alpha.setBlending(Pixmap.Blending.None);
         alpha.setColor(0xffffff99);
         alpha.fill();
         alpha.setColor(0xffffff55);
-        alpha.fillRectangle(6, 10, 7, 16);
+        alpha.fillRectangle(24, 30, 28, 48);
         mask = new Texture(alpha);
+        Array<Texture> normalPages = new Array<>();
+        NormalMapAtlas maps = normals(normalPages);
         if (forward) {
-            bundle = AtlasRuntimeService.buildTextureArrayFromTextures(Array.with(white, other, mask), 32, 32, GLCaps.detect());
+            Array<Texture> pages = Array.with(white, other, mask);
+            pages.addAll(normalPages);
+            bundle = AtlasRuntimeService.buildTextureArrayFromTextures(pages, 128, 96, GLCaps.detect());
             TextureArrayMeshBatch array = new TextureArrayMeshBatch(64);
             array.setTextureArrayBundle(bundle);
             batch = array;
@@ -74,6 +78,7 @@ final class GroundGlScene implements AutoCloseable {
             bundle = null;
             batch = new MultiTextureMeshBatch(64);
         }
+        for (Texture page : normalPages) page.getTextureData().consumePixmap().dispose();
         alpha.dispose();
         color.dispose();
         submit = new RenderSubmitSystem(layers, queue, camera, 0, 0, 0, batch, stats, new RenderStatsSink(100), forward);
@@ -114,22 +119,21 @@ final class GroundGlScene implements AutoCloseable {
         illuminate(0, -500, 1300, 4000);
         point.shadowQuality = 1;
         world.process();
-        geometry.publishAuthoringNormals(normals());
+        geometry.publishAuthoringNormals(maps);
         geometry.prepareRuntimeAvailability();
         resize(1024, 768, true);
         submit.setEnabled(true);
     }
 
     private Texture solid(int rgba) {
-        Pixmap p = new Pixmap(32, 32, Pixmap.Format.RGBA8888);
+        Pixmap p = new Pixmap(128, 96, Pixmap.Format.RGBA8888);
         p.setColor(rgba);
         p.fill();
         Texture t = new Texture(p);
-        p.dispose();
         return t;
     }
 
-    private NormalMapAtlas normals() {
+    private NormalMapAtlas normals(Array<Texture> pages) {
         TextureAtlas atlas = new TextureAtlas();
         int[] values = {0x8080ffff, 0xff8080ff, 0x008080ff, 0x80ff80ff, 0x800080ff, 0xc0c0daff};
         for (int i = 0; i < values.length; i++) {
@@ -140,7 +144,6 @@ final class GroundGlScene implements AutoCloseable {
         neutral.setColor(0x8080ffff);
         neutral.fill();
         atlas.addRegion("full__a33", new Texture(neutral), 0, 0, 128, 96);
-        neutral.dispose();
         // All 12 windows share the full atlas texels, including the linear filter footprint.
         Pixmap p = new Pixmap(128, 96, Pixmap.Format.RGBA8888);
         for (int y = 0; y < 96; y++) {
@@ -153,14 +156,13 @@ final class GroundGlScene implements AutoCloseable {
             }
         }
         Texture relief = new Texture(p);
-        p.dispose();
         atlas.addRegion("relief__a10", relief, 0, 0, 128, 96);
         for (int i = 0; i < 12; i++) {
             atlas.addRegion("tile__a" + (11 + i), relief, i % 4 * 32, (2 - i / 4) * 32, 32, 32);
         }
         // The same asymmetric quadrants in native and rotated storage.
-        Pixmap rotated = new Pixmap(32, 32, Pixmap.Format.RGBA8888);
-        Pixmap nativeMap = new Pixmap(32, 32, Pixmap.Format.RGBA8888);
+        Pixmap rotated = new Pixmap(128, 96, Pixmap.Format.RGBA8888);
+        Pixmap nativeMap = new Pixmap(128, 96, Pixmap.Format.RGBA8888);
         for (int y = 0; y < 32; y++) {
             for (int x = 0; x < 32; x++) {
                 int color = values[1 + x / 16 + 2 * (y / 16)];
@@ -168,10 +170,16 @@ final class GroundGlScene implements AutoCloseable {
                 rotated.drawPixel(31 - y, x, color);
             }
         }
+        // Match clamp-to-edge of the original 32x32 pages within the larger array.
+        for (Pixmap page : new Pixmap[]{nativeMap, rotated}) {
+            for (int i = 0; i <= 32; i++) {
+                page.drawPixel(32, i, page.getPixel(31, Math.min(i, 31)));
+                page.drawPixel(i, 32, page.getPixel(Math.min(i, 31), 31));
+            }
+        }
         atlas.addRegion("asym__a31", new Texture(nativeMap), 0, 0, 32, 32);
         atlas.addRegion("rot__a32", new Texture(rotated), 0, 0, 32, 32).rotate = true;
-        nativeMap.dispose();
-        rotated.dispose();
+        pages.addAll(AtlasRuntimeService.getPageTextures(atlas));
         return new NormalMapAtlas("ground", atlas, null);
     }
 

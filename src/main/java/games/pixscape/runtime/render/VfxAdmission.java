@@ -1,5 +1,6 @@
 package games.pixscape.runtime.render;
 
+import games.pixscape.runtime.service.TextureRegistry;
 import com.badlogic.gdx.math.Vector2;
 import games.pixscape.runtime.render.batch.performance.RenderStats;
 
@@ -176,8 +177,13 @@ public final class VfxAdmission {
             int layer = state.layerIndex[i];
             int position = positions[i];
             if (position >= EXPLICIT) {
-                SortKey64.validateVfx(layer, state.z[i], state.shader[i], state.blend[i],
-                        state.textureHandle[i], state.sortKey[i]);
+                TextureRegistry.checkHandleRange(state.textureHandle[i]);
+                long local = state.sortKey[i];
+
+                if (SortKey64.passOfLocal(local) == 3 || local != SortKey64.packLocalForBlend(
+                        state.shader[i], state.blend[i], layer, state.z[i], SortKey64.rankOfLocal(local))) {
+                    throw new IllegalArgumentException("Invalid VFX local order");
+                }
             }
             if (state.textureHandle[i] == 0) {
                 stats.vfxRejectedHandle++;
@@ -198,7 +204,7 @@ public final class VfxAdmission {
                     state.sortKey[i] = SortKey64.withTie(state.sortKey[i], automatic);
                 }
                 if (drawings == null) {
-                    composition.capture(RenderSourceDomain.SOURCE_VFX, i, layer, state.sortKey[i]);
+                    composition.captureLocal(RenderSourceDomain.SOURCE_VFX, i, layer, state.sortKey[i]);
                 } else if (!drawings.admit(i, composition)) {
                     staging.addVfxSlot(i);
                 }

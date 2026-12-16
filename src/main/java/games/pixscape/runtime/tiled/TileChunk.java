@@ -90,7 +90,9 @@ public final class TileChunk {
     public int renderRefCount;
 
     public transient IntArray renderableLocalIndices = new IntArray(false, 8);
-    private transient boolean[] renderableMembership;
+    // Zero denotes absence. An unsigned 16-bit position holds up to 65535 entries.
+    private transient char[] renderablePosition;
+    private transient int[] largePosition;
     public transient boolean renderMetadataDirty = true;
     public transient boolean hasVisualBounds = false;
     public transient float visualMinX;
@@ -131,12 +133,22 @@ public final class TileChunk {
         return renderableLocalIndices != null ? renderableLocalIndices.size : 0;
     }
 
+    /** One-based position in the publisher's traversal, zero if absent. */
+    public int renderablePosition(int localIndex) {
+        if (renderablePosition != null) return renderablePosition[localIndex];
+        return largePosition == null ? 0 : largePosition[localIndex];
+    }
+
+    private void setPosition(int localIndex, int position) {
+        if (renderablePosition != null) renderablePosition[localIndex] = (char) position;
+        else largePosition[localIndex] = position;
+    }
+
     public void clearRenderableRefs() {
         ensureRenderableStorage();
         renderableLocalIndices.clear();
-        for (int i = 0; i < renderableMembership.length; i++) {
-            renderableMembership[i] = false;
-        }
+        if (renderablePosition != null) java.util.Arrays.fill(renderablePosition, (char) 0);
+        else java.util.Arrays.fill(largePosition, 0);
         renderMetadataDirty = true;
     }
 
@@ -146,21 +158,20 @@ public final class TileChunk {
         }
 
         ensureRenderableStorage();
-        boolean wasRenderable = renderableMembership[localIndex];
-        if (renderable == wasRenderable) {
+        int position = renderablePosition(localIndex);
+        if (renderable == (position != 0)) {
             return;
         }
 
         if (renderable) {
-            renderableMembership[localIndex] = true;
             renderableLocalIndices.add(localIndex);
+            setPosition(localIndex, renderableLocalIndices.size);
         } else {
-            renderableMembership[localIndex] = false;
-            for (int i = 0; i < renderableLocalIndices.size; i++) {
-                if (renderableLocalIndices.get(i) == localIndex) {
-                    renderableLocalIndices.removeIndex(i);
-                    break;
-                }
+            // Unordered removal moves the last entry into the vacated position.
+            renderableLocalIndices.removeIndex(position - 1);
+            setPosition(localIndex, 0);
+            if (position <= renderableLocalIndices.size) {
+                setPosition(renderableLocalIndices.get(position - 1), position);
             }
         }
 
@@ -176,12 +187,14 @@ public final class TileChunk {
         if (renderableLocalIndices == null) {
             renderableLocalIndices = new IntArray(false, Math.min(Math.max(count, 1), 16));
         }
-        if (renderableMembership == null || renderableMembership.length != count) {
-            renderableMembership = new boolean[count];
+        int capacity = renderablePosition != null ? renderablePosition.length : largePosition != null ? largePosition.length : -1;
+        if (capacity != count) {
+            renderablePosition = count <= Character.MAX_VALUE ? new char[count] : null;
+            largePosition = count > Character.MAX_VALUE ? new int[count] : null;
             for (int i = 0; i < renderableLocalIndices.size; i++) {
                 int localIndex = renderableLocalIndices.get(i);
                 if (localIndex >= 0 && localIndex < count) {
-                    renderableMembership[localIndex] = true;
+                    setPosition(localIndex, i + 1);
                 }
             }
         }

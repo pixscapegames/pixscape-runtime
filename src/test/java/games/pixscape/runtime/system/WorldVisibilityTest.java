@@ -149,8 +149,7 @@ public class WorldVisibilityTest {
     }
 
     private int direct(int layer, float x, float[] corners, games.pixscape.runtime.render.VfxAdmission.Priority mode) {
-        long key = SortKey64.packLocalForBlend(0, BlendMode.ALPHA.id, 1, layer, 3, 0);
-        return vfx.addParticleQuad(1, 0, BlendMode.ALPHA.id, layer, 3, 5, 6, key,
+        return vfx.addParticleQuad(1, 0, BlendMode.ALPHA.id, layer, 3, 5, 6, 0,
                 x, 20, x, 24, x + 4, 24, x + 4, 20, 0, 0, 1, 1, 1,
                 (byte) 0, -1, corners, null, -1, 1, mode);
     }
@@ -206,7 +205,7 @@ public class WorldVisibilityTest {
         ecs.layerIndex[slot] = 0;
         ecs.textureHandle[slot] = 1;
         ecs.blend[slot] = BlendMode.ALPHA.id;
-        ecs.sortKey[slot] = SortKey64.packLocalForBlend(0, BlendMode.ALPHA.id, 1, 0, z, 1);
+        ecs.sortKey[slot] = SortKey64.packLocalForBlend(0, BlendMode.ALPHA.id, 0, z, 1);
     }
 
     @Test
@@ -238,12 +237,12 @@ public class WorldVisibilityTest {
         seed(4, 1, 5, 1);
         int automatic = direct(0, 7, null);
         int explicit = direct(0, 8, null, games.pixscape.runtime.render.VfxAdmission.Priority.EXPLICIT);
-        vfx.sortKey[explicit] = SortKey64.packLocalForBlend(0, BlendMode.ALPHA.id, 1, 0, 3, 0);
+        vfx.sortKey[explicit] = SortKey64.packLocalForBlend(0, BlendMode.ALPHA.id, 0, 3, 0);
         extract();
         assertEquals(3, queue.size);
         assertEquals(explicit, queue.sourceSlot[1]);
         assertEquals(automatic, queue.sourceSlot[2]);
-        assertEquals(4, SortKey64.unpackTieOrdered(queue.sortKey[2]));
+        assertEquals(4, SortKey64.rankOfLocal(queue.sortKey[2]));
     }
 
     @Test
@@ -263,7 +262,7 @@ public class WorldVisibilityTest {
             assertEquals(n - queue.size, stats.vfxOverflow);
             for (int i = 0; i < queue.size; i++) {
                 assertEquals(i + 16, queue.sourceSlot[i]);
-                assertEquals(i + 16, SortKey64.unpackTieOrdered(queue.sortKey[i]));
+                assertEquals(i + 16, SortKey64.rankOfLocal(queue.sortKey[i]));
             }
         }
     }

@@ -323,7 +323,9 @@ final class LightingBatch {
         int slot = colorSlot(texture);
         games.pixscape.runtime.service.NormalMapBinding normal = shadow ? null : surface.normalMap;
         int normalSlot = -1;
-        if (!shadow && mapped && normal != null) {
+        if (!shadow && mapped && normal != null && colorArray != null) {
+            normalSlot = colorArray.normalLayer(normal.textureHandle);
+        } else if (!shadow && mapped && normal != null) {
             for (int i = 0; i < normalTextures; i++)
                 if (normalHandles[i] == normal.textureHandle) {
                     normalSlot = i;
@@ -346,6 +348,9 @@ final class LightingBatch {
             basis.set(normal, quad, groundMap, false, mirrorNormalX, mirrorNormalY);
         }
         int encodedSlot = groundMap ? NormalMapBasis.GROUND_OFFSET + normalSlot : normalSlot;
+        if (colorArray != null) {
+            encodedSlot = normalSlot < 0 ? 0 : groundMap ? -normalSlot : normalSlot;
+        }
         int packed = NumberUtils.floatToIntColor(color);
         float r = (packed & 255) / 255f, g = ((packed >>> 8) & 255) / 255f, b = ((packed >>> 16) & 255) / 255f, a = ((packed >>> 24) & 255) / 255f;
         float[] source = shadow && surface.shadowVertices != null ? surface.shadowVertices : !shadow && surface.receiverVertices != null ? surface.receiverVertices : surface.vertices;
@@ -485,7 +490,7 @@ final class LightingBatch {
         }
         shader.bind();
         bindTextures(handles, textures);
-        if (mapped) bindNormalTextures();
+        if (mapped && colorArray == null) { bindNormalTextures(); }
         Mesh active = mapped ? mappedMesh : mesh;
         if (retainReplay) {
             if (mapped || replayCount >= replayBatches.size)

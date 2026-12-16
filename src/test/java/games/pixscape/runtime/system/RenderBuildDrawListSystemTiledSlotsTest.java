@@ -30,11 +30,11 @@ public class RenderBuildDrawListSystemTiledSlotsTest {
         layerState.enabled[0] = true;
 
         int tiledRenderRef = tiledState.registerRef();
-        tiledState.setRenderDataForRef(tiledRenderRef, 1, 1, 1, 0, 0, 0, 10L,
+        tiledState.setLocalRenderDataForRef(tiledRenderRef, 1, 1, 1, 0, 0, 0, 10L,
                 0f, 0f, 1f, 0f, 1f, 1f, 0f, 1f,
                 0f, 0f, 1f, 1f, 1f, 1f, (byte) 0);
         tiledState.addVisibleRef(tiledRenderRef);
-        tiledState.addVisibleTileLayer(7, 0, 0, 10L, 0, 1);
+        tiledState.addLocalTileLayer(7, 0, 0, 10L, 0, 1);
 
         // Act
         world.process();

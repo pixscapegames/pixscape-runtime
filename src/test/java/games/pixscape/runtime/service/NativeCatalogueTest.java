@@ -9,7 +9,6 @@ import com.badlogic.gdx.graphics.g2d.TextureAtlas.TextureAtlasData;
 import games.pixscape.runtime.api.AssetRegionRef;
 import games.pixscape.runtime.api.AssetsAPI;
 import games.pixscape.runtime.engine.PixscapeEngine;
-import games.pixscape.runtime.render.SortKey64;
 import games.pixscape.runtime.tiled.TileQuadTransforms;
 import games.pixscape.runtime.tiled.TiledLayerData;
 import org.junit.After;
@@ -415,7 +414,7 @@ public class NativeCatalogueTest {
         service.loadBorrowed("scene", atlas(original));
         AtlasRegionMetadata current = service.resolveCached(7, "scene");
         int revision = service.publicationRevision("scene");
-        int remaining = SortKey64.MAX_TEXTURE_HANDLE - 2;
+        int remaining = TextureRegistry.MAX_TEXTURE_HANDLE - 2;
         AtlasAssetIndex full = AtlasAssetIndex.fromDescriptor("full", pages(remaining));
         try {
             boolean[] used = new boolean[4096];

@@ -69,6 +69,7 @@ final class AtlasAssetIndexBuilder {
                         texture.getWidth(), texture.getHeight());
                 source.file = handle;
             }
+            if (NormalMapAtlas.isEmbedded(r.name)) continue;
             builder.add(new Frame(source, r, null, r.name, r.index));
             if (required != null && required.size > 0 && r.name != null) {
                 required.remove(r.name);
@@ -104,6 +105,7 @@ final class AtlasAssetIndexBuilder {
                 throw new IllegalStateException("Atlas '" + tag + "' invalid bounds for " + r.name
                         + " on " + p.name + " (" + source.width + "x" + source.height + ")");
             }
+            if (NormalMapAtlas.isEmbedded(r.name)) continue;
             builder.add(new Frame(source, null, r, r.name, r.index));
         }
         return builder.finish();

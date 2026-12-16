@@ -65,7 +65,9 @@ public final class ForwardAdmission {
             validateMaterial(e, q.shader[i], q.blend[i], q.sourceDomain[i] == FrameRenderQueue.SOURCE_VFX);
             validateTexture(e, q.textureHandle[i], bundle);
             LightingSurface s = q.sourceDomain[i] == FrameRenderQueue.SOURCE_TILED ? q.lighting.tiles.get(q.sourceSlot[i]) : q.lighting.entities.get(e);
-            validateSurface(e, s, useNormalMaps);
+            validateSurface(e, s, false);
+            if (useNormalMaps && s != null && s.normalMap != null)
+                bundle.normalLayer(s.normalMap.textureHandle);
         }
     }
 
