@@ -81,7 +81,7 @@ public final class MultiTextureMeshBatch implements MetricsBatch {
         Arrays.fill(this.unitHandle, -1);
 
         // Mesh: a_position (2), a_texCoord0 (2), a_color (4), a_texIndex (1)
-        this.mesh = new Mesh(
+        this.mesh = new Mesh(BatchFactory.vertexDataType(),
                 true, maxVerts, maxIndices,
                 new VertexAttribute(Usage.Position, 2, "a_position"),
                 new VertexAttribute(Usage.TextureCoordinates, 2, "a_texCoord0"),

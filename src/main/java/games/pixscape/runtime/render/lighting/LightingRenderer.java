@@ -1,5 +1,6 @@
 package games.pixscape.runtime.render.lighting;
 
+import games.pixscape.runtime.render.batch.BatchFactory;
 import com.artemis.Aspect;
 import com.artemis.ComponentMapper;
 import com.artemis.EntitySubscription;
@@ -181,7 +182,7 @@ public final class LightingRenderer {
             }
             accumulate = compile(version + "in vec3 a_position;in vec2 a_texCoord0;out vec2 uv;void main(){uv=a_texCoord0;gl_Position=vec4(a_position,1.);}",
                     version + "in vec2 uv;uniform sampler2D u_original,u_contribution;out vec4 result;void main(){vec3 base=texture(u_original,uv).rgb,c=texture(u_contribution,uv).rgb;result=vec4(c/max(base,vec3(1./65536.)),0.);}");
-            screen = new Mesh(true, 4, 6, VertexAttribute.Position(), VertexAttribute.TexCoords(0));
+            screen = new Mesh(BatchFactory.vertexDataType(), true, 4, 6, VertexAttribute.Position(), VertexAttribute.TexCoords(0));
             screen.setVertices(new float[]{-1, -1, 0, 0, 0, -1, 1, 0, 0, 1, 1, 1, 0, 1, 1, 1, -1, 0, 1, 0});
             screen.setIndices(new short[]{0, 1, 2, 2, 3, 0});
         }
@@ -893,6 +894,8 @@ public final class LightingRenderer {
         atlas.getTextureAttachments().get(1).bind(identityUnit);
         prepareShadowTarget(secondAtlas, false);
         secondShadow.bind();
+        // Managed shader relinking resets sampler values, even if GL reused the name.
+        secondShadow.setUniformi("u_firstIdentity", identityUnit);
         secondShadow.setUniformi("u_entityParams", 11);
         secondShadow.setUniformf("u_time", surfaceTime);
         secondShadow.setUniformf("u_light", l.x, l.y, l.z);

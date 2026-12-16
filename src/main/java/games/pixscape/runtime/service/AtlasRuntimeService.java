@@ -528,6 +528,10 @@ public class AtlasRuntimeService {
         private AtlasAssetIndex.Publication catalogue;
         private boolean superseded;
 
+        public boolean contextLost() {
+            return textureArray instanceof ContextTextureArray && ((ContextTextureArray) textureArray).lost();
+        }
+
         /** Native queues require immutable mappings even for a direct, unlit pass. */
         public boolean nativePages() {
             return catalogue != null && catalogue.logical;
@@ -548,6 +552,9 @@ public class AtlasRuntimeService {
 
         /** Borrowed immutable mapping. Replacing the GPU snapshot always changes this token. */
         public Object publicationToken() {
+            if (contextLost()) {
+                throw new IllegalStateException("World array belongs to a lost GL context");
+            }
             if (superseded) throw new IllegalStateException("Retired world array");
             if (catalogue != null) {
                 catalogue.requireCurrent();
@@ -700,7 +707,11 @@ public class AtlasRuntimeService {
                 }
                 TextureArrayBundle rebuilt = upload.finish();
                 TextureArrayBundle retired = bundles.put(tag, rebuilt);
-                publicationRevisions.put(tag, nextPublicationRevision());
+                // A lost context only replaces GPU storage. A logical republish would
+                // rebind live animations and particles despite the unchanged catalogue.
+                if (retired == null || !retired.contextLost()) {
+                    publicationRevisions.put(tag, nextPublicationRevision());
+                }
                 if (retired != null) {
                     retired.superseded = true;
                 deferDispose(retired);

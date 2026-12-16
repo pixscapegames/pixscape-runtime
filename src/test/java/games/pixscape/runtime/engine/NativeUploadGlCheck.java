@@ -25,6 +25,7 @@ final class NativeUploadGlCheck {
     private static final String TAG = "test";
 
     static void verify() throws Exception {
+        meshReload();
         registry();
         FileHandle root = Gdx.files.absolute(Files.createTempDirectory("native-upload").toString());
         try {
@@ -34,6 +35,57 @@ final class NativeUploadGlCheck {
         }
         borrowed();
         progressive();
+    }
+
+    private static void meshReload() throws Exception {
+        var original = Gdx.app;
+        var vao = BufferUtils.newIntBuffer(1);
+        int previous = state(GL30.GL_VERTEX_ARRAY_BINDING);
+        Gdx.gl30.glGenVertexArrays(1, vao);
+        // Desktop core requires an active VAO even for the plain GLES VBO path.
+        Gdx.gl30.glBindVertexArray(vao.get(0));
+        Gdx.app = (com.badlogic.gdx.Application) java.lang.reflect.Proxy.newProxyInstance(
+                original.getClass().getClassLoader(), new Class<?>[]{com.badlogic.gdx.Application.class},
+                (proxy, method, args) -> {
+                    switch (method.getName()) {
+                        case "getType": return com.badlogic.gdx.Application.ApplicationType.Android;
+                        case "equals": return proxy == args[0];
+                        case "hashCode": return System.identityHashCode(proxy);
+                        default: return method.invoke(original, args);
+                    }
+                });
+        try {
+            var batch = new games.pixscape.runtime.render.batch.TextureArrayMeshBatch(1);
+            var shader = new com.badlogic.gdx.graphics.glutils.ShaderProgram(
+                    "#version 150\nin vec2 a_position; void main(){gl_Position=vec4(a_position,0,1);}",
+                    "#version 150\nout vec4 color; void main(){color=vec4(1);}");
+            try {
+                assertTrue(shader.getLog(), shader.isCompiled());
+                var field = batch.getClass().getDeclaredField("mesh");
+                field.setAccessible(true);
+                var mesh = (com.badlogic.gdx.graphics.Mesh) field.get(batch);
+                var enabled = BufferUtils.newIntBuffer(1);
+                for (int attempt = 0; attempt < 2; attempt++) {
+                    if (attempt == 1) {
+                        com.badlogic.gdx.graphics.Mesh.invalidateAllMeshes(Gdx.app);
+                    }
+                    Gdx.gl30.glBindVertexArray(vao.get(0));
+                    mesh.bind(shader);
+                    Gdx.gl.glGetVertexAttribiv(shader.getAttributeLocation("a_position"),
+                            GL20.GL_VERTEX_ATTRIB_ARRAY_ENABLED, enabled);
+                    mesh.unbind(shader);
+                    assertEquals("Position enabled on bind " + attempt, 1, enabled.get(0));
+                }
+            } finally {
+                shader.dispose();
+                batch.close();
+            }
+        } finally {
+            com.badlogic.gdx.graphics.Mesh.clearAllMeshes(Gdx.app);
+            Gdx.app = original;
+            Gdx.gl30.glBindVertexArray(previous);
+            Gdx.gl30.glDeleteVertexArrays(1, vao);
+        }
     }
 
     private static void registry() throws Exception {
@@ -200,6 +252,36 @@ final class NativeUploadGlCheck {
             engine.loadScene(TAG);
             var image = engine.api().assets().region(2);
             assertTrue(image.isCurrent());
+            // Replay LibGDX's managed-texture callback on a living desktop context.
+            // Keep the old names live as collision witnesses and release them ourselves.
+            var white = games.pixscape.runtime.render.InternalTextures.whiteTexture();
+            assertTrue("The internal white must participate in context invalidation", white.isManaged());
+            int oldWhite = white.getTextureObjectHandle();
+            var old = engine.getAtlasRuntimeService().bundle(TAG);
+            int revision = engine.getAtlasRuntimeService().publicationRevision(TAG);
+            int oldArray = old.textureArray.getTextureObjectHandle();
+            var before = engine.getWorld();
+            var reload = Texture.class.getDeclaredMethod("reload");
+            reload.setAccessible(true);
+            reload.invoke(white);
+            try {
+                assertThrows(IllegalStateException.class, old::publicationToken);
+                engine.resize(128, 96);
+                engine.render();
+                var restored = engine.getAtlasRuntimeService().bundle(TAG);
+                assertNotSame(old, restored);
+                assertEquals(revision, engine.getAtlasRuntimeService().publicationRevision(TAG));
+                restored.publicationToken();
+                assertSame(before, engine.getWorld());
+                assertTrue(image.isCurrent());
+                assertTrue(Gdx.gl.glIsTexture(oldArray));
+                engine.resize(128, 96);
+                engine.render();
+                assertSame(restored, engine.getAtlasRuntimeService().bundle(TAG));
+            } finally {
+                Gdx.gl.glDeleteTexture(oldWhite);
+                Gdx.gl.glDeleteTexture(oldArray);
+            }
             var loading = engine.beginLoadScene(TAG);
             while (loading.phase() != games.pixscape.runtime.loading.SceneLoadPhase.RUNTIME) {
                 assertFalse(loading.isFailed());

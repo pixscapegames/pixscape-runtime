@@ -77,10 +77,7 @@ public final class TextureArrayMeshBatch implements MetricsBatch {
         int maxVerts = this.maxQuads * 4;
         int maxIndices = this.maxQuads * 6;
 
-        Mesh.VertexDataType vertexDataType =
-                (Gdx.gl30 != null)
-                        ? Mesh.VertexDataType.VertexBufferObjectWithVAO
-                        : Mesh.VertexDataType.VertexBufferObject;
+        Mesh.VertexDataType vertexDataType = BatchFactory.vertexDataType();
 
         // Mesh: a_position (2), a_texCoord0 (2), a_color (packed), a_layer (1)
         this.mesh = new Mesh(

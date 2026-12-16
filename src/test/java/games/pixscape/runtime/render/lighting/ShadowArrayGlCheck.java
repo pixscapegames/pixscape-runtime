@@ -102,7 +102,16 @@ public final class ShadowArrayGlCheck extends ApplicationAdapter {
             Assert.assertTrue(light.arrayShadows);
             Assert.assertEquals(1, front.shadowLayer);
             Assert.assertEquals(0, frame.casters.peek().shadowLayer);
+            // A relink after EGL loss resets sampler uniforms to unit zero.
+            Field field = LightingRenderer.class.getDeclaredField("secondShadow");
+            field.setAccessible(true);
+            var shader = (com.badlogic.gdx.graphics.glutils.ShaderProgram) field.get(renderer);
+            shader.bind();
+            shader.setUniformi("u_firstIdentity", 0);
             trace(renderer);
+            var unit = BufferUtils.newIntBuffer(1);
+            Gdx.gl.glGetUniformiv(shader.getHandle(), shader.getUniformLocation("u_firstIdentity"), unit);
+            Assert.assertEquals(1, unit.get(0));
             assertDepths(renderer, SIZE / 8);
             active = next;
             Assert.assertThrows(LightingAdmissionException.class, () -> renderer.renderShadows(frame, stats));

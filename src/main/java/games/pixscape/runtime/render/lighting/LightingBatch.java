@@ -1,5 +1,6 @@
 package games.pixscape.runtime.render.lighting;
 
+import games.pixscape.runtime.render.batch.BatchFactory;
 import com.badlogic.gdx.Application;
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.graphics.*;
@@ -101,7 +102,7 @@ final class LightingBatch {
             return;
         }
         if (mappedMesh == null)
-            mappedMesh = new Mesh(false, CAPACITY, 0, new VertexAttribute(VertexAttributes.Usage.Position, 3, "a_position"),
+            mappedMesh = new Mesh(BatchFactory.vertexDataType(), false, CAPACITY, 0, new VertexAttribute(VertexAttributes.Usage.Position, 3, "a_position"),
                     new VertexAttribute(VertexAttributes.Usage.TextureCoordinates, 2, "a_uv"),
                     new VertexAttribute(VertexAttributes.Usage.Normal, 3, "a_normal"),
                     new VertexAttribute(VertexAttributes.Usage.ColorUnpacked, 4, "a_color"),
@@ -116,7 +117,7 @@ final class LightingBatch {
     }
 
     private static Mesh shadowMesh() {
-        return new Mesh(false, CAPACITY, 0,
+        return new Mesh(BatchFactory.vertexDataType(), false, CAPACITY, 0,
                 new VertexAttribute(VertexAttributes.Usage.Position, 3, "a_position"),
                 new VertexAttribute(VertexAttributes.Usage.TextureCoordinates, 2, "a_uv"),
                 new VertexAttribute(VertexAttributes.Usage.ColorUnpacked, 4, "a_color"),
@@ -138,7 +139,7 @@ final class LightingBatch {
                 new VertexAttribute(VertexAttributes.Usage.Generic, 3, "a_curveNormal"),
                 new VertexAttribute(VertexAttributes.Usage.Generic, 2, "a_surfaceMaterial"),
                 new VertexAttribute(VertexAttributes.Usage.Generic, 4, "a_surfaceRegion")};
-        return new Mesh(false, CAPACITY, 0, attributes);
+        return new Mesh(BatchFactory.vertexDataType(), false, CAPACITY, 0, attributes);
     }
 
     /**

@@ -37,7 +37,7 @@ public final class MeshBatch implements MetricsBatch {
         int maxVerts = this.maxQuads * 4;
         int maxIndices = this.maxQuads * 6;
 
-        mesh = new Mesh(
+        mesh = new Mesh(BatchFactory.vertexDataType(),
                 false,                // isStatic
                 maxVerts,
                 maxIndices,

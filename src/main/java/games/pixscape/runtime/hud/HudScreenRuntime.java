@@ -125,6 +125,15 @@ public final class HudScreenRuntime implements Disposable {
         if (current != null) current.act(delta);
     }
 
+    /** Rebind the existing session without re-registering actors or input listeners. */
+    public void restoreContext() {
+        ActiveHudScreen current = active;
+        if (current != null) {
+            current.resources().restoreContext();
+            current.session().hudBatch().setTextureArrayBundle(current.resources().textureArrayBundle());
+        }
+    }
+
     public void draw() {
         ActiveHudScreen current = active;
         if (current != null) current.draw();

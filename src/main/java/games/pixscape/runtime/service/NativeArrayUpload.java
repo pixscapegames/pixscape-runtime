@@ -5,7 +5,6 @@ import com.badlogic.gdx.graphics.GL20;
 import com.badlogic.gdx.graphics.GL30;
 import com.badlogic.gdx.graphics.Pixmap;
 import com.badlogic.gdx.graphics.Texture;
-import com.badlogic.gdx.graphics.TextureArray;
 import com.badlogic.gdx.graphics.TextureArrayData;
 import com.badlogic.gdx.utils.BufferUtils;
 import com.badlogic.gdx.utils.IntIntMap;
@@ -22,7 +21,7 @@ final class NativeArrayUpload {
     private final Storage storage;
     private final IntIntMap layers;
     private final IntBuffer scratch = BufferUtils.newIntBuffer(1);
-    private TextureArray array;
+    private ContextTextureArray array;
     private Pixmap conversion;
     private int layer;
 
@@ -59,14 +58,19 @@ final class NativeArrayUpload {
     }
 
     boolean advance() {
-        if (layer != 0) beginStep();
+        if (array != null && array.lost()) {
+            // The CPU catalogue and its handles are still owned by this candidate.
+            dispose();
+            layer = 0;
+        }
+        beginStep();
         int binding = read(GL30.GL_TEXTURE_BINDING_2D_ARRAY);
         int alignment = read(GL20.GL_UNPACK_ALIGNMENT);
         Page page = layer == 0 ? null : index.page(layer - 1);
         try {
             Gdx.gl30.glPixelStorei(GL20.GL_UNPACK_ALIGNMENT, 1);
             if (array == null) {
-                array = new TextureArray(storage);
+                array = new ContextTextureArray(storage);
                 array.setFilter(Texture.TextureFilter.Linear, Texture.TextureFilter.Linear);
                 checkGl();
             }

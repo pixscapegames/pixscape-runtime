@@ -48,6 +48,18 @@ public final class HudResources implements Disposable {
     private TextTooltip.TextTooltipStyle builtInTextTooltipStyle;
     private Window.WindowStyle builtInWindowStyle;
     private TextureAtlas atlas;
+    private Array<Texture> orderedPages;
+
+    /** Rebuild only the HUD array. The managed pages, Skin and Stage remain live. */
+    public void restoreContext() {
+        if (textureArrayBundle != null && textureArrayBundle.contextLost()) {
+            AtlasRuntimeService.TextureArrayBundle next = AtlasRuntimeService.buildTextureArrayFromTextures(
+                    orderedPages, textureProfile.pageWidth(), textureProfile.pageHeight(), GLCaps.detect());
+            textureArrayBundle.textureArray.dispose();
+            textureArrayBundle = next;
+        }
+    }
+
     private AtlasRuntimeService.TextureArrayBundle textureArrayBundle;
     private boolean disposed;
 
@@ -224,6 +236,7 @@ public final class HudResources implements Disposable {
             HudResources resources = new HudResources(
                     atlasData != null ? atlasId : null,
                     profile, skins, bitmapFonts, atlas, bundle);
+            resources.orderedPages = orderedPages;
             completed = true;
             return resources;
         } finally {
@@ -643,6 +656,7 @@ public final class HudResources implements Disposable {
             if (failure == null) failure = disposalFailure;
         }
         textureArrayBundle = null;
+        orderedPages = null;
         atlas = null;
         if (failure != null) throw failure;
     }

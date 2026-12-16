@@ -75,9 +75,6 @@ public final class ForwardLightingGlCheck {
         Assert.assertEquals(1, bundle.handle2layer.get(TextureRegistry.handleOf(texture), -1));
         Assert.assertEquals(2, bundle.handle2layer.get(TextureRegistry.handleOf(belowCutout), -1));
         Assert.assertEquals(3, bundle.handle2layer.get(TextureRegistry.handleOf(aboveCutout), -1));
-        p.dispose();
-        low.dispose();
-        high.dispose();
         neutral.dispose();
         TextureArrayMeshBatch batch = new TextureArrayMeshBatch(64);
         batch.setTextureArrayBundle(bundle);
@@ -276,11 +273,16 @@ public final class ForwardLightingGlCheck {
         Assert.assertTrue("GLSL ES compile: " + esProgram.getLog(), esProgram.isCompiled());
         esProgram.dispose();
         Assert.assertEquals(GL20.GL_NO_ERROR, Gdx.gl.glGetError());
+        // The second array reads the original PixmapTextureData again.
+        Assert.assertFalse(p.isDisposed() || low.isDisposed() || high.isDisposed());
         NormalMapsDisabledGlCheck.verify(texture, belowCutout, aboveCutout);
         games.pixscape.runtime.service.NormalMapResourcesGlCheck.verify();
         world.dispose();
         batch.close();
         bundle.textureArray.dispose();
+        p.dispose();
+        low.dispose();
+        high.dispose();
         texture.dispose();
         belowCutout.dispose();
         aboveCutout.dispose();

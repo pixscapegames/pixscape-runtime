@@ -1,5 +1,6 @@
 package games.pixscape.runtime.render;
 
+import games.pixscape.runtime.render.batch.BatchFactory;
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.graphics.*;
 import com.badlogic.gdx.graphics.glutils.ShaderProgram;
@@ -26,7 +27,7 @@ final class AmbientContributionBatch implements Disposable {
         if (mesh != null) return;
         try {
             data = new float[CAPACITY * 4 * STRIDE];
-            mesh = new Mesh(false, CAPACITY * 4, CAPACITY * 6,
+            mesh = new Mesh(BatchFactory.vertexDataType(), false, CAPACITY * 4, CAPACITY * 6,
                     new VertexAttribute(VertexAttributes.Usage.Position, 2, "a_position"),
                     new VertexAttribute(VertexAttributes.Usage.TextureCoordinates, 2, "a_uv"),
                     new VertexAttribute(VertexAttributes.Usage.ColorUnpacked, 4, "a_color"),

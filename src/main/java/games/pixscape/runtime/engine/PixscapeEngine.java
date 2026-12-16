@@ -34,6 +34,7 @@ import games.pixscape.runtime.particle.ParticleEffectPath;
 import games.pixscape.runtime.profiling.SystemProfiler;
 import games.pixscape.runtime.profiling.SystemProfilers;
 import games.pixscape.runtime.render.*;
+import games.pixscape.runtime.render.InternalTextures;
 import games.pixscape.runtime.render.batch.BatchFactory;
 import games.pixscape.runtime.render.batch.GLCaps;
 import games.pixscape.runtime.render.batch.MetricsBatch;
@@ -125,6 +126,7 @@ public final class PixscapeEngine {
     private AtlasRuntimeService atlasRuntimeService;
     private String defaultShaderName;
     private HudScreenRuntime hudScreenRuntime;
+    private Object graphicsContext = InternalTextures.contextToken();
     private RuntimeException lastSceneDefaultHudFailure;
 
     private final IdentityRegistry identityRegistry = new IdentityRegistry();
@@ -975,6 +977,7 @@ public final class PixscapeEngine {
         if (activeSceneLoad != null
                 && !activeSceneLoad.isReady() && !activeSceneLoad.isFailed()) return;
         requireOutsideRender();
+        restoreGraphics(activeSceneAvailability);
         if (world != null) {
             // Deferred completions can synchronously replace the world and its drawing scope.
             deliverGameObjectSpawns();
@@ -1983,6 +1986,30 @@ public final class PixscapeEngine {
         }
     }
 
+    // Called at safe boundaries on the GL thread. The backend has reloaded managed
+    // resources by now. Keep the CPU scene alive and reject any retired GPU token.
+    private void restoreGraphics(SceneAvailabilityPlan scene) {
+        Object current = InternalTextures.contextToken();
+        if (graphicsContext == current || scene == null) {
+            return;
+        }
+        AtlasRuntimeService.TextureArrayBundle bundle = atlasRuntimeService.bundle(scene.sceneTag());
+        if (bundle != null && bundle.contextLost()) {
+            detachSceneBatch();
+            frameQueue.clear();
+            AtlasRuntimeService.TextureArrayBundle next = atlasRuntimeService.rebuildBundle(scene.sceneTag());
+            metricsBatch.setTextureArrayBundle(next);
+            atlasRuntimeService.flushDeferredDisposals();
+        }
+        if (scene.hudResources() != null) {
+            scene.hudResources().restoreContext();
+        }
+        if (hudScreenRuntime != null) {
+            hudScreenRuntime.restoreContext();
+        }
+        graphicsContext = current;
+    }
+
     private void detachSceneBatch() {
         if (metricsBatch != null) {
             metricsBatch.abort();
@@ -2504,15 +2531,16 @@ public final class PixscapeEngine {
                         return;
                     case RUNTIME:
                         if (runtimeStep == 0) {
-                        SceneMetaRuntime meta = cfg.getSceneMeta(candidate.sceneName());
-                        float fraction = atlasRuntimeService.advanceNative(candidate.sceneTag(),
-                                candidate.atlas(), candidate.normalAtlas(), meta.useNormalMaps ? tilesetProfiles : null);
-                        if (fraction < 1f) {
-                            setProgress(0.70f + 0.29f * fraction / RUNTIME_STEP_COUNT);
-                            return;
+                            SceneMetaRuntime meta = cfg.getSceneMeta(candidate.sceneName());
+                            float fraction = atlasRuntimeService.advanceNative(candidate.sceneTag(),
+                                    candidate.atlas(), candidate.normalAtlas(), meta.useNormalMaps ? tilesetProfiles : null);
+                            if (fraction < 1f) {
+                                setProgress(0.70f + 0.29f * fraction / RUNTIME_STEP_COUNT);
+                                return;
+                            }
                         }
-                    }
-                    prepareSceneRuntime(candidate, runtimeStep);
+                        restoreGraphics(candidate);
+                        prepareSceneRuntime(candidate, runtimeStep);
                         runtimeStep++;
                         setProgress(0.70f + 0.29f
                                 * ((float) runtimeStep / (float) RUNTIME_STEP_COUNT));

@@ -1,5 +1,6 @@
 package games.pixscape.runtime.render.lighting;
 
+import games.pixscape.runtime.render.batch.BatchFactory;
 import com.badlogic.gdx.Application;
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.graphics.*;
@@ -45,7 +46,7 @@ final class ForwardWorldTarget {
                 present = new ShaderProgram(version + "in vec3 a_position;in vec2 a_texCoord0;out vec2 uv;void main(){uv=a_texCoord0;gl_Position=vec4(a_position,1.);}",
                         version + "in vec2 uv;uniform sampler2D u_world;out vec4 result;void main(){result=texture(u_world,uv);}");
                 if (!present.isCompiled()) throw new IllegalStateException(present.getLog());
-                quad = new Mesh(true, 4, 6, VertexAttribute.Position(), VertexAttribute.TexCoords(0));
+                quad = new Mesh(BatchFactory.vertexDataType(), true, 4, 6, VertexAttribute.Position(), VertexAttribute.TexCoords(0));
                 quad.setVertices(new float[]{-1, -1, 0, 0, 0, -1, 1, 0, 0, 1, 1, 1, 0, 1, 1, 1, -1, 0, 1, 0});
                 quad.setIndices(new short[]{0, 1, 2, 2, 3, 0});
             }

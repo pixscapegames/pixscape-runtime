@@ -1,5 +1,6 @@
 package games.pixscape.runtime.render;
 
+import games.pixscape.runtime.render.batch.BatchFactory;
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.graphics.*;
 import com.badlogic.gdx.graphics.glutils.FrameBuffer;
@@ -47,7 +48,7 @@ public final class WorldLightComposition implements Disposable {
                 shader = new ShaderProgram(version + "in vec2 a_position; in vec2 a_texCoord0; out vec2 uv; void main(){uv=a_texCoord0;gl_Position=vec4(a_position,0.,1.);}",
                         version + "in vec2 uv; uniform sampler2D u_original; uniform sampler2D u_field; uniform sampler2D u_ambientContribution; uniform int u_hasAmbientContribution; uniform vec3 u_ambient; uniform int u_probe; uniform vec4 u_probeColor; out vec4 fragColor; void main(){if(u_probe==1){fragColor=u_probeColor;return;} if(u_probe==2){fragColor=texture(u_field,uv)*.5;return;} vec4 c=texture(u_original,uv);vec3 rgb=c.rgb*(u_ambient+texture(u_field,uv).rgb);if(u_hasAmbientContribution==1)rgb+=texture(u_ambientContribution,uv).rgb;fragColor=vec4(rgb,c.a);}");
                 if (!shader.isCompiled()) throw new IllegalStateException(shader.getLog());
-                quad = new Mesh(true, 4, 6, VertexAttribute.Position(), VertexAttribute.TexCoords(0));
+                quad = new Mesh(BatchFactory.vertexDataType(), true, 4, 6, VertexAttribute.Position(), VertexAttribute.TexCoords(0));
                 // Position() has three components.
                 quad.setVertices(new float[]{-1, -1, 0, 0, 0, -1, 1, 0, 0, 1, 1, 1, 0, 1, 1, 1, -1, 0, 1, 0});
                 quad.setIndices(new short[]{0, 1, 2, 2, 3, 0});

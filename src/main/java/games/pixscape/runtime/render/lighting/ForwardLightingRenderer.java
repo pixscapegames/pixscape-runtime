@@ -1,5 +1,6 @@
 package games.pixscape.runtime.render.lighting;
 
+import games.pixscape.runtime.render.batch.BatchFactory;
 import com.badlogic.gdx.utils.NumberUtils;
 
 import com.artemis.World;
@@ -127,7 +128,7 @@ public class ForwardLightingRenderer {
             attributes.add(new VertexAttribute(VertexAttributes.Usage.Generic, 3, "a_curveNormal"));
             attributes.add(new VertexAttribute(VertexAttributes.Usage.Generic, 2, "a_surfaceMaterial"));
             attributes.add(new VertexAttribute(VertexAttributes.Usage.Generic, 4, "a_surfaceRegion"));
-            mesh = new Mesh(false, CAPACITY, 0, attributes.toArray(VertexAttribute.class));
+            mesh = new Mesh(BatchFactory.vertexDataType(), false, CAPACITY, 0, attributes.toArray(VertexAttribute.class));
             shader.bind();
             shader.setUniformi("u_array", 0);
             shader.setUniformi("u_shadow", 3);
