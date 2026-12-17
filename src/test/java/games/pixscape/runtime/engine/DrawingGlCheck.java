@@ -12,6 +12,7 @@ import com.badlogic.gdx.graphics.Pixmap;
 import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.utils.Disposable;
 import games.pixscape.runtime.api.AssetRegionRef;
+import games.pixscape.runtime.api.LayersAPI;
 import games.pixscape.runtime.api.PixscapeApiImpl;
 import games.pixscape.runtime.api.Quad;
 import games.pixscape.runtime.api.RenderAPI;
@@ -75,13 +76,15 @@ public final class DrawingGlCheck extends ApplicationAdapter {
     }
 
     private void exercise() throws Exception {
-        FileHandle root = DrawingFixture.create(2);
+        FileHandle root = DrawingFixture.create(2, false, true);
         PixscapeEngine engine = new PixscapeEngine();
         try {
             Assert.assertThrows(IllegalStateException.class, () -> engine.api().render());
+            Assert.assertThrows(IllegalStateException.class, () -> engine.api().layers());
             engine.loadProject(root);
             engine.resize(128, 96);
             engine.loadScene("test");
+            layerProjection(engine);
             engine.setLightingEnabled(false);
             engine.getCamera().setToOrtho(false, 128, 96);
             RenderAPI render = engine.api().render();
@@ -377,6 +380,54 @@ public final class DrawingGlCheck extends ApplicationAdapter {
         Assert.assertEquals(201, queue.drawY(3, 2), 0);
         h.dispose();
         Gdx.gl.glViewport(0, 0, 128, 96);
+    }
+
+    private static void layerProjection(PixscapeEngine engine) {
+        LayersAPI layers = engine.api().layers();
+        RenderAPI render = engine.api().render();
+        int air = layers.requireIndex("Air");
+        PixscapeApiImpl api = (PixscapeApiImpl) engine.api();
+        var factors = engine.getWorld().getMapper(LayerParallaxComponent.class);
+        factors.create(api.requireGameObjectSpawnLayer(0, false)).factorY = .5f;
+        LayerParallaxComponent target = factors.create(api.requireGameObjectSpawnLayer(air, false));
+        target.factorX = .75f;
+        target.factorY = 1.25f;
+        OrthographicCamera active = engine.getCamera();
+        active.setToOrtho(false, 128, 96);
+        active.position.set(200, -80, 0);
+        active.update();
+        engine.setWorldCamera(camera(64, 48, 1));
+        Vector2 point = new Vector2(100, 40);
+        assertPoint(50, -20, layers.convertPoint(0, air, point));
+        Assert.assertThrows(IllegalStateException.class, () -> render.worldToScreen(0, 100, 40, point));
+        int[] frames = {0};
+        render.afterHud(batch -> {
+            Vector2 source = render.worldToScreen(0, 100, 40, new Vector2());
+            Vector2 projected = render.worldToScreen(air, point.x, point.y, new Vector2());
+            // Independent float products and projection can differ by a few ULPs at this viewport.
+            Assert.assertEquals(source.x, projected.x, .001f);
+            Assert.assertEquals(source.y, projected.y, .001f);
+            frames[0]++;
+        });
+        engine.update(0);
+        engine.render();
+        active.position.set(127.3f, 35.6f, 0);
+        active.update();
+        target.factorX = .83f;
+        layers.convertPoint(0, air, point.set(100, 40));
+        engine.update(0);
+        engine.render();
+        Assert.assertEquals(2, frames[0]);
+        engine.loadScene("test");
+        Assert.assertThrows(IllegalStateException.class, () -> layers.isVisible(0));
+        Assert.assertThrows(IllegalStateException.class, () -> layers.requireIndex("Air"));
+        LayersAPI replacement = engine.api().layers();
+        assertPoint(64, 48, replacement.cameraCenter(replacement.requireIndex("Air"), point));
+    }
+
+    private static void assertPoint(float x, float y, Vector2 actual) {
+        Assert.assertEquals(x, actual.x, 0f);
+        Assert.assertEquals(y, actual.y, 0f);
     }
 
     private static void cameraLifetime(PixscapeEngine engine, float factor, boolean lateA, boolean actor) {

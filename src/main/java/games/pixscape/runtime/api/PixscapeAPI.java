@@ -9,6 +9,9 @@ public interface PixscapeAPI {
      */
     EntitiesAPI entities();
 
+    /** Read-only scene layers. Requires READY. Reacquire after scene replacement. */
+    LayersAPI layers();
+
     /** Scene drawing registrations. Requires a READY scene on its rendering thread. */
     RenderAPI render();
 

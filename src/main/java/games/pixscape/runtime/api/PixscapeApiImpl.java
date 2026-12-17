@@ -266,6 +266,7 @@ public final class PixscapeApiImpl implements PixscapeAPI {
     private final EntityReferenceTracker entityReferences;
     private final SceneLayerResolver sceneLayers;
     private RenderAPI drawing;
+    private LayersApiImpl layers;
 
     /** INTERNAL. IDs alone cannot prove engine ownership or incarnation. */
     public void requireDrawingTarget(EntityRef target) {
@@ -285,8 +286,18 @@ public final class PixscapeApiImpl implements PixscapeAPI {
     }
 
     /** INTERNAL scene publication. */
-    public void onDrawingReady(RenderAPI drawing) {
+    public void onSceneReady(RenderAPI drawing, OrthographicCamera camera) {
         this.drawing = drawing;
+        sceneLayers.bind(engine.getWorld());
+        layers = new LayersApiImpl(sceneLayers, engine.getWorld(), camera, engine.getLayerState());
+    }
+
+    @Override
+    public LayersAPI layers() {
+        if (layers == null) {
+            throw new IllegalStateException("Layers require a READY scene");
+        }
+        return layers;
     }
 
     @Override
@@ -325,6 +336,10 @@ public final class PixscapeApiImpl implements PixscapeAPI {
     /** INTERNAL lifecycle boundary: release borrowed World bindings before its disposal. */
     public void onWorldRetired() {
         drawing = null;
+        if (layers != null) {
+            layers.retire();
+            layers = null;
+        }
         entityReferences.bind(null);
         sceneLayers.bind(null);
     }

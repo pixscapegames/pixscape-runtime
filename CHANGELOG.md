@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+* Use `engine.api().layers()` from scene READY to resolve names, query visibility and Spatial admission, convert world points between layers and find the camera center. Reacquire after scene replacement. Implementors of `PixscapeAPI` must add `layers()` and recompile.
+
 * Animate classic images and animations with `SpriteFacade.altitude()` and `setAltitude(float)`. The visual, light receiver and shadow caster rise together in world pixels while the transform stays fixed.
 
 * Read `sceneAtlasMinFilter`, `sceneAtlasMagFilter`, `hudAtlasMinFilter` and `hudAtlasMagFilter` independently. Each defaults to `Linear` and accepts `Nearest`. Scene publication, reconstruction and context restoration reapply project sampling, including on retained color pages. A game can still override scene sampling temporarily with `PixscapeEngine.applyFilter(min, mag)`.

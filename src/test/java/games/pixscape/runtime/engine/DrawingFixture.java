@@ -12,6 +12,7 @@ import games.pixscape.runtime.component.AABBComponent;
 import games.pixscape.runtime.component.DimensionsComponent;
 import games.pixscape.runtime.component.EntityIndexComponent;
 import games.pixscape.runtime.component.LayerComponent;
+import games.pixscape.runtime.component.LayerNameComponent;
 import games.pixscape.runtime.component.OrientedBoundsComponent;
 import games.pixscape.runtime.component.RenderMaterialComponent;
 import games.pixscape.runtime.component.TransformComponent;
@@ -28,6 +29,10 @@ public final class DrawingFixture {
     }
 
     static FileHandle create(int pages, boolean light) throws Exception {
+        return create(pages, light, false);
+    }
+
+    static FileHandle create(int pages, boolean light, boolean secondLayer) throws Exception {
         FileHandle root = new FileHandle(Files.createTempDirectory("pixscape-render-ready-").toFile());
         FileHandle project = root.child(PixscapeEngine.RUNTIME_DIR_NAME);
         project.child("project.json").writeString("{\"projectFileName\":\"test\",\"version\":\"1\","
@@ -54,11 +59,11 @@ public final class DrawingFixture {
         }
         page.dispose();
         atlas.writeString(data.toString(), false, "UTF-8");
-        writeScene(project.child("scenes/test.json"), light);
+        writeScene(project.child("scenes/test.json"), light, secondLayer);
         return root;
     }
 
-    private static void writeScene(FileHandle file, boolean light) throws Exception {
+    private static void writeScene(FileHandle file, boolean light, boolean secondLayer) throws Exception {
         World world = new World(new WorldConfigurationBuilder().with(new WorldSerializationManager()).build());
         try {
             WorldSerializationManager serializer = world.getSystem(WorldSerializationManager.class);
@@ -66,6 +71,12 @@ public final class DrawingFixture {
             int layer = world.create();
             world.getMapper(LayerComponent.class).create(layer).layerIndex = 0;
             world.getMapper(PixscapeIdentityComponent.class).create(layer).stableId = 1;
+            if (secondLayer) {
+                int air = world.create();
+                world.getMapper(LayerComponent.class).create(air).layerIndex = 1;
+                world.getMapper(LayerNameComponent.class).create(air).name = "Air";
+                world.getMapper(PixscapeIdentityComponent.class).create(air).stableId = 3;
+            }
             if (light) {
                 int entity = world.create();
                 world.getMapper(PixscapeIdentityComponent.class).create(entity).stableId = 2;
