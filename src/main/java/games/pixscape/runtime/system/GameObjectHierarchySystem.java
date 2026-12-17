@@ -341,9 +341,13 @@ public final class GameObjectHierarchySystem extends BaseSystem {
      * Resolves the complete parent-first traversal from current authored transforms.
      */
     void resolveAllFromCurrentAuthoredTransforms() {
+        GameObjectCompositionSystem composition = world.getSystem(GameObjectCompositionSystem.class);
         for (int entityId = topology.firstTraversalEntityId; entityId >= 0;
              entityId = topology.nextTraversalEntityId[entityId]) {
             resolveEntityFromCurrentAuthoredTransform(entityId);
+            if (composition != null) {
+                composition.resolveCapabilities(entityId, topology);
+            }
         }
     }
 

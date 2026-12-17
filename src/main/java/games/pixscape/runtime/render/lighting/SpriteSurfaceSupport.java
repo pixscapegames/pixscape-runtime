@@ -1,10 +1,43 @@
 package games.pixscape.runtime.render.lighting;
 
+import com.artemis.World;
+import games.pixscape.runtime.component.ParticleEmitterComponent;
+import games.pixscape.runtime.component.RenderMaterialComponent;
+import games.pixscape.runtime.component.SurfaceLightingComponent;
+import games.pixscape.runtime.component.TextureRegionComponent;
+import games.pixscape.runtime.component.light.ConeLightComponent;
+import games.pixscape.runtime.component.light.PointLightComponent;
+import games.pixscape.runtime.component.spatial.SpatialFootprintComponent;
+import games.pixscape.runtime.system.GameObjectCompositionSystem;
+import games.pixscape.runtime.tiled.TiledEntityRole;
+
 /**
  * Physical geometry of native image quads, independent of normal-map resources.
  */
 public final class SpriteSurfaceSupport {
     private SpriteSurfaceSupport() {
+    }
+
+    /** Shared image/animation eligibility, before Studio metadata and Spatial ownership checks. */
+    public static boolean classicVisual(World world, int entity, SurfaceLightingComponent surface) {
+        return (surface == null || surface.description == null)
+                && world.getMapper(RenderMaterialComponent.class).has(entity)
+                && world.getMapper(TextureRegionComponent.class).has(entity)
+                && TiledEntityRole.of(world, entity) == TiledEntityRole.NONE
+                && !world.getMapper(ParticleEmitterComponent.class).has(entity)
+                && !world.getMapper(PointLightComponent.class).has(entity)
+                && !world.getMapper(ConeLightComponent.class).has(entity);
+    }
+
+    /** O(1) from the published hierarchy. A direct footprint also works in a standalone World. */
+    public static boolean usesSpriteAltitude(World world, int entity, SurfaceLightingComponent surface) {
+        if ((surface != null && surface.surface != SurfaceLightingComponent.Surface.SPRITE)
+                || !classicVisual(world, entity, surface)
+                || world.getMapper(SpatialFootprintComponent.class).has(entity)) {
+            return false;
+        }
+        GameObjectCompositionSystem composition = world.getSystem(GameObjectCompositionSystem.class);
+        return composition == null || composition.spatialOwner(entity) < 0;
     }
 
     public static void sheet(float[] vertices, float[] q, float u, float v, float altitude, float dx, float dy) {

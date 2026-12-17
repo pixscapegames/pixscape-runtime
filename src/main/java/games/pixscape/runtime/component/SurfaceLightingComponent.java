@@ -4,7 +4,7 @@ import com.artemis.PooledComponent;
 import games.pixscape.runtime.render.lighting.LocalSurfaceDescription;
 
 /**
- * Authored lighting geometry of an image or animation, independent of display placement.
+ * Authored lighting geometry of an image or animation.
  */
 public final class SurfaceLightingComponent extends PooledComponent {
     public enum Surface {
@@ -19,6 +19,10 @@ public final class SurfaceLightingComponent extends PooledComponent {
     public Surface surface = Surface.SPRITE;
     public boolean receiveLight = true;
     public boolean shadowCaster = false;
+    /**
+     * Absolute anchor Z in world pixels. A classic sprite rises by this amount from its
+     * reference pose. Ground keeps its projected quad fixed. Spatial owners override it.
+     */
     public float altitude = 0;
     /**
      * Stable foot in the complete, untrimmed image, bottom-left UV convention.
@@ -53,7 +57,7 @@ public final class SurfaceLightingComponent extends PooledComponent {
     /** Returns null for a valid surface. The owner includes inherited footprints. */
     public String incompatibility(int spatialOwner) {
         if (surface == Surface.SPRITE) {
-            return null;
+            return Float.isFinite(altitude) ? null : "SPRITE requires a finite altitude";
         }
         if (surface != Surface.GROUND) {
             return "invalid surface (expected SPRITE or GROUND)";

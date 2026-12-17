@@ -60,6 +60,99 @@ public class DynamicEntityRenderStateSystemTest {
     }
 
     @Test
+    public void classicTakeoffKeepsPhysicalXYAndGroundPoseFixed() {
+        var state = new DynamicEntityRenderState(4);
+        var queue = new FrameRenderQueue(4);
+        var dirty = new DirtyTrackerSystem(16);
+        var world = new World(new WorldConfigurationBuilder()
+                .with(dirty, new GameObjectHierarchySystem(), new UpdateWorldGeometrySystem(),
+                        new RenderSpriteSyncSystem(state), new GameObjectCompositionSystem(state),
+                        new LightingGeometrySystem(state, new TiledRenderState(4), queue, new LayerStateSOA(1)),
+                        new DirtyFlushSystem()).build());
+        var ids = new IdentityRegistry();
+        ids.bind(world, new SceneMetaRuntime());
+        try {
+            int root = world.create();
+            ids.ensureStableId(root);
+            world.getMapper(GameObjectComponent.class).create(root);
+            world.getMapper(EntityIndexComponent.class).create(root);
+            var parent = world.getMapper(TransformComponent.class).create(root);
+            parent.rotationRad = .61f;
+            parent.scaleX = parent.scaleY = 2;
+            int e = createRenderableSprite(world);
+            ids.ensureStableId(e);
+            world.getMapper(GameObjectMemberComponent.class).create(e).parentStableId = ids.getStableId(root);
+            var pose = world.getMapper(TransformComponent.class).get(e);
+            pose.rotationRad = -.2f;
+            pose.scaleX = -.75f;
+            var a = world.getMapper(SurfaceLightingComponent.class).create(e);
+            a.anchorU = .2f;
+            a.anchorV = .25f;
+            a.shadowCaster = true;
+            world.process();
+            int slot = state.renderSlotForEntity(e);
+            float[] x = {state.x1[slot], state.x2[slot], state.x3[slot], state.x4[slot]};
+            float[] y = {state.y1[slot], state.y2[slot], state.y3[slot], state.y4[slot]};
+            var box = world.getMapper(AABBComponent.class).get(e);
+            float bottom = box.minY, top = box.maxY;
+            var caster = queue.lighting.casters.first();
+            float[] base = caster.surface.vertices.clone();
+            float minX = caster.minX, maxX = caster.maxX, minY = caster.minY, maxY = caster.maxY;
+            float minZ = caster.minZ, maxZ = caster.maxZ;
+            float eps = .0001f;
+            for (int cycle = 0; cycle < 10; cycle++) {
+                for (float height : new float[]{0, 50, 150, 150, 0, -20, 0}) {
+                    if (a.altitude != height) {
+                        a.altitude = height;
+                        dirty.geometry(e, GeometryDirty.POSITION);
+                    }
+                    world.process();
+                    Assert.assertEquals(-5, pose.x, 0);
+                    Assert.assertEquals(-5, pose.y, 0);
+                    Assert.assertEquals(bottom + height, box.minY, eps);
+                    Assert.assertEquals(top + height, box.maxY, eps);
+                    Assert.assertArrayEquals(x, new float[]{state.x1[slot], state.x2[slot], state.x3[slot], state.x4[slot]}, eps);
+                    float[] actual = {state.y1[slot], state.y2[slot], state.y3[slot], state.y4[slot]};
+                    for (int i = 0; i < 4; i++) {
+                        Assert.assertEquals(y[i] + height, actual[i], eps);
+                    }
+                    caster = queue.lighting.casters.first();
+                    Assert.assertSame(queue.lighting.entities.get(e), caster.surface);
+                    Assert.assertNull(caster.surface.shadowVertices);
+                    Assert.assertEquals(minX, caster.minX, eps);
+                    Assert.assertEquals(maxX, caster.maxX, eps);
+                    Assert.assertEquals(minY, caster.minY, eps);
+                    Assert.assertEquals(maxY, caster.maxY, eps);
+                    Assert.assertEquals(minZ + height, caster.minZ, eps);
+                    Assert.assertEquals(maxZ + height, caster.maxZ, eps);
+                    for (int i = 0; i < base.length; i++) {
+                        Assert.assertEquals(base[i] + (i % 8 == 2 ? height : 0), caster.surface.vertices[i], eps);
+                    }
+                }
+            }
+            var rectangles = new ActorSpatialRectangles();
+            rectangles.staticRectangle = new ActorSpatialRectangleData();
+            world.getMapper(SpatialRepresentationComponent.class).create(e).rectangles = rectangles;
+            a.altitude = 150;
+            dirty.geometry(e, GeometryDirty.POSITION);
+            world.process();
+            for (int owner : new int[]{root, e}) {
+                world.getMapper(SpatialFootprintComponent.class).create(owner).altitude = 40;
+                world.process();
+                Assert.assertEquals(y[0], state.y1[slot], eps);
+                Assert.assertNotNull(queue.lighting.casters.first().surface.actorShadowRectangle);
+                world.getMapper(SpatialFootprintComponent.class).remove(owner);
+                world.process();
+                Assert.assertEquals(y[0] + 150, state.y1[slot], eps);
+                Assert.assertNull(queue.lighting.casters.first().surface.actorShadowRectangle);
+            }
+        } finally {
+            ids.bind(null, null);
+            world.dispose();
+        }
+    }
+
+    @Test
     public void groundFollowsAllTransformedCornersUntilAnAncestorAcquiresAFootprint() {
         DynamicEntityRenderState state = new DynamicEntityRenderState(4);
         FrameRenderQueue queue = new FrameRenderQueue(4);

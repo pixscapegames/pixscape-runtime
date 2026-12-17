@@ -87,6 +87,31 @@ public interface SpriteFacade {
      */
     SpriteFacade setSize(float width, float height);
 
+    /**
+     * Returns the classic image or animation anchor Z in world pixels, or zero for
+     * implicit sprites, stale handles and unsupported visuals. Never creates a component.
+     */
+    float altitude();
+
+    /**
+     * Raises the image and its lighting geometry along world Y from the unchanged ground pose.
+     * The value is absolute, independent of the ground beneath the sprite. Negative values
+     * are allowed. A stale handle or missing sprite capability is inert.
+     * <pre>{@code
+     * static void fly(SpriteFacade bird, float seconds) {
+     *     float t = Math.max(0f, Math.min(2f, seconds));
+     *     bird.setAltitude(150f * (1f - Math.abs(t - 1f)));
+     * }
+     * }</pre>
+     * @param altitude absolute Z of the lighting anchor in world pixels
+     * @return this facade for chaining
+     * @throws IllegalArgumentException for a non-finite value on a live sprite
+     * @throws IllegalStateException for incompatible visuals. Edit Ground and custom surfaces
+     * in Studio. For Spatial visuals use {@link SpatialEntityFacade#setAltitude(float)}
+     * on the footprint owner.
+     */
+    SpriteFacade setAltitude(float altitude);
+
     /** Returns the requested horizontal flip, or false for a stale or non-visual entity. */
     boolean flipX();
 

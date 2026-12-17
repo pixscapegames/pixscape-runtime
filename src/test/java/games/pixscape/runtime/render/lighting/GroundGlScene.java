@@ -19,7 +19,11 @@ import games.pixscape.runtime.service.*;
 import games.pixscape.runtime.spatial.ActorSpatialRectangleData;
 import games.pixscape.runtime.spatial.ActorSpatialRectangles;
 import games.pixscape.runtime.system.CullingSystem;
+import games.pixscape.runtime.system.DirtyFlushSystem;
+import games.pixscape.runtime.system.DirtyTrackerSystem;
 import games.pixscape.runtime.system.LightingGeometrySystem;
+import games.pixscape.runtime.system.RenderSpriteSyncSystem;
+import games.pixscape.runtime.system.UpdateWorldGeometrySystem;
 import games.pixscape.runtime.system.RenderSubmitSystem;
 
 import static org.junit.Assert.*;
@@ -48,6 +52,10 @@ final class GroundGlScene implements AutoCloseable {
     FrameBuffer output;
 
     GroundGlScene(boolean forward) {
+        this(forward, false);
+    }
+
+    GroundGlScene(boolean forward, boolean syncSprites) {
         this.forward = forward;
         name = forward ? "Forward" : "Legacy";
         layers.touchLayerIndex(1);
@@ -82,7 +90,15 @@ final class GroundGlScene implements AutoCloseable {
         alpha.dispose();
         color.dispose();
         submit = new RenderSubmitSystem(layers, queue, camera, 0, 0, 0, batch, stats, new RenderStatsSink(100), forward);
-        world = new World(new WorldConfigurationBuilder().with(culling, geometry, submit).build());
+        var builder = new WorldConfigurationBuilder();
+        if (syncSprites) {
+            builder.with(new DirtyTrackerSystem(32), new UpdateWorldGeometrySystem(), new RenderSpriteSyncSystem(d));
+        }
+        builder.with(culling, geometry, submit);
+        if (syncSprites) {
+            builder.with(new DirtyFlushSystem());
+        }
+        world = new World(builder.build());
         submit.setEnabled(false);
         culling.setEnabled(false);
         geometry.setEnabled(false);
@@ -267,12 +283,16 @@ final class GroundGlScene implements AutoCloseable {
         queue.clear();
         for (int s : floors) {
             if (d.visible[s]) {
-                queue.addQuad(d.textureHandle[s], shader, 0, d.layerIndex[s], 0, 0, 0,
-                        d.x1[s], d.y1[s], d.x2[s], d.y2[s], d.x3[s], d.y3[s], d.x4[s], d.y4[s],
-                        d.u1[s], d.v1[s], d.u2[s], d.v2[s], d.colorPacked[s], (byte) 0,
-                        FrameRenderQueue.SOURCE_ECS, s, entity(s));
+                enqueue(s);
             }
         }
+    }
+
+    void enqueue(int s) {
+        queue.addQuad(d.textureHandle[s], shader, 0, d.layerIndex[s], 0, 0, 0,
+                d.x1[s], d.y1[s], d.x2[s], d.y2[s], d.x3[s], d.y3[s], d.x4[s], d.y4[s],
+                d.u1[s], d.v1[s], d.u2[s], d.v2[s], d.colorPacked[s], (byte) 0,
+                FrameRenderQueue.SOURCE_ECS, s, entity(s));
     }
 
     void draw() {

@@ -1332,6 +1332,136 @@ public class PixscapeApiV1Test {
     }
 
     @Test
+    public void spriteAltitudeYieldsToSpatialOwnerUntilFootprintRemoval() throws Exception {
+        var rendered = new DynamicEntityRenderState(8);
+        var world = new World(new WorldConfigurationBuilder().with(new DirtyTrackerSystem(16),
+                new GameObjectHierarchySystem(), new UpdateWorldGeometrySystem(), new RenderSpriteSyncSystem(rendered),
+                new GameObjectCompositionSystem(rendered), new DirtyFlushSystem()).build());
+        var ids = new games.pixscape.runtime.service.IdentityRegistry();
+        ids.bind(world, new SceneMetaRuntime());
+        try {
+            var engine = new PixscapeEngine();
+            setField(engine, "world", world);
+            int root = world.create();
+            world.getMapper(GameObjectComponent.class).create(root);
+            world.getMapper(TransformComponent.class).create(root);
+            world.getMapper(EntityIndexComponent.class).create(root);
+            ids.ensureStableId(root);
+            int e = createRenderableSprite(world);
+            ids.ensureStableId(e);
+            world.getMapper(GameObjectMemberComponent.class).create(e).parentStableId = ids.getStableId(root);
+            world.process();
+            int slot = rendered.renderSlotForEntity(e);
+            float baseline = rendered.y1[slot];
+            var sprite = engine.api().entities().ofEntityId(e).sprite();
+            sprite.setAltitude(150);
+            world.process();
+            for (int owner : new int[]{root, e}) {
+                var spatial = engine.api().entities().ofEntityId(owner).spatial();
+                spatial.setAltitude(40);
+                Assert.assertThrows(IllegalStateException.class, () -> sprite.setAltitude(45));
+                Assert.assertEquals(0, sprite.altitude(), 0);
+                Assert.assertEquals(40, spatial.altitude(), 0);
+                world.process();
+                Assert.assertEquals(baseline, rendered.y1[slot], 0);
+                spatial.removeFootprint();
+                Assert.assertEquals(150, sprite.altitude(), 0);
+                world.process();
+                Assert.assertEquals(baseline + 150, rendered.y1[slot], 0);
+            }
+        } finally {
+            ids.bind(null, null);
+            world.dispose();
+        }
+    }
+
+    @Test
+    public void animationAltitudeUpdatesCullingAndCasterOnTheNextFrame() throws Exception {
+        var state = new DynamicEntityRenderState(8);
+        var dirty = new DirtyTrackerSystem(64);
+        var camera = new OrthographicCamera(64, 64);
+        camera.update();
+        var queue = new FrameRenderQueue(4);
+        var engine = new PixscapeEngine();
+        var atlas = new AtlasRuntimeService() {
+            final AtlasAssetBinding frames = AtlasBindingTestFactory.trimmedFrames();
+
+            @Override
+            public AtlasAssetBinding resolveBinding(int assetId, String tag) {
+                return frames;
+            }
+        };
+        var world = new World(new WorldConfigurationBuilder().with(dirty, new UpdateWorldGeometrySystem(),
+                new AnimationSystem(engine.getAnimationRegistry(), atlas),
+                new RenderSpriteSyncSystem(state), new CullingSystem(camera, state),
+                new LightingGeometrySystem(state, new TiledRenderState(4), queue, new LayerStateSOA(1)),
+                new DirtyFlushSystem()).build());
+        try {
+            setField(engine, "world", world);
+            int e = createAnimatedSprite(engine, world, "flight", 0, 1);
+            world.setDelta(0f);
+            SpriteFacade bird = engine.api().entities().ofEntityId(e).sprite();
+            var surfaces = world.getMapper(SurfaceLightingComponent.class);
+            world.process();
+            int slot = state.renderSlotForEntity(e);
+            float baseline = state.y1[slot];
+            Assert.assertEquals(0, bird.altitude(), 0);
+            bird.setAltitude(0);
+            for (float invalid : new float[]{Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY}) {
+                Assert.assertThrows(IllegalArgumentException.class, () -> bird.setAltitude(invalid));
+            }
+            Assert.assertFalse(surfaces.has(e));
+            Assert.assertTrue(state.visible[slot]);
+            Assert.assertSame(bird, bird.setAltitude(150));
+            var settings = surfaces.get(e);
+            settings.receiveLight = false;
+            settings.shadowCaster = true;
+            settings.anchorU = .3f;
+            world.process();
+            Assert.assertEquals(150, bird.altitude(), 0);
+            Assert.assertEquals(baseline + 150, state.y1[slot], 0);
+            Assert.assertFalse(state.visible[slot]);
+            Assert.assertFalse(queue.lighting.casters.first().surface.receiveLight);
+            float[] first = queue.lighting.casters.first().surface.vertices.clone();
+            world.setDelta(.5f);
+            world.process();
+            Assert.assertEquals(1, world.getMapper(AnimationComponent.class).get(e).frame);
+            Assert.assertEquals(8, world.getMapper(TextureRegionComponent.class).get(e).pixW);
+            Assert.assertEquals(.5f, state.u1[slot], 0);
+            Assert.assertArrayEquals(first, queue.lighting.casters.first().surface.vertices, 0);
+            bird.setAltitude(150);
+            Assert.assertEquals(0, dirty.coarseBits(e));
+            settings.shadowCaster = false;
+            bird.setAltitude(-7);
+            world.process();
+            Assert.assertTrue(state.visible[slot]);
+            Assert.assertEquals(0, queue.lighting.casters.size);
+            Assert.assertEquals(.3f, settings.anchorU, 0);
+            Assert.assertFalse(settings.receiveLight);
+            queue.lightingEnabled = false;
+            bird.setAltitude(50);
+            world.process();
+            Assert.assertEquals(baseline + 50, state.y1[slot], 0);
+            Assert.assertFalse(world.getMapper(SpatialFootprintComponent.class).has(e));
+            settings.surface = SurfaceLightingComponent.Surface.GROUND;
+            Assert.assertThrows(IllegalStateException.class, () -> bird.setAltitude(0));
+            settings.surface = SurfaceLightingComponent.Surface.SPRITE;
+            settings.description = new games.pixscape.runtime.render.lighting.LocalSurfaceDescription();
+            Assert.assertThrows(IllegalStateException.class, () -> bird.setAltitude(0));
+            settings.description = null;
+            world.getMapper(SpatialFootprintComponent.class).create(e);
+            Assert.assertThrows(IllegalStateException.class, () -> bird.setAltitude(0));
+            Assert.assertEquals(50, settings.altitude, 0);
+            world.delete(e);
+            world.process();
+            Assert.assertSame(bird, bird.setAltitude(10));
+            Assert.assertEquals(0, bird.altitude(), 0);
+        } finally {
+            world.dispose();
+        }
+    }
+
+    @Test
     public void spriteRepeatFacadeSynchronizesAuthoredAndDerivedState() throws Exception {
         DynamicEntityRenderState state = new DynamicEntityRenderState(8);
         DirtyTrackerSystem dirty = new DirtyTrackerSystem(64);

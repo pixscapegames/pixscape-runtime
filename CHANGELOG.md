@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+* Animate classic images and animations with `SpriteFacade.altitude()` and `setAltitude(float)`. The visual, light receiver and shadow caster rise together in world pixels while the transform stays fixed.
+
 * Read `sceneAtlasMinFilter`, `sceneAtlasMagFilter`, `hudAtlasMinFilter` and `hudAtlasMagFilter` independently. Each defaults to `Linear` and accepts `Nearest`. Scene publication, reconstruction and context restoration reapply project sampling, including on retained color pages. A game can still override scene sampling temporarily with `PixscapeEngine.applyFilter(min, mag)`.
 
 * Stream native world pages directly into one texture array. Use equal page sizes and allow one layer for white. Keep exports accessible for pixel copies and reconstruction. Explicit classic atlases remain independent.

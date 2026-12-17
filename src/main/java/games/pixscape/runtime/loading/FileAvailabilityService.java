@@ -279,7 +279,7 @@ public final class FileAvailabilityService implements AutoCloseable {
         }
     }
 
-    private static final class AvailableFile {
+    static final class AvailableFile {
         final FileHandle file;
 
         AvailableFile(FileHandle file) {

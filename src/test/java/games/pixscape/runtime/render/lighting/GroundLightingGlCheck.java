@@ -39,6 +39,9 @@ public final class GroundLightingGlCheck {
                     Pixmap pair = new Pixmap(2048, 768, Pixmap.Format.RGBA8888);
                     try {
                         for (boolean forward : new boolean[]{true, false}) {
+                            try (GroundGlScene s = new GroundGlScene(forward, true)) {
+                                SpriteAltitudeGlCheck.verify(s);
+                            }
                             try (GroundGlScene s = new GroundGlScene(forward)) {
                                 matrix(s, pair);
                                 GroundReceiverGlCheck.verify(s);
@@ -172,7 +175,7 @@ public final class GroundLightingGlCheck {
         return max;
     }
 
-    private static void save(String name, Pixmap pixels) {
+    static void save(String name, Pixmap pixels) {
         FileHandle dir = Gdx.files.local("build/ground-validation");
         dir.mkdirs();
         PixmapIO.writePNG(dir.child(name + ".png"), pixels, -1, true);

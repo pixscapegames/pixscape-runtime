@@ -1,5 +1,7 @@
 package games.pixscape.runtime.loading;
 
+import com.badlogic.gdx.Application;
+import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.assets.AssetDescriptor;
 import com.badlogic.gdx.assets.AssetLoaderParameters;
 import com.badlogic.gdx.assets.AssetManager;
@@ -26,6 +28,38 @@ public class SceneAvailabilityPlanTest {
 
     @Rule
     public TemporaryFolder temp = new TemporaryFolder();
+
+    @Test
+    public void browserFetchesPhysicalAtlasAndOnlySelectedScenePagesBeforeReady() throws Exception {
+        File root = temp.newFolder("web");
+        write(root, "scenes/A.json", "{}");
+        write(root, "atlases/A.atlas", "p.png\nsize:1,1\ncolor__a7\nbounds:0,0,1,1\n");
+        write(root, "atlases/p.png", "page");
+        var manager = manager(root);
+        var previous = Gdx.app;
+        try (var availability = new FileAvailabilityService(manager, false)) {
+            Gdx.app = (Application) java.lang.reflect.Proxy.newProxyInstance(Application.class.getClassLoader(),
+                    new Class<?>[]{Application.class}, (proxy, method, args) ->
+                            method.getName().equals("getType") ? Application.ApplicationType.WebGL : null);
+            var missing = new FileHandle(path(root, "atlases/B.atlas"));
+            var loader = new RuntimeSceneAtlasLoader(resolver(root));
+            var dependencies = loader.getDependencies(RuntimeSceneAtlasLoader.key(missing.path()), missing, null);
+            assertEquals(missing.path(), dependencies.first().fileName);
+            var plan = new SceneAvailabilityPlan(availability, config(), new FileHandle(root), "A");
+            while (!plan.update()) {
+                assertFalse(plan.isComplete());
+            }
+            String page = path(root, "atlases/p.png");
+            assertTrue(availability.isFileAvailable(page));
+            assertFalse(manager.contains(missing.path()));
+            assertEquals(1, plan.progress(), 0);
+            plan.release();
+            assertFalse(manager.contains(page));
+        } finally {
+            Gdx.app = previous;
+            manager.dispose();
+        }
+    }
 
     @Test
     public void disabledNormalsAreNeverAcquiredAndReactivationLoadsThem() throws Exception {

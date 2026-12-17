@@ -43,6 +43,7 @@ public final class SceneAvailabilityPlan {
     private final ObjectSet<String> gameObjectPathSet = new ObjectSet<>();
     private final Array<String> requestedFiles = new Array<>();
     private boolean atlasRequested;
+    private boolean atlasPagesRequested, normalPagesRequested;
     private boolean dependenciesExpanded;
     private boolean released;
     private final FileHandle runtimeProjectDir;
@@ -202,8 +203,27 @@ public final class SceneAvailabilityPlan {
             }
             normalRequirementsChecked = true;
         }
+        if (RuntimeSceneAtlasLoader.web()) {
+            if (!atlasPagesRequested && dependenciesExpanded && availability.isAvailable(atlasPath, Descriptor.class)) {
+                requestPages(atlasPath);
+                atlasPagesRequested = true;
+            }
+            if (!normalPagesRequested && normalAtlasPath != null && availability.isAvailable(normalAtlasPath, Descriptor.class)) {
+                requestPages(normalAtlasPath);
+                normalPagesRequested = true;
+            }
+        }
         if (hudFiles != null) hudFiles.advance();
         return isComplete();
+    }
+
+    // PixelTransfer borrows preloaded images on WebGL. Use the existing Scene
+    // file leases so only pages of selected descriptors are fetched and retired.
+    private void requestPages(String descriptor) {
+        Array<TextureAtlasData.Page> pages = availability.get(descriptor, Descriptor.class).data.getPages();
+        for (int i = 0; i < pages.size; i++) {
+            requestFile(pages.get(i).textureFile.path());
+        }
     }
 
     public void finishOnNative() {
@@ -220,30 +240,31 @@ public final class SceneAvailabilityPlan {
         if (hudFiles != null && !hudFiles.isComplete()) return false;
         if (!availability.isAvailable(atlasPath, Descriptor.class)) return false;
         if (normalAtlasPath != null && !availability.isAvailable(normalAtlasPath, Descriptor.class)) return false;
-        for (int i = 0; i < particlePaths.size; i++) {
-            if (!availability.isFileAvailable(particlePaths.get(i))) return false;
+        if (RuntimeSceneAtlasLoader.web() && (!atlasPagesRequested || normalAtlasPath != null && !normalPagesRequested)) {
+            return false;
         }
-        for (int i = 0; i < gameObjectPaths.size; i++) {
-            if (!availability.isFileAvailable(gameObjectPaths.get(i))) return false;
+        for (int i = 0; i < requestedFiles.size; i++) {
+            if (!availability.isFileAvailable(requestedFiles.get(i))) {
+                return false;
+            }
         }
         return true;
     }
 
     public float progress() {
         requireActive();
-        int total = 2 + particlePaths.size + gameObjectPaths.size;
+        int total = dependenciesExpanded ? 1 + requestedFiles.size : 2 + particlePaths.size + gameObjectPaths.size;
         if (normalAtlasPath != null) total++;
         if (hudFiles != null) total += hudFiles.fileCount();
-        int complete = availability.isFileAvailable(scenePath) ? 1 : 0;
+        int complete = 0;
         if (hudFiles != null) complete += hudFiles.completeFileCount();
         if (dependenciesExpanded && availability.isAvailable(atlasPath, Descriptor.class)) complete++;
         if (dependenciesExpanded && normalAtlasPath != null && availability.isAvailable(normalAtlasPath, Descriptor.class))
             complete++;
-        for (int i = 0; i < particlePaths.size; i++) {
-            if (availability.isFileAvailable(particlePaths.get(i))) complete++;
-        }
-        for (int i = 0; i < gameObjectPaths.size; i++) {
-            if (availability.isFileAvailable(gameObjectPaths.get(i))) complete++;
+        for (int i = 0; i < requestedFiles.size; i++) {
+            if (availability.isFileAvailable(requestedFiles.get(i))) {
+                complete++;
+            }
         }
         return (float) complete / (float) total;
     }

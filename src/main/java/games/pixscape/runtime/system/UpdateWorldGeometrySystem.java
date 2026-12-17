@@ -13,6 +13,7 @@ import games.pixscape.runtime.profiling.SystemProfilePhases;
 import games.pixscape.runtime.profiling.SystemProfiler;
 import games.pixscape.runtime.profiling.SystemProfilers;
 import games.pixscape.runtime.render.GeometryDirty;
+import games.pixscape.runtime.render.lighting.SpriteSurfaceSupport;
 
 /**
  * Recompute world geometry (axes/oriented bounds/AABB) ONLY for entities
@@ -27,6 +28,7 @@ public final class UpdateWorldGeometrySystem extends BaseSystem implements Profi
     @SkipWire
     private GameObjectHierarchySystem hierarchy;
 
+    private ComponentMapper<SurfaceLightingComponent> surfaces;
     private ComponentMapper<TransformComponent> mT;
     private ComponentMapper<DimensionsComponent> mD;
     private ComponentMapper<OrientedBoundsComponent> mB;
@@ -124,6 +126,13 @@ public final class UpdateWorldGeometrySystem extends BaseSystem implements Profi
 
                 OrientedBoundsHelper.setCenter(b, width, height, t.originX - localMinX, t.originY - localMinY,
                         worldX, worldY, worldScaleX, worldScaleY);
+
+                // Project once after world TRS. The same center drives picking, culling,
+                // rendering and the inverse lighting projection, never child transforms.
+                SurfaceLightingComponent surface = surfaces.getSafe(e, null);
+                if (surface != null && surface.altitude != 0f && SpriteSurfaceSupport.usesSpriteAltitude(world, e, surface)) {
+                    b.cy += surface.altitude;
+                }
 
                 QuadGeometryHelper.toWorldCorners(
                         b, t, mQuad.getSafe(e, null), worldScaleX, worldScaleY, tmpCorners);

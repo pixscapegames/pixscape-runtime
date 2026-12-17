@@ -12,6 +12,7 @@ import games.pixscape.runtime.component.spatial.SpatialFootprintComponent;
 import games.pixscape.runtime.hierarchy.GameObjectCompositionState;
 import games.pixscape.runtime.hierarchy.GameObjectTopologyState;
 import games.pixscape.runtime.render.DynamicEntityRenderState;
+import games.pixscape.runtime.render.GeometryDirty;
 import games.pixscape.runtime.render.SortKey64;
 
 import java.util.Arrays;
@@ -177,7 +178,8 @@ public final class GameObjectCompositionSystem extends BaseSystem {
         state.clearEntity(entity);
     }
 
-    private void resolveCapabilities(int entity, GameObjectTopologyState topology) {
+    // Called in parent-first order before geometry, including for stationary reparented visuals.
+    void resolveCapabilities(int entity, GameObjectTopologyState topology) {
         state.ensureEntityCapacity(entity);
         if (entity >= observedBodyRoot.length) {
             int old = observedBodyRoot.length;
@@ -185,8 +187,16 @@ public final class GameObjectCompositionSystem extends BaseSystem {
             Arrays.fill(observedBodyRoot, old, observedBodyRoot.length, -1);
         }
         int parent = topology.parentEntityId[entity];
-        state.spatialOwner[entity] = GameObjectCompositionState.resolveSpatialOwner(
+        int owner = GameObjectCompositionState.resolveSpatialOwner(
                 entity, footprints.has(entity), state.spatialOwner(parent));
+        if ((state.spatialOwner[entity] < 0) != (owner < 0)) {
+            SurfaceLightingComponent surface = world.getMapper(SurfaceLightingComponent.class).getSafe(entity, null);
+            DirtyTrackerSystem dirty = world.getSystem(DirtyTrackerSystem.class);
+            if (surface != null && surface.altitude != 0f && dirty != null) {
+                dirty.geometry(entity, GeometryDirty.POSITION);
+            }
+        }
+        state.spatialOwner[entity] = owner;
         int root = topology.rootEntityId[entity];
         int bodyRoot = bodies.has(entity) ? (root >= 0 ? root : entity) : -1;
         int oldRoot = observedBodyRoot[entity];
@@ -220,7 +230,6 @@ public final class GameObjectCompositionSystem extends BaseSystem {
     private void resolveLayerAndVisibility(GameObjectTopologyState topology) {
         for (int entityId = topology.firstTraversalEntityId; entityId >= 0;
              entityId = topology.nextTraversalEntityId[entityId]) {
-            resolveCapabilities(entityId, topology);
             EntityIndexComponent ownIndex = entityIndices.getSafe(entityId, null);
             int parentEntityId = topology.parentEntityId[entityId];
             state.tiledLayerOwner[entityId] = tiledLayers.has(entityId) ? entityId

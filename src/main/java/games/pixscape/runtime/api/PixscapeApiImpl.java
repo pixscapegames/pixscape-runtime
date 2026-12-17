@@ -36,6 +36,7 @@ import games.pixscape.runtime.physics.PreparedPhysicsBodyCandidate;
 import games.pixscape.runtime.property.PropertySet;
 import games.pixscape.runtime.property.PropertyType;
 import games.pixscape.runtime.render.GeometryDirty;
+import games.pixscape.runtime.render.lighting.SpriteSurfaceSupport;
 import games.pixscape.runtime.render.PhysicsDirtyBits;
 import games.pixscape.runtime.render.SortKey64;
 import games.pixscape.runtime.service.*;
@@ -2032,6 +2033,37 @@ public final class PixscapeApiImpl implements PixscapeAPI {
                 d.width = width;
                 d.height = height;
                 markGeometry(GeometryDirty.SIZE);
+            }
+            return this;
+        }
+
+        @Override
+        public float altitude() {
+            World world = spriteCapabilityWorld(handle);
+            if (world == null) {
+                return 0f;
+            }
+            int e = handle.entityId;
+            SurfaceLightingComponent surface = world.getMapper(SurfaceLightingComponent.class).getSafe(e, null);
+            return surface != null && SpriteSurfaceSupport.usesSpriteAltitude(world, e, surface) ? surface.altitude : 0f;
+        }
+
+        @Override
+        public SpriteFacade setAltitude(float altitude) {
+            World world = spriteCapabilityWorld(handle);
+            if (world == null) {
+                return this;
+            }
+            requireFinite("Sprite altitude", altitude);
+            int e = handle.entityId;
+            ComponentMapper<SurfaceLightingComponent> surfaces = world.getMapper(SurfaceLightingComponent.class);
+            SurfaceLightingComponent surface = surfaces.getSafe(e, null);
+            if (!SpriteSurfaceSupport.usesSpriteAltitude(world, e, surface)) {
+                throw new IllegalStateException("Entity " + e + " requires a classic non-Spatial sprite for sprite altitude.");
+            }
+            if ((surface == null ? 0f : surface.altitude) != altitude) {
+                surfaces.create(e).altitude = altitude;
+                markGeometry(GeometryDirty.POSITION);
             }
             return this;
         }

@@ -1,5 +1,7 @@
 package games.pixscape.runtime.loading;
 
+import com.badlogic.gdx.Application;
+import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.assets.AssetDescriptor;
 import com.badlogic.gdx.assets.AssetLoaderParameters;
 import com.badlogic.gdx.assets.AssetManager;
@@ -22,6 +24,10 @@ final class RuntimeSceneAtlasLoader extends SynchronousAssetLoader<Descriptor, A
         }
     }
 
+    static boolean web() {
+        return Gdx.app != null && Gdx.app.getType() == Application.ApplicationType.WebGL;
+    }
+
     static String key(String path) {
         return FileAvailabilityService.normalizePath(path) + SUFFIX;
     }
@@ -40,6 +46,13 @@ final class RuntimeSceneAtlasLoader extends SynchronousAssetLoader<Descriptor, A
 
     @Override
     public Array<AssetDescriptor> getDependencies(String key, FileHandle file, AssetLoaderParameters<Descriptor> params) {
+        // GWT fetches by asset key, not by resolved FileHandle. Keep the private
+        // descriptor key and let the preloader fetch its actual manifest entry.
+        if (web() && !file.exists()) {
+            Array<AssetDescriptor> files = new Array<>(1);
+            files.add(new AssetDescriptor<>(file.path(), FileAvailabilityService.AvailableFile.class));
+            return files;
+        }
         return null;
     }
 }
