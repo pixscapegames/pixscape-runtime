@@ -340,6 +340,7 @@ public final class LightingGeometrySystem extends BaseSystem {
             SurfaceLightingComponent authored = surfaces.getSafe(e, null);
             int owner = spatialOwner(e);
             LightingSurface surface = prepareSurface(e, authored, owner);
+            surface.rotated = dynamic.rotated[slot] != 0;
             surface.materialShader = dynamic.shader[slot];
             surface.materialParameters = materialParameters.getSafe(e, null);
             surface.materialColor = dynamic.colorPacked[slot];
@@ -355,7 +356,7 @@ public final class LightingGeometrySystem extends BaseSystem {
             if (surface.groundReceiver) {
                 SpriteSurfaceSupport.ground(surface.vertices, corners, authored.altitude);
             } else if (surface.imageQuad) {
-                sheet(surface.vertices, corners, authored);
+                sheet(surface.vertices, corners, authored, dynamic.referenceQuad[slot]);
             } else {
                 local(surface, corners, authored, dimensions.getSafe(e, null));
             }
@@ -366,8 +367,12 @@ public final class LightingGeometrySystem extends BaseSystem {
             games.pixscape.runtime.component.TiledAnimationComponent animation = animations.getSafe(e, null);
             int visualId = animation != null && animation.appliedFrameAssetId > 0 ? animation.appliedFrameAssetId : ref == null ? 0 : ref.assetId;
             surface.normalMap = atlasService == null || ref == null || visualId <= 0 ? null : atlasService.resolveNormal(visualId, ref.atlasTag);
-            if (surface.normalMap == null && authoringNormals != null)
+            if (surface.normalMap == null && authoringNormals != null) {
                 surface.normalMap = authoringNormals.resolve(visualId);
+            }
+            if (surface.normalMap != null && actorAnimations.has(e)) {
+                surface.normalMap = surface.normalMap.forFrame(actorAnimations.get(e).frame);
+            }
             if (surface.shadowCaster) {
                 LightingFrame.Caster c = spriteCasters.get(e);
                 if (c == null) {
@@ -404,10 +409,11 @@ public final class LightingGeometrySystem extends BaseSystem {
         games.pixscape.runtime.component.spatial.SpatialRepresentationComponent h = heights.getSafe(e, null);
         games.pixscape.runtime.component.AnimationComponent animation = actorAnimations.getSafe(e, null);
         games.pixscape.runtime.spatial.ActorSpatialRectangleData rectangle = h == null || h.rectangles == null
-                ? null : h.rectangles.get(ref == null ? 0 : ref.assetId,
+                ? null : h.rectangles.resolve(ref == null ? 0 : ref.assetId,
                         animation == null ? null : animation.currentClip);
         if (rectangle == null) {
-            throw new LightingAdmissionException("Spatial visual entity " + e + " has no authored representation for its active image/clip.");
+            throw new LightingAdmissionException("Spatial visual entity " + e + " has no authored representation for asset "
+                    + (ref == null ? 0 : ref.assetId) + ", clip " + (animation == null ? null : animation.currentClip));
         }
         games.pixscape.runtime.component.spatial.SpatialFootprintComponent foot = footprints.getSafe(owner, null);
         games.pixscape.runtime.component.TransformComponent transform = transforms.getSafe(owner, null);
@@ -418,6 +424,19 @@ public final class LightingGeometrySystem extends BaseSystem {
         }
         int slot = dynamic.renderSlotForEntity(e);
         games.pixscape.runtime.spatial.ActorSpatialGeometry geometry = dynamic.prepareActorSpatialGeometry(slot, rectangle);
+        if (animation != null && dynamic.referenceQuad[slot] != null) {
+            // Clip the authored zone against the visible pixels without changing sorting or pivot.
+            games.pixscape.runtime.animation.AnimationGeometry visual = animation.visual;
+            boolean fx = surface.rotated ? dynamic.v1[slot] > dynamic.v2[slot] : dynamic.u1[slot] > dynamic.u2[slot];
+            boolean fy = surface.rotated ? dynamic.u1[slot] > dynamic.u2[slot] : dynamic.v1[slot] > dynamic.v2[slot];
+            visibleZone.x = ((fx ? 1f - rectangle.x - rectangle.width : rectangle.x) - visual.displayLeft) / visual.width;
+            visibleZone.y = ((fy ? 1f - rectangle.y - rectangle.height : rectangle.y) - visual.displayBottom) / visual.height;
+            visibleZone.width = rectangle.width / visual.width;
+            visibleZone.height = rectangle.height / visual.height;
+            geometry = surface.actorShadowRectangle.clippedGeometry();
+            geometry.update(visibleZone, corners[0], corners[1], corners[2], corners[3],
+                    corners[4], corners[5], corners[6], corners[7], false, false);
+        }
         surface.actorShadowRectangle.update(geometry,
                 games.pixscape.runtime.service.SpatialActorPose.originX(owner, transform, poses),
                 games.pixscape.runtime.service.SpatialActorPose.originY(owner, transform, poses), actorPose.bottom,
@@ -505,7 +524,19 @@ public final class LightingGeometrySystem extends BaseSystem {
             throw new IllegalArgumentException("Light parameters must be finite");
     }
 
-    private static void sheet(float[] vertices, float[] q, SurfaceLightingComponent a) {
+    private final games.pixscape.runtime.spatial.ActorSpatialRectangleData visibleZone =
+            new games.pixscape.runtime.spatial.ActorSpatialRectangleData();
+
+    private static void sheet(float[] vertices, float[] q, SurfaceLightingComponent a, float[] reference) {
+        if (reference != null) {
+            float u = a == null ? .5f : a.anchorU;
+            float v = a == null ? 0f : a.anchorV;
+            SpriteSurfaceSupport.sheetAtAnchor(vertices, q,
+                    reference[0] + u * (reference[2] - reference[0]) + v * (reference[6] - reference[0]),
+                    reference[1] + u * (reference[3] - reference[1]) + v * (reference[7] - reference[1]),
+                    a == null ? 0 : a.altitude, a == null ? 1 : a.directionX, a == null ? -1 : a.directionY);
+            return;
+        }
         SpriteSurfaceSupport.sheet(vertices, q, a == null ? .5f : a.anchorU, a == null ? 0 : a.anchorV, a == null ? 0 : a.altitude,
                 a == null ? 1 : a.directionX, a == null ? -1 : a.directionY);
     }

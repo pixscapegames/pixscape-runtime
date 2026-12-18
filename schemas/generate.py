@@ -106,8 +106,11 @@ common_defs["tileLightingSurface"] = {
         {"required": ["rounded"], "properties": {"rounded": {"$ref": "#/$defs/roundedWall"}, "geometry": {"type": "null"}}},
     ],
 }
-common_defs["actorRectangle"] = obj({"width": {"type": "number", "exclusiveMinimum": 0, "default": 1}, "height": {"type": "number", "exclusiveMinimum": 0, "default": 1}, "x": {"type": "number", "default": 0}, "y": {"type": "number", "default": 0}, "pivotX": N, "pivotY": N}, description="Optional image-local normalized zone with finite, strictly positive configured dimensions, clipped against the native visual triangles after deformation. Missing settings mean the full image. Only the resulting geometry may be empty after clipping or deformation. pivotX/Y are projected pixel offsets from the resolved footprint owner origin, independent of footprint center and image/owner rotation and scale.")
-common_defs["actorRectangles"] = obj({"staticRectangle": {"anyOf": [{"$ref": "#/$defs/actorRectangle"}, {"type": "null"}]}, "clips": {"type": "object", "additionalProperties": {"type": "object", "additionalProperties": {"$ref": "#/$defs/actorRectangle"}}}})
+common_defs["actorRectangle"] = obj({"width": {"type": "number", "exclusiveMinimum": 0, "default": 1}, "height": {"type": "number", "exclusiveMinimum": 0, "default": 1}, "x": {"type": "number", "default": 0}, "y": {"type": "number", "default": 0}, "pivotX": N, "pivotY": N}, description="Optional image-local normalized zone with finite, strictly positive configured dimensions, clipped against the native visual triangles after deformation. Animated visuals can inherit an authored reference pair. Only the resulting geometry may be empty after clipping or deformation. pivotX/Y are projected pixel offsets from the resolved footprint owner origin, independent of footprint center and image/owner rotation and scale.")
+common_defs["actorRectangles"] = obj({
+    "referenceAssetId": {"type": "integer", "minimum": -1, "description": "Positive asset ID of the initial clip, zero for legacy initialization, -1 disables inheritance."},
+    "referenceClip": {"type": ["string", "null"], "minLength": 1},
+    "staticRectangle": {"anyOf": [{"$ref": "#/$defs/actorRectangle"}, {"type": "null"}]}, "clips": {"type": "object", "additionalProperties": {"type": "object", "additionalProperties": {"$ref": "#/$defs/actorRectangle"}}}})
 common_defs["physicsShape"]["not"] = {"anyOf": [{"required": ["spatialFootprint"]}, {"required": ["useSpatialFootprint"]}]}
 common_defs["physicsShape"]["allOf"] = [{
     "if": {"properties": {"spatialBlockId": {"minimum": 1}}, "required": ["spatialBlockId"]},
@@ -220,6 +223,7 @@ components = {
     "PhysicsMotorJointComponent": c({"n": "linearOffsetX linearOffsetY angularOffsetRad maxForce maxTorque correctionFactor"}),
 }
 components["SpatialBlocksComponent"]["properties"]["links"] = {'type': 'array', 'default': [], 'items': {'type': 'object', 'required': ['firstBlockId', 'secondBlockId'], 'properties': {'firstBlockId': {'type': 'integer', 'minimum': 1}, 'secondBlockId': {'type': 'integer', 'minimum': 1}, 'firstFace': {'type': 'integer', 'enum': [0, 1, 2, 4, 8], 'default': 0}, 'secondFace': {'type': 'integer', 'enum': [0, 1, 2, 4, 8], 'default': 0}}}}
+components["AnimationComponent"]["properties"]["reference"] = {"anyOf": [obj({"width": POS, "height": POS, "x": N, "y": N}, ("width", "height")), {"type": "null"}]}
 components["AnimationComponent"]["properties"]["animationAssetIds"] = {"anyOf": [ref(COMMON + "#/$defs/intArray"), {"type": "null"}]}
 components["SurfaceLightingComponent"] = c(
     {"n": "altitude anchorU anchorV directionX directionY alphaThreshold", "b": "receiveLight shadowCaster"},
@@ -345,7 +349,7 @@ write("scene/8.schema.json", {
     "description": "Artemis IDs and aliases are local to this file. An archetype supplies effective components even when components omits their default-valued payloads. Run validate.mjs for alias resolution and payload validation."
 })
 
-write("animations/unversioned.schema.json", {"title": "Pixscape sprite animation registry (no in-file version)", **obj({"animations": arr(obj({"assetId": POS, "name": NONS, "fps": N, "currentClip": S, "frameCount": NONNEG, "clips": arr(obj({"name": NONS, "start": NONNEG, "end": NONNEG, "flipX": B}))}))}, ("animations",))})
+write("animations/unversioned.schema.json", {"title": "Pixscape sprite animation registry (no in-file version)", **obj({"animations": arr(obj({"assetId": POS, "name": NONS, "fps": N, "currentClip": S, "frameCount": NONNEG, "clips": arr(obj({"name": NONS, "start": NONNEG, "end": NONNEG, "flipX": B, "anchorX": N, "anchorY": N}))}))}, ("animations",))})
 write("tiled-animations/1.schema.json", {"title": "Pixscape tiled animation registry 1", **obj({"version": {"const": "1"}, "animations": arr(obj({
     "id": POS, "name": NONS, "baseTileAssetId": {**NONNEG, "maximum": 2147483647},
     "frameAssetIds": arr(POS), "frameDurationsMs": arr(POS),

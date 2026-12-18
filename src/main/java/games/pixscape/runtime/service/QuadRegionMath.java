@@ -84,8 +84,8 @@ final class QuadRegionMath {
         // The catalogue has already reflected offsets for flipped frames.
         float left = (float) (frame.offsetX * sx);
         float bottom = (float) (frame.offsetY * sy);
-        float right = (float) (((double) frame.offsetX + (frame.rotate ? frame.pixelHeight() : frame.pixelWidth())) * sx);
-        float top = (float) (((double) frame.offsetY + (frame.rotate ? frame.pixelWidth() : frame.pixelHeight())) * sy);
+        float right = (float) (((double) frame.offsetX + frame.sourceWidth()) * sx);
+        float top = (float) (((double) frame.offsetY + frame.sourceHeight()) * sy);
         if (!Float.isFinite(left) || !Float.isFinite(bottom) || !Float.isFinite(right) || !Float.isFinite(top)) {
             throw new IllegalArgumentException("Invalid trimmed coordinates");
         }

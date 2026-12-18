@@ -128,6 +128,23 @@ public final class AtlasRegionMetadata {
         return page.handle;
     }
 
+    /** Useful extent in source axes, before the atlas quarter turn. */
+    public int sourceWidth() {
+        return rotate ? pixelHeight : pixelWidth;
+    }
+
+    public int sourceHeight() {
+        return rotate ? pixelWidth : pixelHeight;
+    }
+
+    public boolean sourceFlipX() {
+        return rotate ? flipY() : flipX();
+    }
+
+    public boolean sourceFlipY() {
+        return rotate ? flipX() : flipY();
+    }
+
     public int pixelWidth() {
         return pixelWidth;
     }

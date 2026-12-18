@@ -1,5 +1,6 @@
 package games.pixscape.runtime.gameobject;
 
+import games.pixscape.runtime.animation.AnimationReference;
 import com.badlogic.gdx.utils.Array;
 import com.badlogic.gdx.utils.IntArray;
 import games.pixscape.runtime.physics.PhysicsGeometryData;
@@ -127,6 +128,7 @@ public final class GameObjectAsset {
     }
 
     public static final class AnimationData {
+        public AnimationReference reference;
         public IntArray animationAssetIds = new IntArray();
         public float fps;
         public boolean playing, loop;

@@ -138,6 +138,58 @@ The following table summarizes the intended API surface. It is not an exhaustive
 
 A supported type can contain individual members with a different contract. In particular, a high-level API may expose an expert getter or native object without making the returned implementation high-level.
 
+### Adding sprite animations to one instance
+
+After scene READY, an animation must have a registered definition and a binding
+in the entity's atlas. Include its images through scene dependencies or declare
+the asset in Runtime Availability before export. Atlas availability alone does
+not give a sprite permission to play the animation. A dynamic spawn initially
+owns only its creation asset.
+
+```java
+AnimationsAPI animations = engine.api().animations();
+AnimationRef mage = animations.spawn("mage_idle", x, y);
+AnimationFacade a = mage.animation();
+a.addAnimation("mage_baton"); // Idle continues until the game requests the attack.
+a.play("mage_baton", "default").setLoop(false);
+
+// In the game loop, after a normal update:
+if (a.isFinished()) {
+    a.play("mage_idle", "default").setLoop(true);
+}
+
+// An independent instance can add and select in one tick.
+AnimationRef otherMage = animations.spawn("mage_idle", x + 150, y);
+int attackId = animations.definition("mage_baton").assetId();
+otherMage.animation().addAnimation(attackId).play(attackId, null).setLoop(false);
+```
+
+[AnimationFacade](src/main/java/games/pixscape/runtime/api/AnimationFacade.java)
+is available through `entity.animation()`, `animations.get(entity)` and
+`animationRef.animation()`. Both `addAnimation` overloads return the same facade.
+They validate the asset even on repeat calls and append its canonical ID at most
+once. Lookup uses the registry and atlas indexes, then checks only the instance's
+own IDs. No loading, playback reset or render invalidation occurs.
+`hasAnimation(attackId, null)` immediately checks the definition's default clip.
+`hasClip` and single-argument `play(String)` address the active asset's clips.
+An invalid clip in a subsequent selection leaves the association intact.
+
+Names are exact and case-sensitive. Unknown IDs, null, blank or unknown names
+and missing bindings throw `IllegalArgumentException` before mutation. Incomplete
+or stale handles are inert. Implementations inheriting the interface defaults
+throw `UnsupportedOperationException`. Changes belong to this live instance,
+including a spawned Game Object member. They do not update a model, other
+instances or project files. Reloading the original scene restores its authored
+associations. Explicit expert scene serialization still includes the component's
+animation IDs.
+
+A Spatial visual uses its exact animation asset and clip settings first.
+Otherwise it uses its own initial representation, even when its footprint
+belongs to an ancestor. After READY, adding and playing an available asset
+in the same tick needs no Spatial setters on a configured character.
+Adding an asset only changes the association list. No representation is
+borrowed from another visual. A required visual without either setting fails.
+
 ### Visual scale and Runtime Physics
 
 `EntityRef.transform().setScale(...)`, `setScaleX(...)`, and `setScaleY(...)` change
@@ -469,9 +521,16 @@ on first edit. These are local data allocations, not texture, animation-definiti
 preparation. READY and Runtime Availability requirements for those resources are unchanged.
 Rectangles use logical image pixels from bottom-left and normalize by positive finite image
 Dimensions. Pivots use projected-pixel offsets from the resolved footprint owner origin, independently
-of image TRS; they do not require Dimensions to store settings. A first pivot edit creates
+of image TRS; they do not require Dimensions to store settings. A pivot edit without any settings creates
 a normalized full-image rectangle. Dormant settings require no own/inherited footprint.
-Live getters throw for missing current settings; rectangle getters also require Dimensions.
+Live getters throw for missing effective settings. Rectangle getters also require Dimensions.
+A real change to an inherited pose copies its rectangle and pivot first. An equal-value
+edit leaves the variant absent. The optional referenceAssetId and referenceClip point
+to an exact pair in the same visual. Zero or omitted ID means bind the initial pair at
+load or creation. Renames follow the source clip. Deleting the reference disables it
+(ID -1, absent clip), as does an unidentified initial pose. Exact variants still work.
+The key survives saves during playback, copies and export. Static settings never serve
+as an animated reference.
 Stale getters return zero and setters are inert. Static entries are per entity; animated
 entries are keyed by asset ID and clip, not frame. Clip changes never create missing settings.
 Geometry updates at normal publication and changed influence may grow shadow replay capacity.

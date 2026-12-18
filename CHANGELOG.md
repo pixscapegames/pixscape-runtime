@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+* Animated Spatial visuals inherit their own initial occlusion rectangle and shadow pivot when a clip has no override. A first change creates an independent variant. Game Object members can play newly associated animations immediately.
+
+* Animated sprites load in WebGL2 scenes again. Signed logical sizes preserve the pivot and drawing orientation. Zero FPS freezes time while still displaying new selections, including reverse clips and atlas replacements.
+
+* Use `AnimationFacade.addAnimation(int)` or `addAnimation(String)` to associate an exported animation with one live sprite without interrupting playback. The asset must already be available in the entity's atlas. Select it separately with `play` or `setAnimation`. Third-party facades inherit defaults that throw `UnsupportedOperationException`.
+
+* Sprite animations keep a stable logical rectangle across clips and assets. The optional entity `reference` stores native `width`, `height` and support `x`, `y` in reference pixels. Absent references initialize once from the active creation clip. Optional paired clip `anchorX` and `anchorY` use untrimmed bottom-left pixels before flipping. Omit both for per-frame centering. Zero is explicit. Logical resizing changes the pixel ratio for every clip. The visual quad and culling bounds include trim, signed transforms and overflow, while Spatial zones retain their logical reference. Animation now publishes before world geometry.
+
 * Use `engine.api().layers()` from scene READY to resolve names, query visibility and Spatial admission, convert world points between layers and find the camera center. Reacquire after scene replacement. Implementors of `PixscapeAPI` must add `layers()` and recompile.
 
 * Animate classic images and animations with `SpriteFacade.altitude()` and `setAltitude(float)`. The visual, light receiver and shadow caster rise together in world pixels while the transform stays fixed.

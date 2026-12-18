@@ -204,6 +204,7 @@ public final class RenderExtractFrameQueueSystem extends BaseSystem implements P
                 sourceEntity
         );
         frameQueue.light[frameQueue.size - 1] = ecsState.light[renderSlot];
+        frameQueue.rotated[frameQueue.size - 1] = ecsState.rotated[renderSlot];
         frameQueue.shaderParameters[frameQueue.size - 1] = sourceEntity >= 0 && mShaderParams != null
                 ? mShaderParams.getSafe(sourceEntity, null) : null;
     }

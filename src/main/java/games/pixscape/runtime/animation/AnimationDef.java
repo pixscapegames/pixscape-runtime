@@ -114,7 +114,7 @@ public final class AnimationDef implements AnimationDefinition {
         }
 
         AnimationClipDef copy = new AnimationClipDef(
-                source.name, source.start, source.end, source.flipX);
+                source.name, source.start, source.end, source.flipX, source.anchorX, source.anchorY);
         clipsByName.put(copy.name(), copy);
     }
 

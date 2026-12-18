@@ -557,7 +557,7 @@ public final class PixscapeApiImpl implements PixscapeAPI {
         return e;
     }
 
-    private static void configureAnimationFromDef(PixscapeEngine engine, int entityId, AnimationDef def) {
+    private static void configureAnimationFromDef(PixscapeEngine engine, int entityId, AnimationDef def, AtlasAssetBinding binding) {
         if (def == null) {
             throw new IllegalArgumentException("def must not be null");
         }
@@ -568,6 +568,13 @@ public final class PixscapeApiImpl implements PixscapeAPI {
                 : world.getMapper(AnimationComponent.class).create(entityId);
         world.getMapper(AssetRefComponent.class).get(entityId).assetId = def.assetId();
 
+        AnimationClipDef clip = def.clip(def.currentClip());
+        AtlasRegionMetadata first = binding.frameAt(Math.min(clip.start(), binding.regionCount() - 1));
+        animation.reference = games.pixscape.runtime.animation.AnimationGeometry.reference(
+                first, 0, 0, clip.anchorX(), clip.anchorY(), clip.flipX());
+        DimensionsComponent logical = world.getMapper(DimensionsComponent.class).get(entityId);
+        logical.width = first.originalWidth;
+        logical.height = first.originalHeight;
         animation.animationAssetIds.clear();
         animation.animationAssetIds.add(def.assetId());
         animation.currentClip = def.currentClip();
@@ -1835,10 +1842,11 @@ public final class PixscapeApiImpl implements PixscapeAPI {
             if (width <= 0f || height <= 0f) {
                 throw new IllegalArgumentException("Normalized Spatial rectangle dimensions must remain strictly positive.");
             }
-            games.pixscape.runtime.spatial.ActorSpatialRectangleData rectangle = activeRectangle(comp(true), true);
-            if (rectangle.x == x && rectangle.y == y && rectangle.width == width && rectangle.height == height) {
+            games.pixscape.runtime.spatial.ActorSpatialRectangleData rectangle = activeRectangle(comp(false), false);
+            if (rectangle != null && rectangle.x == x && rectangle.y == y && rectangle.width == width && rectangle.height == height) {
                 return this;
             }
+            rectangle = activeRectangle(comp(true), true);
             rectangle.x = x;
             rectangle.y = y;
             rectangle.width = width;
@@ -1850,8 +1858,11 @@ public final class PixscapeApiImpl implements PixscapeAPI {
         public SpatialEntityFacade setShadowPivot(float x, float y) {
             if (handle.world() == null) return this;
             requireFinite("Spatial shadow pivot", x, y);
-            games.pixscape.runtime.spatial.ActorSpatialRectangleData rectangle = activeRectangle(comp(true), true);
-            if (rectangle.pivotX == x && rectangle.pivotY == y) return this;
+            games.pixscape.runtime.spatial.ActorSpatialRectangleData rectangle = activeRectangle(comp(false), false);
+            if (rectangle != null && rectangle.pivotX == x && rectangle.pivotY == y) {
+                return this;
+            }
+            rectangle = activeRectangle(comp(true), true);
             rectangle.pivotX = x;
             rectangle.pivotY = y;
             return this;
@@ -1875,12 +1886,18 @@ public final class PixscapeApiImpl implements PixscapeAPI {
             AssetRefComponent asset = world.getMapper(AssetRefComponent.class).getSafe(handle.entityId, null);
             String clip = animation == null ? null : animation.currentClip;
             int assetId = asset == null ? 0 : asset.assetId;
-            if (c.rectangles == null && create)
+            if (!create) {
+                return c.rectangles == null ? null : c.rectangles.resolve(assetId, clip);
+            }
+            if (c.rectangles == null) {
                 c.rectangles = new games.pixscape.runtime.spatial.ActorSpatialRectangles();
-            games.pixscape.runtime.spatial.ActorSpatialRectangleData rectangle = c.rectangles == null ? null : c.rectangles.get(assetId, clip);
-            if (rectangle == null && create) {
-                rectangle = new games.pixscape.runtime.spatial.ActorSpatialRectangleData();
+            }
+            games.pixscape.runtime.spatial.ActorSpatialRectangleData rectangle = c.rectangles.get(assetId, clip);
+            if (rectangle == null) {
+                games.pixscape.runtime.spatial.ActorSpatialRectangleData inherited = c.rectangles.resolve(assetId, clip);
+                rectangle = inherited == null ? new games.pixscape.runtime.spatial.ActorSpatialRectangleData() : inherited.copy();
                 c.rectangles.put(assetId, clip, rectangle);
+                c.rectangles.bindInitial(assetId, clip);
             }
             return rectangle;
         }
@@ -2580,6 +2597,29 @@ public final class PixscapeApiImpl implements PixscapeAPI {
         @Override
         public boolean hasAnimation(String animationName, String clipName) {
             return canPlay(engine.getAnimationRegistry().getByName(animationName), clipName);
+        }
+
+        @Override
+        public AnimationFacade addAnimation(int animationAssetId) {
+            World world = animationCapabilityWorld(handle);
+            return world == null ? this : addAnimation(world, requireDefinition(animationAssetId));
+        }
+
+        @Override
+        public AnimationFacade addAnimation(String animationName) {
+            World world = animationCapabilityWorld(handle);
+            return world == null ? this : addAnimation(world, requireDefinition(animationName));
+        }
+
+        private AnimationFacade addAnimation(World world, AnimationDef def) {
+            int id = def.assetId();
+            AssetRefComponent asset = world.getMapper(AssetRefComponent.class).get(handle.entityId);
+            requireSpriteBinding(engine, id, asset.atlasTag);
+            AnimationComponent animation = world.getMapper(AnimationComponent.class).get(handle.entityId);
+            if (!animation.animationAssetIds.contains(id)) {
+                animation.animationAssetIds.add(id);
+            }
+            return this;
         }
 
         private boolean canPlay(AnimationDef def, String requestedClip) {
@@ -3700,7 +3740,7 @@ public final class PixscapeApiImpl implements PixscapeAPI {
             }
             AtlasAssetBinding binding = assets.requireById(def.assetId());
             SpriteRef sprite = sprites.spawn(binding, x, y);
-            configureAnimationFromDef(engine, sprite.entityId(), def);
+            configureAnimationFromDef(engine, sprite.entityId(), def, binding);
             return new AnimationRefImpl(sprite.entity());
         }
 
@@ -3718,7 +3758,7 @@ public final class PixscapeApiImpl implements PixscapeAPI {
                 );
             }
             SpriteRef sprite = sprites.spawn(binding, x, y);
-            configureAnimationFromDef(engine, sprite.entityId(), def);
+            configureAnimationFromDef(engine, sprite.entityId(), def, binding);
             return new AnimationRefImpl(sprite.entity());
         }
 

@@ -26,6 +26,7 @@ public final class LightingSurface {
      * Prepared only for ordinary image actors; independent of the receiver vertices/normals.
      */
     public ActorShadowRectangleCaster actorShadowRectangle;
+    public boolean rotated;
     public float[] shadowVertices;
     public int shadowVertexCount;
     public float alphaThreshold = .5f;

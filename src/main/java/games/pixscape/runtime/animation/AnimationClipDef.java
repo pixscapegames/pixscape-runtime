@@ -10,7 +10,16 @@ public final class AnimationClipDef {
     private final int end;
     private final boolean flipX;
 
-    AnimationClipDef(String name, int start, int end, boolean flipX) {
+    private final Float anchorX;
+    private final Float anchorY;
+
+    AnimationClipDef(String name, int start, int end, boolean flipX, Float anchorX, Float anchorY) {
+        if ((anchorX == null) != (anchorY == null)
+                || (anchorX != null && (!Float.isFinite(anchorX) || !Float.isFinite(anchorY)))) {
+            throw new IllegalArgumentException("Expected a finite anchor pair for clip " + name);
+        }
+        this.anchorX = anchorX;
+        this.anchorY = anchorY;
         this.name = name;
         this.start = start;
         this.end = end;
@@ -27,6 +36,14 @@ public final class AnimationClipDef {
 
     public int end() {
         return end;
+    }
+
+    public Float anchorX() {
+        return anchorX;
+    }
+
+    public Float anchorY() {
+        return anchorY;
     }
 
     public boolean flipX() {

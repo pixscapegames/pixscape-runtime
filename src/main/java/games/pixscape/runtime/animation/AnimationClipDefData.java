@@ -5,4 +5,7 @@ public class AnimationClipDefData {
     public int start;
     public int end;
     public boolean flipX;
+    /** Paired source pixels from the untrimmed bottom left. Null selects the frame center. */
+    public Float anchorX;
+    public Float anchorY;
 }

@@ -2295,6 +2295,47 @@ public class PixscapeApiV1Test {
     }
 
     @Test
+    public void addAnimationValidatesBeforeAppendingAndDoesNotDirtyPlayback() throws Exception {
+        PixscapeEngine engine = setupEngineWithWorld();
+        TwoAssetAtlasRuntimeService atlas = new TwoAssetAtlasRuntimeService();
+        setField(engine, "atlasRuntimeService", atlas);
+        engine.getAnimationRegistry().put(singleClipAnimation(42, "idle", 6f, "rest"));
+        engine.getAnimationRegistry().put(singleClipAnimation(43, "attack", 18f, "strike"));
+        engine.getAnimationRegistry().put(singleClipAnimation(44, "absent", 12f, "other"));
+        AnimationRef ref = engine.api().animations().spawn("idle", 3, 5);
+        AnimationFacade a = ref.animation().setFps(4).setLoop(false).setStateTime(.15f).pause();
+        World world = engine.getWorld();
+        int id = ref.entityId();
+        AnimationComponent state = world.getMapper(AnimationComponent.class).get(id);
+        DirtyTrackerSystem dirty = world.getSystem(DirtyTrackerSystem.class);
+        dirty.clearAll();
+
+        for (String invalid : new String[]{null, "", " ", "Attack", " attack", "attack ", "missing", "absent"}) {
+            Assert.assertThrows(IllegalArgumentException.class, () -> a.addAnimation(invalid));
+        }
+        for (int invalid : new int[]{-1, 0, 44, 99}) {
+            Assert.assertThrows(IllegalArgumentException.class, () -> a.addAnimation(invalid));
+        }
+        Assert.assertArrayEquals(new int[]{42}, state.animationAssetIds.toArray());
+        Assert.assertFalse(a.hasAnimation(43, null));
+        Assert.assertSame(a, a.addAnimation("attack"));
+        Assert.assertTrue(a.hasAnimation(43, "strike"));
+        Assert.assertTrue(a.hasAnimation("attack", null));
+        Assert.assertFalse(a.hasClip("strike"));
+        Assert.assertSame(a, a.addAnimation(43).addAnimation("attack").addAnimation(42));
+        Assert.assertThrows(IllegalArgumentException.class, () -> a.addAnimation(43).play(43, "wrong"));
+        Assert.assertFalse(a.hasAnimation(43, "wrong"));
+        Assert.assertArrayEquals(new int[]{42, 43}, state.animationAssetIds.toArray());
+        Assert.assertEquals(42, ref.sprite().assetId());
+        Assert.assertEquals("rest", a.clip());
+        Assert.assertEquals(.15f, a.stateTime(), 0);
+        Assert.assertEquals(4, a.fps(), 0);
+        Assert.assertFalse(a.isPlaying());
+        Assert.assertFalse(a.isLooping());
+        Assert.assertEquals(0, dirty.packedBits(id));
+    }
+
+    @Test
     public void hasAnimationRequiresBindingInTheEntityAtlasWithoutLoadingIt() throws Exception {
         PixscapeEngine engine = setupEngineWithWorld();
         TwoAssetAtlasRuntimeService atlas = new TwoAssetAtlasRuntimeService();
@@ -2312,6 +2353,9 @@ public class PixscapeApiV1Test {
         state.animationAssetIds.add(43);
         for (String tag : new String[]{null, "", " ", "other"}) {
             asset.atlasTag = tag;
+            Assert.assertThrows(IllegalArgumentException.class, () -> facade.addAnimation(43));
+            Assert.assertThrows(IllegalArgumentException.class, () -> facade.addAnimation("attack-animation"));
+            Assert.assertArrayEquals(new int[]{42, 43}, state.animationAssetIds.toArray());
             assertAnimationProbe(facade, 43, "attack-animation", null, false);
             Assert.assertThrows(IllegalArgumentException.class, () -> facade.play(43, null));
             Assert.assertThrows(IllegalArgumentException.class, () -> facade.play("attack-animation", null));
@@ -2344,6 +2388,7 @@ public class PixscapeApiV1Test {
 
             assertAnimationProbe(facade, 43, "attack-animation", null, false);
             Assert.assertFalse(facade.exists());
+            Assert.assertSame(facade, facade.addAnimation((String) null).addAnimation(-1));
             Assert.assertFalse(missing.getSimpleName(), world.getMapper(missing).has(entity));
             Assert.assertEquals(0, dirty.packedBits(entity));
             int bare = world.create();

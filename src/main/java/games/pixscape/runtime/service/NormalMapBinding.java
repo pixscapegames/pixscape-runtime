@@ -6,6 +6,7 @@ import com.badlogic.gdx.graphics.g2d.TextureAtlas.AtlasRegion;
  * Immutable asset-owned normal UV mapping, independent of color packing and aliasing.
  */
 public final class NormalMapBinding {
+    private transient NormalMapBinding[] frames;
     public final int textureHandle;
     public final float u0, ux, uy, v0, vx, vy;
     public final float colorWidth, colorHeight;
@@ -30,6 +31,29 @@ public final class NormalMapBinding {
         }
         return new NormalMapBinding(color.rotate ? color.pixelHeight() : color.pixelWidth(),
                 color.rotate ? color.pixelWidth() : color.pixelHeight(), color.offsetX, color.offsetY, normal);
+    }
+
+    /** Cold publication only. The existing single normal image must match a frame's original size. */
+    NormalMapBinding prepareFrames(AtlasAssetBinding colors, AtlasRegion classic, AtlasRegionMetadata nativeNormal) {
+        if (colors != null && colors.regionCount() > 1) {
+            AtlasRegionMetadata first = colors.metadata();
+            frames = new NormalMapBinding[colors.regionCount()];
+            for (int i = 1; i < frames.length; i++) {
+                AtlasRegionMetadata frame = colors.frameAt(i);
+                if (frame.originalWidth == first.originalWidth && frame.originalHeight == first.originalHeight) {
+                    frames[i] = classic != null ? fromFrame(frame, classic) : nativeFrame(frame, nativeNormal);
+                }
+            }
+        }
+        return this;
+    }
+
+    /** O(1). Incompatible frame sizes have no registered normal. */
+    public NormalMapBinding forFrame(int index) {
+        if (frames == null || index <= 0) {
+            return this;
+        }
+        return index < frames.length ? frames[index] : null;
     }
 
     private NormalMapBinding(float cw, float ch, float offsetX, float offsetY, AtlasRegion normal) {

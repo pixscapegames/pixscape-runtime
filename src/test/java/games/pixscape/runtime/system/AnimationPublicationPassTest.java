@@ -203,6 +203,54 @@ public class AnimationPublicationPassTest {
     }
 
     @Test
+    public void zeroRateHydratesAndRebindsButDoesNotDirtyStableFrames() {
+        try (Scene scene = new Scene()) {
+            int id = scene.create("A");
+            AnimationComponent a = scene.animation(id);
+            a.currentClip = "reverse";
+            a.fps = 0;
+            a.stateTime = .75;
+            scene.system.resolveFrame(id, 0f);
+            assertEquals(1, a.frame);
+            assertTrue(scene.region(id).valid);
+            assertTrue(scene.region(id).u1 > scene.region(id).u2);
+            int handle = scene.handle(id);
+            scene.dirty.clearFrame();
+            scene.world.setDelta(.3f);
+            for (int tick = 0; tick < 7; tick++) {
+                scene.pass(1);
+                assertEquals(1, a.frame);
+                assertEquals(.75, a.stateTime, 0);
+                assertEquals(0, scene.dirty.packedBits(id));
+            }
+            scene.publish("A", 12);
+            scene.pass(1);
+            assertNotEquals(handle, scene.handle(id));
+            assertEquals(12, scene.region(id).pixW);
+            assertTrue(scene.dirty.isDirty(id, DirtyBits.MATERIAL));
+            assertTrue(scene.dirty.isDirty(id, DirtyBits.GEOMETRY));
+            scene.dirty.clearFrame();
+            a.playing = false;
+            a.frame = 0;
+            scene.pass(1);
+            assertEquals(0, a.frame);
+            assertEquals(.75, a.stateTime, 0);
+            scene.dirty.clearFrame();
+            scene.pass(1);
+            assertEquals(0, scene.dirty.packedBits(id));
+            for (float invalid : new float[]{-1f, Float.NaN, Float.POSITIVE_INFINITY}) {
+                a.fps = invalid;
+                a.frame = -1;
+                a.playing = true;
+                scene.system.resolveFrame(id, .25f);
+                assertEquals(-1, a.frame);
+                assertEquals(.75, a.stateTime, 0);
+                assertEquals(0, scene.dirty.packedBits(id));
+            }
+        }
+    }
+
+    @Test
     public void nonLoopingEndReverseClipAndHydratedOrdinalRespectDirtyBoundaries() {
         try (Scene scene = new Scene()) {
             int id = scene.create("A");
@@ -214,7 +262,10 @@ public class AnimationPublicationPassTest {
             tr.u1 = .125f;
             tr.valid = true;
             scene.pass(1);
-            assertEquals(.125f, tr.u1, 0f);
+            assertEquals(scene.atlas.resolveBinding(7, "A").frameAt(0).u1(), tr.u1, 0f);
+            assertTrue(scene.dirty.isDirty(id, DirtyBits.MATERIAL));
+            scene.dirty.clearFrame();
+            scene.pass(1);
             assertFalse(scene.dirty.isDirty(id, DirtyBits.MATERIAL));
             scene.world.setDelta(3f);
             scene.pass(1);

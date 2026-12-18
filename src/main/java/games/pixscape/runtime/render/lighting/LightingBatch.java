@@ -342,8 +342,8 @@ final class LightingBatch {
                 normalHandles[normalTextures++] = normal.textureHandle;
             }
         }
-        boolean mirrorNormalX = surface.actor && u1 > u2;
-        boolean mirrorNormalY = surface.actor && v1 > v2;
+        boolean mirrorNormalX = surface.actor && (surface.rotated ? v1 > v2 : u1 > u2);
+        boolean mirrorNormalY = surface.actor && (surface.rotated ? u1 > u2 : v1 > v2);
         boolean groundMap = normalSlot >= 0 && quad != null && surface.groundReceiver;
         if (normalSlot >= 0 && quad != null) {
             basis.set(normal, quad, groundMap, false, mirrorNormalX, mirrorNormalY);
@@ -371,8 +371,8 @@ final class LightingBatch {
                     data[o + SHADOW_POSITION + 2] = source[i + 2];
                 } else System.arraycopy(source, i, data, o + SHADOW_POSITION, 3);
                 float u = source[i + 3], v = source[i + 4];
-                data[o + SHADOW_UV] = u1 + u * (u2 - u1);
-                data[o + SHADOW_UV + 1] = v2 + v * (v1 - v2);
+                data[o + SHADOW_UV] = u1 + (surface.rotated ? 1f - v : u) * (u2 - u1);
+                data[o + SHADOW_UV + 1] = v2 + (surface.rotated ? u : v) * (v1 - v2);
                 data[o + SHADOW_COLOR] = r;
                 data[o + SHADOW_COLOR + 1] = g;
                 data[o + SHADOW_COLOR + 2] = b;
@@ -386,8 +386,8 @@ final class LightingBatch {
                 data[o + SHADOW_STRIDE - 5] = parameterRows.currentId();
                 region(o + SHADOW_STRIDE - 4, u1, v1, u2, v2);
                 if (surface.actorShadowRectangle != null && source == surface.actorShadowRectangle.lightVertices) {
-                    data[o + SHADOW_UV] = u;
-                    data[o + SHADOW_UV + 1] = v;
+                    data[o + SHADOW_UV] = surface.rotated ? 1f - v : u;
+                    data[o + SHADOW_UV + 1] = surface.rotated ? u : v;
                     // Carry actor atlas bounds in color RGB and flags.z; alpha remains the image alpha multiplier.
                     data[o + SHADOW_COLOR] = u1;
                     data[o + SHADOW_COLOR + 1] = v2;
@@ -416,8 +416,8 @@ final class LightingBatch {
                 data[o + 3] = vfx.drawU(entry, corner);
                 data[o + 4] = vfx.drawV(entry, corner);
             } else {
-                data[o + 3] = u1 + u * (u2 - u1);
-                data[o + 4] = v2 + v * (v1 - v2);
+                data[o + 3] = u1 + (surface.rotated ? 1f - v : u) * (u2 - u1);
+                data[o + 4] = v2 + (surface.rotated ? u : v) * (v1 - v2);
             }
             if (mapped) {
                 if (groundMap && i == 24) {

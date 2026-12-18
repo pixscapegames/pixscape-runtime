@@ -44,10 +44,17 @@ public final class SpatialActorCollector {
     }
 
     private ActorSpatialRectangleData rectangle(int entity, SpatialRepresentationComponent spatial) {
-        if (spatial == null || spatial.rectangles == null) return null;
         games.pixscape.runtime.component.AnimationComponent animation = animations == null ? null : animations.getSafe(entity, null);
         games.pixscape.runtime.component.AssetRefComponent asset = assets == null ? null : assets.getSafe(entity, null);
-        return spatial.rectangles.get(asset == null ? 0 : asset.assetId, animation == null ? null : animation.currentClip);
+        int id = asset == null ? 0 : asset.assetId;
+        String clip = animation == null ? null : animation.currentClip;
+        ActorSpatialRectangleData value = spatial == null || spatial.rectangles == null
+                ? null : spatial.rectangles.resolve(id, clip);
+        if (value == null) {
+            throw new IllegalArgumentException("Spatial visual entity " + entity
+                    + " has no authored representation for asset " + id + ", clip " + clip);
+        }
+        return value;
     }
 
     private final SpatialActorGeometry.Footprint tmpFootprint = new SpatialActorGeometry.Footprint();
@@ -306,9 +313,6 @@ public final class SpatialActorCollector {
         }
 
         ActorSpatialRectangleData rectangle = rectangle(entity, height);
-        if (rectangle == null) {
-            throw new IllegalArgumentException("Spatial visual entity " + entity + " has no authored representation for its active image/clip.");
-        }
         ActorSpatialGeometry geometry = state.prepareActorSpatialGeometry(slot, rectangle);
         if (geometry.vertexCount == 0) {
             return false;

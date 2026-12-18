@@ -22,6 +22,7 @@ import games.pixscape.runtime.property.PropertySet;
 import games.pixscape.runtime.render.DirtyBits;
 import games.pixscape.runtime.render.JointDirtyBits;
 import games.pixscape.runtime.service.*;
+import games.pixscape.runtime.system.AnimationSystem;
 import games.pixscape.runtime.system.Box2dSyncSystem;
 import games.pixscape.runtime.system.DirtyTrackerSystem;
 import games.pixscape.runtime.system.GameObjectHierarchySystem;
@@ -520,6 +521,7 @@ public final class GameObjectRuntimeFragmentSpawner {
         if (data.tint != null) world.getMapper(TintComponent.class).create(entityId).rgba = data.tint.rgba;
         if (data.animation != null) {
             AnimationComponent animation = world.getMapper(AnimationComponent.class).create(entityId);
+            animation.reference = games.pixscape.runtime.animation.AnimationReference.copy(data.animation.reference);
             animation.animationAssetIds.addAll(data.animation.animationAssetIds);
             animation.fps = data.animation.fps;
             animation.playing = data.animation.playing;
@@ -527,6 +529,10 @@ public final class GameObjectRuntimeFragmentSpawner {
             animation.stateTime = data.animation.stateTime;
             animation.frame = data.animation.frame;
             animation.currentClip = data.animation.currentClip != null ? data.animation.currentClip : "";
+            AnimationSystem playback = world.getSystem(AnimationSystem.class);
+            if (playback != null && preparedBinding != null && material != null) {
+                playback.resolveFrame(entityId, 0f);
+            }
         }
         if (data.shaderParams != null) {
             ShaderParamsComponent params = world.getMapper(ShaderParamsComponent.class).create(entityId);
@@ -579,6 +585,9 @@ public final class GameObjectRuntimeFragmentSpawner {
         if (data.spatialRepresentation != null) {
             SpatialRepresentationComponent height = world.getMapper(SpatialRepresentationComponent.class).create(entityId);
             height.rectangles = data.spatialRepresentation.rectangles == null ? null : data.spatialRepresentation.rectangles.copy();
+            if (height.rectangles != null && data.animation != null && data.assetRef != null) {
+                height.rectangles.bindInitial(data.assetRef.assetId, data.animation.currentClip);
+            }
         }
         if (preparedPhysics != null) {
             PhysicsBodyComponent body = world.getMapper(PhysicsBodyComponent.class).create(entityId);

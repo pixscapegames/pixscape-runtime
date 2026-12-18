@@ -106,7 +106,7 @@ public final class WorldConfigFactory {
      * <p>Examples:</p>
      * <ul>
      *     <li>Studio standalone fallback systems</li>
-     *     <li>Animation fallback</li>
+     *     <li>Animation fallback registration (playback runs before world geometry)</li>
      *     <li>Tiled fallback</li>
      *     <li>Particle fallback</li>
      * </ul>
@@ -392,8 +392,8 @@ public final class WorldConfigFactory {
                 new GameObjectHierarchySystem(entityCapacityHint),
                 profiled(new Box2dSyncSystem(null), systemProfiler),
                 new GameObjectPhysicsWritebackSystem(),
-                profiled(new UpdateWorldGeometrySystem(), systemProfiler),
                 profiled(new AnimationSystem(animationRegistry, atlasRuntimeService), systemProfiler),
+                profiled(new UpdateWorldGeometrySystem(), systemProfiler),
                 profiled(new TiledEntityAnimationSystem(animatedTileRegistry, atlasRuntimeService), systemProfiler),
                 profiled(new LayerStateBuildSystem(layerState, meta), systemProfiler),
                 profiled(new RenderSpriteSyncSystem(dynamicEntityState), systemProfiler),

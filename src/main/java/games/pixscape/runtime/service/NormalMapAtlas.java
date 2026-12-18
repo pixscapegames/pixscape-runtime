@@ -104,7 +104,7 @@ public final class NormalMapAtlas {
                 if (c != null && (n.originalWidth != c.originalWidth || n.originalHeight != c.originalHeight)) {
                     throw new IllegalArgumentException("Normal/color original dimensions differ: asset " + id);
                 }
-                bindings.put(id, NormalMapBinding.fromFrame(c, n));
+                bindings.put(id, NormalMapBinding.fromFrame(c, n).prepareFrames(color, n, null));
             }
         } catch (RuntimeException failure) {
             dispose();

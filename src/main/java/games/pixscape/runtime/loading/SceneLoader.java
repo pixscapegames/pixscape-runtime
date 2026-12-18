@@ -81,6 +81,7 @@ public final class SceneLoader {
 
         try (InputStream in = new ByteArrayInputStream(serialized.getBytes("UTF-8"))) {
             SaveFileFormat format = wsm.load(in, SaveFileFormat.class);
+            validateActorSpatialRectangles(format, world);
             compactCustomProperties(format, world);
             refreshTransformCaches(format, world);
             sceneMeta.sceneSchemaVersion = candidateMeta.sceneSchemaVersion;
@@ -182,6 +183,13 @@ public final class SceneLoader {
             }
             if (h != null && h.rectangles != null) {
                 h.rectangles.validate();
+                games.pixscape.runtime.component.AnimationComponent animation = world.getMapper(
+                        games.pixscape.runtime.component.AnimationComponent.class).getSafe(e, null);
+                games.pixscape.runtime.component.AssetRefComponent asset = world.getMapper(
+                        games.pixscape.runtime.component.AssetRefComponent.class).getSafe(e, null);
+                if (animation != null && asset != null) {
+                    h.rectangles.bindInitial(asset.assetId, animation.currentClip);
+                }
             }
         }
     }

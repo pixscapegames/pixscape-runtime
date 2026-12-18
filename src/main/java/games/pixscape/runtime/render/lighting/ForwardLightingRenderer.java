@@ -354,8 +354,8 @@ public class ForwardLightingRenderer {
         quad[5] = q.sourceY(i, 2);
         quad[6] = q.x4[i];
         quad[7] = q.sourceY(i, 3);
-        boolean mirrorNormalX = s != null && s.actor && q.u1[i] > q.u2[i];
-        boolean mirrorNormalY = s != null && s.actor && q.atlasTopV(i) > q.atlasBottomV(i);
+        boolean mirrorNormalX = s != null && s.actor && (s.rotated ? q.atlasTopV(i) > q.atlasBottomV(i) : q.u1[i] > q.u2[i]);
+        boolean mirrorNormalY = s != null && s.actor && (s.rotated ? q.u1[i] > q.u2[i] : q.atlasTopV(i) > q.atlasBottomV(i));
         boolean groundMap = normal != null && s.groundReceiver;
         if (normal != null) {
             basis.set(normal, quad, groundMap, false, mirrorNormalX, mirrorNormalY);
@@ -388,7 +388,7 @@ public class ForwardLightingRenderer {
             data[out + SCREEN_OFFSET + 1] = ca * quad[c0 * 2 + 1] + cb * quad[c1 * 2 + 1] + cc * quad[c2 * 2 + 1];
             float u = ca * (c0 >= 2 ? 1 : 0) + cb * (c1 >= 2 ? 1 : 0) + cc * (c2 >= 2 ? 1 : 0), v = ca * (c0 == 1 || c0 == 2 ? 1 : 0) + cb * (c1 == 1 || c1 == 2 ? 1 : 0) + cc * (c2 == 1 || c2 == 2 ? 1 : 0);
             int cached = k * 11;
-            if (q.hasVfxUvs(i)) {
+            if (q.hasVfxUvs(i) || q.rotated[i] != 0) {
                 // Use the same triangle and barycentric weights as the screen position.
                 data[out + UV_OFFSET] = ca * q.drawU(i, c0) + cb * q.drawU(i, c1) + cc * q.drawU(i, c2);
                 data[out + UV_OFFSET + 1] = ca * q.drawV(i, c0) + cb * q.drawV(i, c1) + cc * q.drawV(i, c2);

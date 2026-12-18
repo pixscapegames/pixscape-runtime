@@ -6,6 +6,19 @@ import org.junit.Test;
 public class AnimationComponentTest {
 
     @Test
+    public void artemisCanInspectBothAnimationFieldsInTheRuntimeModule() throws Exception {
+        String module = java.nio.file.Files.readString(java.nio.file.Path.of(
+                "src/main/java/games/pixscape/runtime/PixscapeRuntime.gwt.xml"));
+        for (String name : new String[]{"reference", "visual"}) {
+            var field = AnimationComponent.class.getField(name);
+            Assert.assertEquals("visual".equals(name),
+                    java.lang.reflect.Modifier.isTransient(field.getModifiers()));
+            Assert.assertTrue(name, module.contains("name=\"artemis.reflect.include\" value=\""
+                    + field.getType().getName() + "\""));
+        }
+    }
+
+    @Test
     public void resetClearsAvailableAssetsAndPlaybackState() {
         ResettableAnimationComponent animation = new ResettableAnimationComponent();
         animation.animationAssetIds.add(12);

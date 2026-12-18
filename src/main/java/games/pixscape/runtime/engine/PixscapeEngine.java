@@ -2177,6 +2177,7 @@ public final class PixscapeEngine {
                         RenderMaterialComponent.class))
                 .getEntities();
 
+        AnimationSystem animations = world.getSystem(AnimationSystem.class);
         int[] data = bag.getData();
 
         for (int i = 0, n = bag.size(); i < n; i++) {
@@ -2206,8 +2207,7 @@ public final class PixscapeEngine {
             }
             AtlasRegionMetadata region = binding.metadata();
 
-            // Initial scene hydration uses the authored base image until playback advances.
-            // Only a subsequent publication invalidates an unchanged animation ordinal.
+            // The tiled animation system also uses this publication stamp.
             tr.animationRevision = atlasRuntimeService.publicationRevision(atlasTag);
             tr.u1 = region.u1();
             tr.v1 = region.v1();
@@ -2218,6 +2218,9 @@ public final class PixscapeEngine {
             tr.valid = true;
 
             mat.textureHandle = region.textureHandle();
+            if (animations != null) {
+                animations.resolveFrame(e, 0f);
+            }
 
             if (dirty != null) {
                 dirty.material(e);

@@ -45,6 +45,7 @@ public final class RenderSpriteSyncSystem extends BaseSystem implements Profiled
     private ComponentMapper<TintComponent> mTint;
     private ComponentMapper<RenderRepeatComponent> mRepeat;
     private ComponentMapper<QuadDeformComponent> mQuad;
+    private ComponentMapper<DimensionsComponent> mDimensions;
 
     private ComponentMapper<PointLightComponent> mPointLight;
     private ComponentMapper<ConeLightComponent> mConeLight;
@@ -231,6 +232,10 @@ public final class RenderSpriteSyncSystem extends BaseSystem implements Profiled
                 continue;
             }
 
+            // The first valid animation frame may arrive after an unbound insertion was flushed.
+            if (mAnimation.has(e) && state.renderSlotForEntity(e) == DynamicEntityRenderState.NO_SLOT) {
+                mask |= DirtyBits.GEOMETRY | DirtyBits.COLOR | DirtyBits.MATERIAL | DirtyBits.ORDER | DirtyBits.LAYER;
+            }
             int renderSlot = state.acquireSlotForEntity(e);
             if (renderSlot == DynamicEntityRenderState.NO_SLOT) {
                 continue;
@@ -258,10 +263,19 @@ public final class RenderSpriteSyncSystem extends BaseSystem implements Profiled
             }
             state.repeatFlags[renderSlot] = RenderRepeatFlags.sanitize(repeatFlags);
 
+            AnimationComponent animation = mAnimation.getSafe(e, null);
+            state.referenceQuad[renderSlot] = animation == null ? null : animation.visual.referenceQuad;
+            boolean rotated = animation != null && animation.visual.rotated;
+            state.rotated[renderSlot] = (byte) (rotated ? 1 : 0);
+
             // --- GEOMETRY: corners ---
             if ((mask & DirtyBits.GEOMETRY) != 0) {
-                QuadGeometryHelper.toWorldCorners(
-                        b, t, mQuad.getSafe(e, null), worldScaleX, worldScaleY, tmpCorners);
+                QuadDeformComponent deform = mQuad.getSafe(e, null);
+                // Animated bounds already carry the size signs. Offsets stay in authored axes.
+                DimensionsComponent size = animation != null && deform != null ? mDimensions.get(e) : null;
+                QuadGeometryHelper.toWorldCorners(b, t, deform,
+                        size != null && size.width < 0f ? -worldScaleX : worldScaleX,
+                        size != null && size.height < 0f ? -worldScaleY : worldScaleY, tmpCorners);
 
                 float blx = tmpCorners[0];
                 float bly = tmpCorners[1];
@@ -312,12 +326,12 @@ public final class RenderSpriteSyncSystem extends BaseSystem implements Profiled
                     boolean flipX = (worldScaleX < 0f) ^ (flip != null && flip.flipX);
                     boolean flipY = (worldScaleY < 0f) ^ (flip != null && flip.flipY);
 
-                    if (flipX) {
+                    if (rotated ? flipY : flipX) {
                         float tmp = u1;
                         u1 = u2;
                         u2 = tmp;
                     }
-                    if (flipY) {
+                    if (rotated ? flipX : flipY) {
                         float tmp = v1;
                         v1 = v2;
                         v2 = tmp;

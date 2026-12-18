@@ -13,14 +13,15 @@ import games.pixscape.runtime.profiling.ProfiledSystem;
 import games.pixscape.runtime.profiling.SystemProfilePhases;
 import games.pixscape.runtime.profiling.SystemProfiler;
 import games.pixscape.runtime.profiling.SystemProfilers;
-import games.pixscape.runtime.render.DirtyBits;
+import games.pixscape.runtime.animation.AnimationGeometry;
+import games.pixscape.runtime.render.GeometryDirty;
 import games.pixscape.runtime.service.AnimationRegistry;
 import games.pixscape.runtime.service.AtlasAssetBinding;
 import games.pixscape.runtime.service.AtlasRuntimeService;
 import games.pixscape.runtime.service.AtlasRegionMetadata;
 
 /**
- * Updates animated sprite UVs using pre-indexed atlas frame groups.
+ * Resolves animated sprite geometry and UVs using pre-indexed atlas frame groups.
  */
 public final class AnimationSystem extends IteratingSystem implements ProfiledSystem {
 
@@ -83,100 +84,124 @@ public final class AnimationSystem extends IteratingSystem implements ProfiledSy
         return revision;
     }
 
+    /** Studio claims unpacked or stale sources here, before geometry and culling. */
+    public interface Fallback {
+        boolean applyStandalone(int entity);
+    }
+
+    private Fallback fallback;
+
+    public void setFallback(Fallback fallback) {
+        this.fallback = fallback;
+    }
+
+    @Override
+    protected void removed(int e) {
+        if (dirty != null && world.getEntityManager().isActive(e)) {
+            dirty.geometry(e, GeometryDirty.SIZE);
+            dirty.material(e);
+        }
+    }
+
     @Override
     protected void process(int e) {
-        AnimationComponent a = mAnim.get(e);
-        if (a.fps <= 0f) {
+        if (fallback != null && fallback.applyStandalone(e)) {
             return;
         }
+        resolveFrame(e, world.getDelta());
+    }
 
-        AssetRefComponent src = mSrc.get(e);
-        int revision = revisionFor(src.atlasTag);
-        boolean rebound = mTR.get(e).animationRevision != revision;
-        if (!a.playing && a.frame >= 0 && !rebound) {
+    /** Scene hydration must not advance playback or wait for a frame-index change. */
+    public void resolveFrame(int e, float delta) {
+        AnimationComponent a = mAnim.getSafe(e, null);
+        if (a == null || a.fps < 0f || !Float.isFinite(a.fps)) {
             return;
         }
+        AssetRefComponent src = mSrc.get(e);
         AnimationDef def = animationRegistry.getByAssetId(src.assetId);
         AnimationClipDef clip = def != null ? def.clip(a.currentClip) : null;
-        if (clip == null) return;
-
-
-        AtlasAssetBinding binding = resolveBinding(e);
-        if (binding == null) return;
-        int regionCount = binding.regionCount();
-        if (regionCount == 0) return;
-
-        int start = Math.max(0, clip.start());
-        int end = Math.max(0, clip.end());
-        int dir = (end >= start) ? 1 : -1;
-        int count = frameCount(clip);
-        if (count <= 0) return;
-
-        if (a.playing) a.stateTime += world.getDelta();
-
-        float frameDur = 1f / a.fps;
-        int local = (int) (a.stateTime / frameDur);
-        local = a.loop ? (local % count) : Math.min(local, count - 1);
-
-        int frameIndex = !a.playing && a.frame >= 0 ? a.frame : start + local * dir;
-        if (frameIndex < 0) frameIndex = 0;
-        if (frameIndex >= regionCount) frameIndex = regionCount - 1;
-
-        if (frameIndex != a.frame || rebound) {
-            a.frame = frameIndex;
-            applyFrame(e, clip, binding.frameAt(frameIndex));
-            mTR.get(e).animationRevision = revision;
+        if (clip == null) {
+            return;
         }
+        int revision = revisionFor(src.atlasTag);
+        AtlasAssetBinding binding = resolveBinding(e);
+        if (binding == null || binding.regionCount() == 0) {
+            return;
+        }
+        if (a.reference == null) {
+            AtlasRegionMetadata first = binding.frameAt(Math.min(clip.start(), binding.regionCount() - 1));
+            a.reference = AnimationGeometry.reference(first, 0, 0, clip.anchorX(), clip.anchorY(), clip.flipX());
+        }
+        int index = Math.min(binding.regionCount() - 1, AnimationGeometry.advance(a, clip.start(), clip.end(), delta));
+        AtlasRegionMetadata region = binding.frameAt(index);
+        TextureRegionComponent tr = mTR.get(e);
+        boolean rebound = tr.animationRevision != revision || a.frame != index;
+        publish(e, a, tr, mMat.get(e), dirty, region, region.pixelWidth(), region.pixelHeight(),
+                region.u1(), region.v1(), region.u2(), region.v2(), region.textureHandle(),
+                clip.anchorX(), clip.anchorY(), clip.flipX(), rebound);
+        a.frame = index;
+        tr.animationRevision = revision;
     }
 
     private AtlasAssetBinding resolveBinding(int e) {
 
         AssetRefComponent src = mSrc.get(e);
 
-        if (src.assetId <= 0)
+        if (src.assetId <= 0) {
             throw new IllegalStateException(
                     "AssetRefComponent.assetId must be > 0 for entity " + e
                             + ", got " + src.assetId + ".");
+        }
 
         String atlasTag = (src.atlasTag != null) ? src.atlasTag : "";
-        if (atlasTag.isEmpty())
+        if (atlasTag.isEmpty()) {
             return null;
+        }
 
         return atlasRuntimeService.resolveBinding(src.assetId, atlasTag);
     }
 
-    private static int frameCount(AnimationClipDef clip) {
-        if (clip == null) return 0;
-        return Math.abs(Math.max(0, clip.end()) - Math.max(0, clip.start())) + 1;
-    }
-
-    private void applyFrame(int e, AnimationClipDef clip, AtlasRegionMetadata region) {
-        TextureRegionComponent tr = mTR.get(e);
-        RenderMaterialComponent mat = mMat.get(e);
-        if (region == null) return;
-
-        float u1 = region.u1();
-        float v1 = region.v1();
-        float u2 = region.u2();
-        float v2 = region.v2();
-
-        if (clip != null && clip.flipX()) {
-            float tmp = u1;
-            u1 = u2;
-            u2 = tmp;
+    /** Shared CPU publication. Comparing the complete payload also handles a same-index rebind. */
+    public static boolean publish(int e, AnimationComponent a, TextureRegionComponent tr,
+                                  RenderMaterialComponent mat, DirtyTrackerSystem dirty,
+                                  AtlasRegionMetadata region, int w, int h,
+                                  float u1, float v1, float u2, float v2, int handle,
+                                  Float x, Float y, boolean flip, boolean rebound) {
+        if (a.reference == null) {
+            a.reference = AnimationGeometry.reference(region, w, h, x, y, flip);
         }
-
+        boolean wasRotated = a.visual.rotated;
+        boolean resized = a.visual.resolve(a.reference, region, w, h, x, y, flip);
+        if (flip) {
+            if (a.visual.rotated) {
+                float tmp = v1;
+                v1 = v2;
+                v2 = tmp;
+            } else {
+                float tmp = u1;
+                u1 = u2;
+                u2 = tmp;
+            }
+        }
+        if (resized && dirty != null) {
+            dirty.geometry(e, GeometryDirty.SIZE);
+        }
+        if (!rebound && tr.valid && wasRotated == a.visual.rotated && mat.textureHandle == handle
+                && tr.u1 == u1 && tr.u2 == u2 && tr.v1 == v1 && tr.v2 == v2 && tr.pixW == w && tr.pixH == h) {
+            return false;
+        }
         tr.u1 = u1;
         tr.v1 = v1;
         tr.u2 = u2;
         tr.v2 = v2;
-        tr.pixW = region.pixelWidth();
-        tr.pixH = region.pixelHeight();
+        tr.pixW = w;
+        tr.pixH = h;
         tr.valid = true;
-
-        mat.textureHandle = region.textureHandle();
-
-        if (dirty != null) dirty.mark(e, DirtyBits.MATERIAL);
+        mat.textureHandle = handle;
+        if (dirty != null) {
+            dirty.material(e);
+        }
+        return true;
     }
 
     @Override

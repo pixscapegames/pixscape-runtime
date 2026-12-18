@@ -51,6 +51,7 @@ public final class FrameRenderQueue {
      * Derived light identity; independent of shader and blend selection.
      */
     public byte[] light;
+    public byte[] rotated;
     /**
      * Derived VFX instance participation; ordinary images always publish false.
      */
@@ -132,6 +133,9 @@ public final class FrameRenderQueue {
         if (hasVfxUvs(i)) {
             return vfxUvs.data[sourceSlot[i] * VfxUvs.STRIDE + corner * 2];
         }
+        if (rotated[i] != 0) {
+            return corner == 0 || corner == 3 ? u2[i] : u1[i];
+        }
         return corner < 2 ? u1[i] : u2[i];
     }
 
@@ -142,6 +146,9 @@ public final class FrameRenderQueue {
         }
         if (tilePiece[i] != null) {
             return tilePiece[i].v[corner];
+        }
+        if (rotated[i] != 0) {
+            return corner < 2 ? v2[i] : v1[i];
         }
         return corner == 0 || corner == 3 ? v2[i] : v1[i];
     }
@@ -323,6 +330,7 @@ public final class FrameRenderQueue {
         this.sourceSlot[index] = sourceSlot;
         this.sourceEntity[index] = sourceEntity;
         this.light[index] = 0;
+        rotated[index] = 0;
         this.ignoreAmbientLighting[index] = false;
         this.ambientMaterial[index] = 0;
         this.shaderParameters[index] = null;
@@ -425,6 +433,7 @@ public final class FrameRenderQueue {
         swap(colorPacked, a, b);
         swap(repeatFlags, a, b);
         swap(light, a, b);
+        swap(rotated, a, b);
         boolean ignore = ignoreAmbientLighting[a];
         ignoreAmbientLighting[a] = ignoreAmbientLighting[b];
         ignoreAmbientLighting[b] = ignore;
@@ -468,6 +477,7 @@ public final class FrameRenderQueue {
         float[] oldColorPacked = colorPacked;
         byte[] oldRepeatFlags = repeatFlags;
         byte[] oldLight = light;
+        byte[] oldRotated = rotated;
         boolean[] oldIgnoreAmbientLighting = ignoreAmbientLighting;
         byte[] oldAmbientMaterial = ambientMaterial;
         games.pixscape.runtime.component.ShaderParamsComponent[] oldShaderParameters = shaderParameters;
@@ -499,6 +509,7 @@ public final class FrameRenderQueue {
         colorPacked = new float[newCapacity];
         repeatFlags = new byte[newCapacity];
         light = new byte[newCapacity];
+        rotated = new byte[newCapacity];
         ignoreAmbientLighting = new boolean[newCapacity];
         ambientMaterial = new byte[newCapacity];
         shaderParameters = new games.pixscape.runtime.component.ShaderParamsComponent[newCapacity];
@@ -535,6 +546,7 @@ public final class FrameRenderQueue {
             copy(oldColorPacked, colorPacked, count);
             copy(oldRepeatFlags, repeatFlags, count);
             copy(oldLight, light, count);
+            copy(oldRotated, rotated, count);
             if (oldIgnoreAmbientLighting != null)
                 System.arraycopy(oldIgnoreAmbientLighting, 0, ignoreAmbientLighting, 0, count);
             if (oldAmbientMaterial != null) System.arraycopy(oldAmbientMaterial, 0, ambientMaterial, 0, count);

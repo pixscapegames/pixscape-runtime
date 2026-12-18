@@ -20,6 +20,9 @@
     <extend-configuration-property name="gdx.reflect.include" value="games.pixscape.runtime.component.spatial.SpatialFootprintComponent"/>
     <extend-configuration-property name="artemis.reflect.include" value="games.pixscape.runtime.component.spatial.SpatialFootprintComponent"/>
     <extend-configuration-property name="artemis.reflect.include" value="games.pixscape.runtime.component.spatial.SpatialRepresentationComponent"/>
+    <extend-configuration-property name="gdx.reflect.include" value="games.pixscape.runtime.animation.AnimationReference"/>
+    <extend-configuration-property name="artemis.reflect.include" value="games.pixscape.runtime.animation.AnimationReference"/>
+    <extend-configuration-property name="artemis.reflect.include" value="games.pixscape.runtime.animation.AnimationGeometry"/>
     <!-- ActorSpatialRectangles.clips is instantiated by LibGDX Json before its IntMap branch. -->
     <extend-configuration-property name="gdx.reflect.include" value="com.badlogic.gdx.utils.IntMap"/>
     <extend-configuration-property name="artemis.reflect.include" value="com.badlogic.gdx.utils.ByteArray"/>

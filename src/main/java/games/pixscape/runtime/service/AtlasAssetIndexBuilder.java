@@ -246,7 +246,7 @@ final class AtlasAssetIndexBuilder {
                 if (color.originalWidth != normal.originalWidth || color.originalHeight != normal.originalHeight) {
                     throw new IllegalArgumentException("Normal/color original dimensions differ for asset " + id + " in " + tag);
                 }
-                index.normals.put(id, NormalMapBinding.nativeFrame(color, normal));
+                index.normals.put(id, NormalMapBinding.nativeFrame(color, normal).prepareFrames(binding, null, normal));
             }
             complete = true;
             return index;

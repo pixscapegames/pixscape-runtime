@@ -260,6 +260,8 @@ public final class RuntimeProjectIO {
                     clip.start = clipNode.getInt("start", 0);
                     clip.end = clipNode.getInt("end", clip.start);
                     clip.flipX = clipNode.getBoolean("flipX", false);
+                    clip.anchorX = clipNode.has("anchorX") ? clipNode.getFloat("anchorX") : null;
+                    clip.anchorY = clipNode.has("anchorY") ? clipNode.getFloat("anchorY") : null;
                     def.clips.add(clip);
                 }
             }

@@ -1,10 +1,14 @@
 package games.pixscape.runtime.component;
 
+import games.pixscape.runtime.animation.AnimationReference;
+import games.pixscape.runtime.animation.AnimationGeometry;
 import com.artemis.PooledComponent;
 import com.badlogic.gdx.utils.IntArray;
 
 public class AnimationComponent extends PooledComponent {
 
+    public final transient AnimationGeometry visual = new AnimationGeometry();
+    public AnimationReference reference;
     public IntArray animationAssetIds = new IntArray();
     public String currentClip = "";
 
@@ -27,6 +31,8 @@ public class AnimationComponent extends PooledComponent {
 
     @Override
     protected void reset() {
+        reference = null;
+        visual.reset();
         animationAssetIds.clear();
         currentClip = "";
         fps = 12f;

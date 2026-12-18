@@ -3,6 +3,11 @@ package games.pixscape.runtime.api;
 /**
  * High-level sprite clip animation controls for one entity.
  *
+ * <p>Playback preserves the logical dimensions, transform, children, collision and support.
+ * The visible frame uses its untrimmed native pixel scale relative to the creation frame.
+ * Its visible bounds can extend beyond the logical rectangle. A missing clip anchor uses
+ * each frame's center. Explicit anchors use source pixels from the unflipped bottom left.</p>
+ *
  * <p>Operations affect an existing animated-sprite capability only. They do not
  * create animation or render components on an arbitrary entity.</p>
  */
@@ -46,6 +51,41 @@ public interface AnimationFacade {
      * case-sensitive registry matching without trimming; a null clip selects the authored default.
      */
     boolean hasAnimation(String animationName, String clipName);
+
+    /**
+     * Associates an exported animation with this instance without selecting it or
+     * changing playback, rendering or the source Game Object. The definition and
+     * its binding in this entity's atlas must already be available, even on repeat
+     * calls. The first addition appends the ID. Later additions preserve order.
+     * The association lasts for the instance's lifetime. No assets are loaded.
+     * A stale handle or incomplete animation capability is inert before validation.
+     * Use {@link #play(int, String)} separately to start the animation. A failed
+     * selection does not undo a successful addition. Spatial visuals retain their own
+     * reference rectangle and shadow pivot unless the selected pair overrides them.
+     *
+     * @param animationAssetId registered animation asset ID
+     * @return this facade
+     * @throws IllegalArgumentException if the definition or atlas binding is missing
+     * @throws UnsupportedOperationException if the implementation does not support additions
+     */
+    default AnimationFacade addAnimation(int animationAssetId) {
+        throw new UnsupportedOperationException("Adding animations is not supported");
+    }
+
+    /**
+     * Name-based equivalent of {@link #addAnimation(int)}. Registry names are
+     * case-sensitive and are matched exactly, without trimming. This takes an
+     * asset name, whereas {@link #play(String)} takes a clip of the active asset.
+     *
+     * @param animationName registered animation asset name
+     * @return this facade
+     * @throws IllegalArgumentException if the name is null, blank or unknown,
+     *         or the entity's atlas lacks the binding
+     * @throws UnsupportedOperationException if the implementation does not support additions
+     */
+    default AnimationFacade addAnimation(String animationName) {
+        throw new UnsupportedOperationException("Adding animations is not supported");
+    }
 
     /**
      * Returns the resolved animation/atlas frame index held by Runtime, or
@@ -121,7 +161,8 @@ public interface AnimationFacade {
     AnimationFacade setLoop(boolean loop);
 
     /**
-     * Sets playback frames per second. Zero is allowed as a non-advancing rate.
+     * Sets playback frames per second. Zero freezes the resolved pose and clock.
+     * A new selection still publishes its starting frame on the next update.
      *
      * @throws IllegalArgumentException when {@code fps} is negative, NaN, or infinite
      */
@@ -129,6 +170,9 @@ public interface AnimationFacade {
 
     /**
      * Sets playback time, clamping negative finite values to zero.
+     * At zero FPS the requested time is retained and the clip's starting frame is
+     * displayed until playback advances again at a positive rate. No frame rate
+     * is inferred from the definition.
      *
      * @throws IllegalArgumentException when the value is NaN or infinite
      */
