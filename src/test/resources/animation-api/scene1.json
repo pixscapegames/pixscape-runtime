@@ -1,0 +1,68 @@
+{
+"metadata": { "version": 1 },
+"componentIdentifiers": {
+  "games.pixscape.runtime.component.EntityIndexComponent": "EntityIndexComponent",
+  "games.pixscape.runtime.component.DimensionsComponent": "DimensionsComponent",
+  "games.pixscape.runtime.component.TextureRegionComponent": "TextureRegionComponent",
+  "games.pixscape.runtime.component.OrientedBoundsComponent": "OrientedBoundsComponent",
+  "games.pixscape.runtime.component.AABBComponent": "AABBComponent",
+  "games.pixscape.runtime.component.LayerComponent": "LayerComponent",
+  "games.pixscape.runtime.component.TransformComponent": "TransformComponent",
+  "games.pixscape.runtime.component.PixscapeIdentityComponent": "PixscapeIdentityComponent",
+  "games.pixscape.runtime.component.TintComponent": "TintComponent",
+  "games.pixscape.runtime.component.AnimationComponent": "AnimationComponent",
+  "games.pixscape.runtime.component.RenderMaterialComponent": "RenderMaterialComponent",
+  "games.pixscape.runtime.component.AssetRefComponent": "AssetRefComponent",
+  "games.pixscape.runtime.component.VisibilityComponent": "VisibilityComponent",
+  "games.pixscape.runtime.component.LayerNameComponent": "LayerNameComponent"
+},
+"entities": {
+  "0": {
+    "archetype": 1,
+    "components": {
+      "PixscapeIdentityComponent": { "stableId": 1 },
+      "LayerNameComponent": { "name": "Layer" }
+    }
+  },
+  "1": {
+    "archetype": 14,
+    "components": {
+      "AABBComponent": { "maxX": 10, "maxY": 20 },
+      "AnimationComponent": {
+        "reference": { "width": 10, "height": 20, "x": 5, "y": 2 },
+        "animationAssetIds": {
+          "items": [ 1, 2, 3 ],
+          "size": 3
+        },
+        "currentClip": "idle",
+        "playing": false,
+        "frame": 0
+      },
+      "AssetRefComponent": { "assetId": 1, "atlasTag": "scene1" },
+      "DimensionsComponent": { "width": 10, "height": 20 },
+      "OrientedBoundsComponent": { "cx": 5, "cy": 10, "ux": 1, "vx": 0, "vy": 1, "hx": 5, "hy": 10 },
+      "PixscapeIdentityComponent": { "stableId": 2, "name": "Actor" },
+      "RenderMaterialComponent": {},
+      "TextureRegionComponent": {},
+      "TransformComponent": { "x": 5, "y": 2, "originX": 5, "originY": 2 }
+    }
+  }
+},
+"archetypes": {
+  "1": [ "LayerComponent", "PixscapeIdentityComponent", "VisibilityComponent", "LayerNameComponent" ],
+  "14": [
+    "AnimationComponent",
+    "TextureRegionComponent",
+    "RenderMaterialComponent",
+    "AssetRefComponent",
+    "EntityIndexComponent",
+    "TransformComponent",
+    "PixscapeIdentityComponent",
+    "DimensionsComponent",
+    "OrientedBoundsComponent",
+    "AABBComponent",
+    "VisibilityComponent",
+    "TintComponent"
+  ]
+}
+}

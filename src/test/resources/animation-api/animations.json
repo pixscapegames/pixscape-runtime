@@ -1,0 +1,25 @@
+{
+  "animations": [
+    {
+      "assetId": 1, "name": "Body", "fps": 12, "frameCount": 2, "currentClip": "idle",
+      "clips": [
+        {"name": "idle", "start": 0, "end": 1, "anchorX": 5, "anchorY": 2},
+        {"name": "shift", "start": 0, "end": 1, "anchorX": 8, "anchorY": 2},
+        {"name": "center", "start": 0, "end": 1},
+        {"name": "zero", "start": 0, "end": 1, "anchorX": 0, "anchorY": 0}
+      ]
+    },
+    {
+      "assetId": 2, "name": "Reach", "fps": 8, "frameCount": 3, "currentClip": "left",
+      "clips": [
+        {"name": "left", "start": 1, "end": 2, "flipX": true, "anchorX": 12, "anchorY": 2},
+        {"name": "right", "start": 1, "end": 2, "anchorX": 12, "anchorY": 2},
+        {"name": "reverse", "start": 2, "end": 1, "anchorX": 12, "anchorY": 2}
+      ]
+    },
+    {
+      "assetId": 3, "name": "Absent", "fps": 8, "frameCount": 1, "currentClip": "start",
+      "clips": [{"name": "start", "start": 0, "end": 0}]
+    }
+  ]
+}

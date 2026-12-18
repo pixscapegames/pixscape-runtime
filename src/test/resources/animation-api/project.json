@@ -1,0 +1,12 @@
+{
+  "projectKind": "pixscape-runtime-project",
+  "projectFileName": "api",
+  "version": "1",
+  "currentSceneName": "Demo",
+  "scenes": {
+    "Demo": {
+      "sceneSchemaVersion": 8, "name": "Demo", "file": "scene1.json",
+      "nextEntityStableId": 3, "nextPhysicsShapeId": 1, "physicsEnabled": false, "lightingEnabled": false
+    }
+  }
+}
