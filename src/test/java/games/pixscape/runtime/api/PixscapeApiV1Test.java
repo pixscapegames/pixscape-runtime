@@ -12,7 +12,7 @@ import com.badlogic.gdx.graphics.g2d.TextureAtlas;
 import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.utils.GdxNativesLoader;
 import com.badlogic.gdx.utils.ObjectIntMap;
-import com.badlogic.gdx.utils.ObjectMap;
+import static games.pixscape.runtime.system.ParticlePoolFixture.prepareParticlePool;
 import games.pixscape.runtime.animation.AnimationClipDef;
 import games.pixscape.runtime.animation.AnimationClipDefData;
 import games.pixscape.runtime.animation.AnimationDefData;
@@ -23,9 +23,6 @@ import games.pixscape.runtime.component.spatial.SpatialRepresentationComponent;
 import games.pixscape.runtime.component.spatial.SpatialFootprintComponent;
 import games.pixscape.runtime.engine.PixscapeEngine;
 import games.pixscape.runtime.loading.SceneMetaRuntime;
-import games.pixscape.runtime.particle.ParticleEffect;
-import games.pixscape.runtime.particle.ParticleEffectPool;
-import games.pixscape.runtime.particle.ParticleRuntimeAvailability;
 import games.pixscape.runtime.render.*;
 import games.pixscape.runtime.service.AtlasAssetBinding;
 import games.pixscape.runtime.service.AtlasBindingTestFactory;
@@ -2839,23 +2836,6 @@ public class PixscapeApiV1Test {
         engine.getIdentityRegistry().bind(world, new SceneMetaRuntime());
         engine.getTagRegistry().bind(world);
         return engine;
-    }
-
-    @SuppressWarnings("unchecked")
-    private static void prepareParticlePool(
-            RenderParticleSyncSystem system, String atlasTag, String effectPath)
-            throws Exception {
-        Field availabilityField = RenderParticleSyncSystem.class
-                .getDeclaredField("particleAvailability");
-        availabilityField.setAccessible(true);
-        ParticleRuntimeAvailability availability =
-                (ParticleRuntimeAvailability) availabilityField.get(system);
-        Field poolsField = ParticleRuntimeAvailability.class.getDeclaredField("pools");
-        poolsField.setAccessible(true);
-        ObjectMap<String, ParticleEffectPool> pools =
-                (ObjectMap<String, ParticleEffectPool>) poolsField.get(availability);
-        pools.put(atlasTag + "|" + effectPath,
-                new ParticleEffectPool(new ParticleEffect(), 0, 4));
     }
 
     private static void setField(Object target, String fieldName, Object value) throws Exception {

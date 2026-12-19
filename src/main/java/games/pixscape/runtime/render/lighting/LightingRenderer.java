@@ -38,6 +38,7 @@ public final class LightingRenderer {
     private final Supplier<TextureArrayBundle> publication;
     private final boolean allowStandalone;
     private Object preparedToken;
+    private Object validatedContext;
     private LightingBatch batch;
 
     /** Explicit classic batches (low-level integrations and tests) have no array source. */
@@ -540,11 +541,17 @@ public final class LightingRenderer {
         return f;
     }
 
-    private static void requireTwoDepthAttachments() {
-        IntBuffer limit = BufferUtils.newIntBuffer(1);
-        Gdx.gl.glGetIntegerv(GL30.GL_MAX_DRAW_BUFFERS, limit);
-        if (limit.get(0) < 2)
+    private void requireTwoDepthAttachments() {
+        Object context = games.pixscape.runtime.render.InternalTextures.contextToken();
+        if (validatedContext == context) {
+            return;
+        }
+        saved.clear();
+        Gdx.gl.glGetIntegerv(GL30.GL_MAX_DRAW_BUFFERS, saved);
+        if (saved.get(0) < 2) {
             throw new LightingAdmissionException("Two-depth self-shadow exclusion requires two float draw buffers");
+        }
+        validatedContext = context;
     }
 
     /**
@@ -923,6 +930,7 @@ public final class LightingRenderer {
     }
 
     public void dispose() {
+        validatedContext = null;
         if (batch != null) batch.dispose();
         disposeReceivers();
         if (twoDepthGpuQueries != null) Gdx.gl30.glDeleteQueries(twoDepthGpuQueries.length, twoDepthGpuQueries, 0);

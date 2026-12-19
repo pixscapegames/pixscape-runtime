@@ -125,6 +125,9 @@ public final class LightingGeometrySystem extends BaseSystem {
     private final IntMap<LightingFrame.Light> lights = new IntMap<LightingFrame.Light>();
     private final IntMap<LightingFrame.Caster> spriteCasters = new IntMap<LightingFrame.Caster>();
     private final IntMap<LightingFrame.Caster> staticCasters = new IntMap<LightingFrame.Caster>();
+    private final com.badlogic.gdx.utils.IntArray varyingTiles = new com.badlogic.gdx.utils.IntArray();
+    private final IntMap<LightingFrame.Caster> animatedCasters = new IntMap<>();
+    private WallShadowGroups shadowGroups;
     private final IntSet staticOwners = new IntSet();
     private final ShadowExclusionIdentities shadowExclusionIdentities = new ShadowExclusionIdentities();
     private final float[] corners = new float[8];
@@ -231,6 +234,9 @@ public final class LightingGeometrySystem extends BaseSystem {
         if (staticRevision != tiled.lightingRevision) {
             frame.casters.clear();
             staticOwners.clear();
+            varyingTiles.clear();
+            animatedCasters.clear();
+            RenderTiledSyncSystem sync = world.getSystem(RenderTiledSyncSystem.class);
             // Registry survives map rebuilds; dynamic identities must never alias new supports.
             int serial = 0;
             for (IntMap.Entry<TiledLayerLightingGeometry> entry : tiled.lightingMaps) {
@@ -259,50 +265,20 @@ public final class LightingGeometrySystem extends BaseSystem {
             }
             for (IntMap.Entry<LightingSurface> entry : tiled.lightingSurfaces) {
                 LightingSurface surface = entry.value;
-                if (world.getEntityManager().isActive(surface.ownerEntity)) staticOwners.add(surface.ownerEntity);
-                if (!surface.shadowCaster || !world.getEntityManager().isActive(surface.ownerEntity) || !tiled.enabled[entry.key])
+                if (!world.getEntityManager().isActive(surface.ownerEntity)) {
                     continue;
-                if (surface.receiverBlockIds != null) {
-                    surface.receiverExclusionIds = new int[surface.receiverBlockIds.length];
-                    for (int i = 0; i < surface.receiverBlockIds.length; i++)
-                        surface.receiverExclusionIds[i] = shadowExclusionIdentities.idFor(surface.ownerEntity, surface.receiverBlockIds[i]);
                 }
-                int exclusionId = surface.roundedIdentity ? shadowExclusionIdentities.idForCorner(surface.ownerEntity, surface.roundedCellKey)
-                        : surface.pocSourceBlockId <= 0 ? ShadowExclusionIdentities.INVALID
-                        : shadowExclusionIdentities.idFor(surface.ownerEntity, surface.pocSourceBlockId);
-                surface.selfShadowExclusionId = exclusionId;
-                if (surface.casterSurface != null) surface.casterSurface.selfShadowExclusionId = exclusionId;
-                int contributions = surface.casterContributions == null ? 1 : surface.casterContributions.size;
-                for (int contribution = 0; contribution < contributions; contribution++) {
-                    LightingFrame.Caster c = staticCasters.get(serial);
-                    if (c == null) {
-                        c = new LightingFrame.Caster();
-                        staticCasters.put(serial, c);
-                    }
-                    serial++;
-                    LightingSurface caster = surface.casterContributions != null ? surface.casterContributions.get(contribution)
-                            : surface.casterSurface == null ? surface : surface.casterSurface;
-                    caster.selfShadowExclusionId = caster.roundedIdentity
-                            ? shadowExclusionIdentities.idForCorner(surface.ownerEntity, caster.roundedCellKey)
-                            : shadowExclusionIdentities.idFor(surface.ownerEntity, caster.pocSourceBlockId);
-                    if (c.surface != caster) {
-                        c.surface = caster;
-                        c.bounds();
-                    }
-                    int ref = entry.key;
-                    c.tiledRef = ref;
-                    c.texture = tiled.textureHandle[ref];
-                    c.u1 = tiled.u1[ref];
-                    c.v1 = tiled.v1[ref];
-                    c.u2 = tiled.u2[ref];
-                    c.v2 = tiled.v2[ref];
-                    c.surface.materialShader = tiled.shader[ref];
-                    c.surface.materialParameters = c.surface.ownerEntity < 0 ? null : materialParameters.getSafe(c.surface.ownerEntity, null);
-                    c.surface.materialColor = tiled.colorPacked[ref];
-                    frame.casters.add(c);
+                staticOwners.add(surface.ownerEntity);
+                if (!tiled.enabled[entry.key]) {
+                    continue;
+                }
+                if (sync != null && sync.hasVaryingCaster(entry.key)) {
+                    varyingTiles.add(entry.key);
+                } else if (surface.shadowCaster) {
+                    serial = appendTileCasters(entry.key, surface, staticCasters, serial);
                 }
             }
-            WallShadowGroups shadowGroups = new WallShadowGroups();
+            shadowGroups = new WallShadowGroups();
             for (IntMap.Entry<TiledLayerLightingGeometry> entry : tiled.lightingMaps)
                 if (world.getEntityManager().isActive(entry.key))
                     entry.value.registerShadowGroups(entry.key, shadowExclusionIdentities, shadowGroups);
@@ -316,8 +292,23 @@ public final class LightingGeometrySystem extends BaseSystem {
             frame.casterIndex.rebuild(frame, frame.staticCasterCount);
             staticRevision = tiled.lightingRevision;
         } else frame.casters.truncate(frame.staticCasterCount);
-        // Animated map images reuse geometry but publish the current texture frame.
-        for (int i = 0; i < frame.staticCasterCount; i++) {
+        // A frame-dependent silhouette uses the dynamic suffix and exact current bounds.
+        // Never rebuild the static wall graph or index on animation transitions.
+        int nextCaster = 0;
+        for (int i = 0; i < varyingTiles.size; i++) {
+            int ref = varyingTiles.get(i);
+            LightingSurface surface = tiled.lightingSurfaces.get(ref);
+            if (surface.shadowCaster) {
+                int first = frame.casters.size;
+                nextCaster = appendTileCasters(ref, surface, animatedCasters, nextCaster);
+                shadowGroups.apply(surface);
+                for (int j = first; j < frame.casters.size; j++) {
+                    shadowGroups.apply(frame.casters.get(j).surface);
+                }
+            }
+        }
+        // Both static and animated silhouettes sample the current image.
+        for (int i = 0; i < frame.casters.size; i++) {
             LightingFrame.Caster c = frame.casters.get(i);
             int ref = c.tiledRef;
             if (ref < 0) continue;
@@ -391,6 +382,45 @@ public final class LightingGeometrySystem extends BaseSystem {
         }
         if (shadowPreparation != null) shadowPreparation.prepare(frame);
         frame.preparationCpuNs = System.nanoTime() - started;
+    }
+
+    private int appendTileCasters(int ref, LightingSurface surface, IntMap<LightingFrame.Caster> storage, int serial) {
+        int owner = surface.ownerEntity;
+        if (surface.receiverBlockIds != null) {
+            if (surface.receiverExclusionIds == null || surface.receiverExclusionIds.length != surface.receiverBlockIds.length) {
+                surface.receiverExclusionIds = new int[surface.receiverBlockIds.length];
+            }
+            for (int i = 0; i < surface.receiverBlockIds.length; i++) {
+                surface.receiverExclusionIds[i] = shadowExclusionIdentities.idFor(owner, surface.receiverBlockIds[i]);
+            }
+        }
+        surface.selfShadowExclusionId = surface.roundedIdentity
+                ? shadowExclusionIdentities.idForCorner(owner, surface.roundedCellKey)
+                : shadowExclusionIdentities.idFor(owner, surface.pocSourceBlockId);
+        if (surface.casterSurface != null) {
+            surface.casterSurface.selfShadowExclusionId = surface.selfShadowExclusionId;
+        }
+        int contributions = surface.casterContributions == null ? 1 : surface.casterContributions.size;
+        for (int i = 0; i < contributions; i++) {
+            LightingFrame.Caster c = storage.get(serial);
+            if (c == null) {
+                c = new LightingFrame.Caster();
+                storage.put(serial, c);
+            }
+            serial++;
+            LightingSurface caster = surface.casterContributions != null ? surface.casterContributions.get(i)
+                    : surface.casterSurface == null ? surface : surface.casterSurface;
+            caster.selfShadowExclusionId = caster.roundedIdentity
+                    ? shadowExclusionIdentities.idForCorner(owner, caster.roundedCellKey)
+                    : shadowExclusionIdentities.idFor(owner, caster.pocSourceBlockId);
+            if (c.surface != caster) {
+                c.surface = caster;
+                c.bounds();
+            }
+            c.tiledRef = ref;
+            frame.casters.add(c);
+        }
+        return serial;
     }
 
     /**

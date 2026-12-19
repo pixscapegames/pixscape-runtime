@@ -564,7 +564,6 @@ public class ParticleEmitter {
         }
 
         float[] color = particle.tint;
-        if (color == null) particle.tint = color = new float[3];
         float[] temp = tintValue.getColor(0);
         color[0] = temp[0];
         color[1] = temp[1];
@@ -1395,7 +1394,7 @@ public class ParticleEmitter {
         protected float transparency, transparencyDiff;
         protected float wind, windDiff;
         protected float gravity, gravityDiff;
-        protected float[] tint;
+        protected float[] tint = new float[3];
         protected int frame;
 
         /** Zero-based selection in this emitter's image list, including random and animated modes. */

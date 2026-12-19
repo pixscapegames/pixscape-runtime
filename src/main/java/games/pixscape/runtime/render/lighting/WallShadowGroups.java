@@ -1,6 +1,7 @@
 package games.pixscape.runtime.render.lighting;
 
 import com.badlogic.gdx.utils.Array;
+import com.badlogic.gdx.utils.IntIntMap;
 import games.pixscape.runtime.component.spatial.SpatialBlocksComponent;
 import games.pixscape.runtime.spatial.SpatialBlockData;
 import games.pixscape.runtime.spatial.SpatialBlockLinks;
@@ -8,13 +9,11 @@ import games.pixscape.runtime.spatial.SpatialWallGeometry;
 import games.pixscape.runtime.tiled.TiledLayerData;
 import games.pixscape.runtime.tiled.TiledProjection;
 
-import java.util.HashMap;
-
 /**
  * Cold shadow-policy graph; keys are unchanged geometric support identities.
  */
 public final class WallShadowGroups {
-    private final HashMap<Integer, Integer> parents = new HashMap<>();
+    private final IntIntMap parents = new IntIntMap();
 
     private static final class Wall {
         int owner, id;
@@ -94,15 +93,29 @@ public final class WallShadowGroups {
     public void apply(LightingSurface s) {
         s.shadowGroupId = group(s.selfShadowExclusionId);
         if (s.receiverExclusionIds != null) {
-            s.receiverShadowGroups = new int[s.receiverExclusionIds.length];
-            for (int i = 0; i < s.receiverExclusionIds.length; i++)
-                s.receiverShadowGroups[i] = group(s.receiverExclusionIds[i]);
+            // Published arrays may still be borrowed by the previous construction.
+            // Reuse only a matching policy, never overwrite a stale publication.
+            int[] previous = s.receiverShadowGroups;
+            if (previous != null && previous.length == s.receiverExclusionIds.length) {
+                int i = 0;
+                while (i < previous.length && previous[i] == group(s.receiverExclusionIds[i])) {
+                    i++;
+                }
+                if (i == previous.length) {
+                    return;
+                }
+            }
+            int[] groups = new int[s.receiverExclusionIds.length];
+            for (int i = 0; i < groups.length; i++) {
+                groups[i] = group(s.receiverExclusionIds[i]);
+            }
+            s.receiverShadowGroups = groups;
         }
     }
 
     public int group(int identity) {
         if (identity <= 0) return 0;
-        int parent = parents.getOrDefault(identity, identity);
+        int parent = parents.get(identity, identity);
         if (parent != identity) {
             parent = group(parent);
             parents.put(identity, parent);

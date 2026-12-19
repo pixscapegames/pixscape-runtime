@@ -12,6 +12,8 @@ import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.OrthographicCamera;
 import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.math.Vector2;
+import com.badlogic.gdx.utils.IntIntMap;
+import com.badlogic.gdx.utils.IntMap;
 import com.badlogic.gdx.utils.IntSet;
 import games.pixscape.runtime.component.EntityIndexComponent;
 import games.pixscape.runtime.component.LayerComponent;
@@ -24,6 +26,7 @@ import games.pixscape.runtime.profiling.SystemProfiler;
 import games.pixscape.runtime.profiling.SystemProfilers;
 import games.pixscape.runtime.render.*;
 import games.pixscape.runtime.render.lighting.LightingAdmissionException;
+import games.pixscape.runtime.render.lighting.LightingSurface;
 import games.pixscape.runtime.render.lighting.TiledLayerLightingGeometry;
 import games.pixscape.runtime.render.lighting.TileSurfaceDescription;
 import games.pixscape.runtime.service.AtlasAssetBinding;
@@ -49,6 +52,7 @@ import games.pixscape.runtime.tiled.profile.TileProfilePlacement;
 public final class RenderTiledSyncSystem extends IteratingSystem implements ProfiledSystem {
     @Override
     protected void removed(int entityId) {
+        discardAnimations(entityId);
         spatialRuntimeRegistry.remove(entityId);
         if (currentMapEntity == entityId) {
             currentRenderOrder = null;
@@ -66,6 +70,8 @@ public final class RenderTiledSyncSystem extends IteratingSystem implements Prof
         currentRenderOrder = null;
         currentFaces = null;
         currentTileOrder = null;
+        animatedCorners.clear();
+        varyingCasters.clear();
         spatialRuntimeRegistry.clear();
     }
 
@@ -266,6 +272,7 @@ public final class RenderTiledSyncSystem extends IteratingSystem implements Prof
     protected void process(int e) {
         TiledLayerComponent tiled = mTiled.get(e);
         if (tiled == null || tiled.data == null) {
+            discardAnimations(e);
             spatialRuntimeRegistry.remove(e);
             tiledState.removeOrderForLayer(e);
             currentRenderOrder = null;
@@ -954,6 +961,8 @@ public final class RenderTiledSyncSystem extends IteratingSystem implements Prof
 
         if (assetId <= 0) {
             if (tiledState.enabled[tiledRenderRef]) currentRenderOrder.invalidate();
+            animatedCorners.remove(tiledRenderRef);
+            varyingCasters.remove(tiledRenderRef, -1);
             tiledState.disableRef(tiledRenderRef);
             chunk.setRenderableLocalIndex(localIndex, false);
             return;
@@ -972,6 +981,8 @@ public final class RenderTiledSyncSystem extends IteratingSystem implements Prof
 
         if (binding == null) {
             if (tiledState.enabled[tiledRenderRef]) currentRenderOrder.invalidate();
+            animatedCorners.remove(tiledRenderRef);
+            varyingCasters.remove(tiledRenderRef, -1);
             tiledState.disableRef(tiledRenderRef);
             chunk.setRenderableLocalIndex(localIndex, false);
             return;
@@ -982,6 +993,8 @@ public final class RenderTiledSyncSystem extends IteratingSystem implements Prof
         if (profile == null) {
             if (tiledState.enabled[tiledRenderRef]) currentRenderOrder.invalidate();
             reportMissingProfileOnce(visualAssetId, assetId, atlasTag);
+            animatedCorners.remove(tiledRenderRef);
+            varyingCasters.remove(tiledRenderRef, -1);
             tiledState.disableRef(tiledRenderRef);
             chunk.setRenderableLocalIndex(localIndex, false);
             return;
@@ -1020,7 +1033,7 @@ public final class RenderTiledSyncSystem extends IteratingSystem implements Prof
 
         // Admission must complete before publishing any quad, binding or renderable flag.
         TiledLayerLightingGeometry lighting = tiledState.lightingEnabled ? tiledState.lightingMaps.get(currentMapEntity) : null;
-        games.pixscape.runtime.render.lighting.LightingSurface surface = lighting == null ? null
+        LightingSurface surface = lighting == null ? null
                 : lighting.receiver(map, gx, gy, assetId, transformFlags, tmpQuad);
         games.pixscape.runtime.service.NormalMapBinding normal = lighting == null ? null
                 : atlasRuntimeService.resolveNormal(visualAssetId, atlasTag);
@@ -1060,16 +1073,120 @@ public final class RenderTiledSyncSystem extends IteratingSystem implements Prof
             surface.normalMap = normal;
         }
         int front = anchor < 0 ? -1 : currentFaces.frontCornerFace(anchor);
-        TileCornerSplit split = front < 0 || transformFlags != 0 ? null
-                : TileCornerSplit.prepare(currentFaces, front, tmpQuad, metadata.v1(), metadata.v2(), surface);
-        if (split == null) tiledState.cornerSplits.remove(tiledRenderRef);
-        else tiledState.cornerSplits.put(tiledRenderRef, split);
+        int frames = TileAnimationResolver.frameCount(assetId, tileAnimationLookup);
+        TileCornerSplit split = null;
+        if (front >= 0 && transformFlags == 0 && frames > 1) {
+            CornerFrames cache = animatedCorners.get(tiledRenderRef);
+            if (cache == null || cache.owner != currentMapEntity || cache.slots.length != frames) {
+                cache = new CornerFrames(currentMapEntity, frames);
+                animatedCorners.put(tiledRenderRef, cache);
+            }
+            int slot = TileAnimationResolver.clampFrameIndex(frameIndex, frames);
+            split = cache.resolve(slot, currentFaces, front, tmpQuad, metadata, surface);
+        } else {
+            animatedCorners.remove(tiledRenderRef);
+            if (front >= 0 && transformFlags == 0) {
+                split = TileCornerSplit.prepare(currentFaces, front, tmpQuad, metadata.v1(), metadata.v2(), surface);
+            }
+        }
+        if (split == null) {
+            tiledState.cornerSplits.remove(tiledRenderRef);
+        } else {
+            tiledState.cornerSplits.put(tiledRenderRef, split);
+        }
         chunk.setRenderableLocalIndex(localIndex, true);
         if (lighting != null) {
-            if (tiledState.lightingSurfaces.get(tiledRenderRef) != surface) tiledState.lightingRevision++;
-            tiledState.lightingSurfaces.put(tiledRenderRef, surface);
+            LightingSurface previous = tiledState.lightingSurfaces.put(tiledRenderRef, surface);
+            if (frames <= 1) {
+                if (varyingCasters.remove(tiledRenderRef, -1) >= 0 || previous != surface) {
+                    tiledState.lightingRevision++;
+                }
+            } else if (previous == null || previous.ownerEntity != currentMapEntity) {
+                tiledState.lightingRevision++;
+            } else if (previous != surface && (previous.shadowCaster || surface.shadowCaster)
+                    && !varyingCasters.containsKey(tiledRenderRef)) {
+                // Only changing silhouettes leave the static broad phase. UV-only changes
+                // keep the same physical receiver and the same indexed caster.
+                varyingCasters.put(tiledRenderRef, currentMapEntity);
+                tiledState.lightingRevision++;
+            }
         }
         chunk.markRenderMetadataDirty();
+    }
+
+    private final IntMap<CornerFrames> animatedCorners = new IntMap<>();
+    private final IntIntMap varyingCasters = new IntIntMap();
+
+    boolean hasVaryingCaster(int ref) {
+        return varyingCasters.containsKey(ref);
+    }
+
+    // Cold layer removal. Render refs are local to the lifetime of the tiled domain.
+    private void discardAnimations(int owner) {
+        IntMap.Entries<CornerFrames> corners = animatedCorners.entries();
+        while (corners.hasNext()) {
+            if (corners.next().value.owner == owner) {
+                corners.remove();
+            }
+        }
+        IntIntMap.Entries casters = varyingCasters.entries();
+        while (casters.hasNext()) {
+            if (casters.next().value == owner) {
+                casters.remove();
+            }
+        }
+    }
+
+    /** One replaceable result per declared frame. No history of edits or atlas publications. */
+    private static final class CornerFrames {
+        final int owner;
+        final Corner[] slots;
+
+        CornerFrames(int owner, int count) {
+            this.owner = owner;
+            slots = new Corner[count];
+        }
+
+        TileCornerSplit resolve(int slot, games.pixscape.runtime.spatial.SpatialProjectedFaceCache faces,
+                                int front, float[] quad, AtlasRegionMetadata image, LightingSurface surface) {
+            Corner entry = slots[slot];
+            float slope = faces.slope[front];
+            float top = faces.intercept[front] + faces.faceHeight[front];
+            // U is taken directly from the current native quad. Only V is baked into the pieces.
+            if (entry == null || entry.surface != surface || entry.slope != slope || entry.top != top
+                    || entry.v1 != image.v1() || entry.v2 != image.v2() || !entry.matches(quad)) {
+                entry = new Corner();
+                entry.surface = surface;
+                entry.slope = slope;
+                entry.top = top;
+                entry.v1 = image.v1();
+                entry.v2 = image.v2();
+                System.arraycopy(quad, 0, entry.quad, 0, 8);
+                entry.split = TileCornerSplit.prepare(faces, front, quad, entry.v1, entry.v2, surface);
+                slots[slot] = entry;
+            }
+            if (entry.split != null && surface != null) {
+                entry.split.front.receiver.normalMap = surface.normalMap;
+                entry.split.back.receiver.normalMap = surface.normalMap;
+            }
+            return entry.split;
+        }
+    }
+
+    private static final class Corner {
+        final float[] quad = new float[8];
+        float slope, top, v1, v2;
+        LightingSurface surface;
+        TileCornerSplit split;
+
+        boolean matches(float[] other) {
+            for (int i = 0; i < 8; i++) {
+                if (quad[i] != other[i]) {
+                    return false;
+                }
+            }
+            return true;
+        }
     }
 
     private void reportMissingProfileOnce(int visualAssetId, int logicalAssetId, String atlasTag) {

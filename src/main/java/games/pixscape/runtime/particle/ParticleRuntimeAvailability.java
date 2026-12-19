@@ -12,7 +12,7 @@ import games.pixscape.runtime.service.AtlasRuntimeService;
 public final class ParticleRuntimeAvailability {
     private final AtlasRuntimeService atlasRuntimeService;
     private final FileHandle effectsRoot;
-    private final ObjectMap<String, ParticleEffectPool> pools = new ObjectMap<>();
+    private final ObjectMap<String, ObjectMap<String, ParticleEffectPool>> pools = new ObjectMap<>();
     private int fileParseCount;
     private int templateConstructionCount;
     private int poolConstructionCount;
@@ -49,7 +49,7 @@ public final class ParticleRuntimeAvailability {
     public ParticleEffectPool.PooledEffect obtain(String atlasTag, String effectPath) {
         String normalizedAtlasTag = requireText(atlasTag, "atlasTag");
         String normalizedEffectPath = ParticleEffectPath.normalize(effectPath);
-        ParticleEffectPool prepared = pools.get(key(normalizedAtlasTag, normalizedEffectPath));
+        ParticleEffectPool prepared = preparedPool(normalizedAtlasTag, normalizedEffectPath);
         if (prepared == null) {
             throw new IllegalStateException("Particle effect is not prepared: '"
                     + normalizedEffectPath + "' with atlas '" + normalizedAtlasTag
@@ -62,7 +62,7 @@ public final class ParticleRuntimeAvailability {
     }
 
     ParticleEffect preparedTemplate(String tag, String name) {
-        ParticleEffectPool pool = pools.get(key(tag, name));
+        ParticleEffectPool pool = preparedPool(requireText(tag, "atlasTag"), ParticleEffectPath.normalize(name));
         if (pool == null) {
             throw new IllegalStateException("Particle effect is not prepared: " + name);
         }
@@ -70,7 +70,12 @@ public final class ParticleRuntimeAvailability {
     }
 
     public boolean isPrepared(String atlasTag, String effectPath) {
-        return pools.containsKey(key(atlasTag, effectPath));
+        return preparedPool(requireText(atlasTag, "atlasTag"), ParticleEffectPath.normalize(effectPath)) != null;
+    }
+
+    private ParticleEffectPool preparedPool(String tag, String path) {
+        ObjectMap<String, ParticleEffectPool> atlas = pools.get(tag);
+        return atlas == null ? null : atlas.get(path);
     }
 
     int fileParseCount() {
@@ -94,7 +99,11 @@ public final class ParticleRuntimeAvailability {
     }
 
     public void clear() {
-        for (ParticleEffectPool pool : pools.values()) pool.clear();
+        for (ObjectMap<String, ParticleEffectPool> atlas : pools.values()) {
+            for (ParticleEffectPool pool : atlas.values()) {
+                pool.clear();
+            }
+        }
         pools.clear();
     }
 
@@ -122,22 +131,24 @@ public final class ParticleRuntimeAvailability {
         if (!atlasRuntimeService.hasCatalogue(atlasTag)) {
             return;
         }
-        String prefix = requireText(atlasTag, "atlasTag") + "|";
+        ObjectMap<String, ParticleEffectPool> atlas = pools.get(requireText(atlasTag, "atlasTag"));
         ObjectMap<ParticleEffectPool, ParticleImages> plans = new ObjectMap<>();
-        for (ObjectMap.Entry<String, ParticleEffectPool> entry : pools) {
-            if (entry.key.startsWith(prefix) && requiredPaths.contains(entry.key.substring(prefix.length()))) {
-                plans.put(entry.value, new ParticleImages(entry.value.template(), atlasRuntimeService, atlasTag));
+        if (atlas != null) {
+            for (ObjectMap.Entry<String, ParticleEffectPool> entry : atlas) {
+                if (requiredPaths.contains(entry.key)) {
+                    plans.put(entry.value, new ParticleImages(entry.value.template(), atlasRuntimeService, atlasTag));
+                }
             }
         }
         Array<ParticleImages> active = new Array<>(live.size);
         for (int i = 0; i < live.size; i++) {
             active.add(new ParticleImages(live.get(i), atlasRuntimeService, atlasTag));
         }
-        ObjectMap.Entries<String, ParticleEffectPool> entries = pools.entries();
-        while (entries.hasNext()) {
-            ObjectMap.Entry<String, ParticleEffectPool> entry = entries.next();
-            if (entry.key.startsWith(prefix)) {
-                if (requiredPaths.contains(entry.key.substring(prefix.length()))) {
+        if (atlas != null) {
+            ObjectMap.Entries<String, ParticleEffectPool> entries = atlas.entries();
+            while (entries.hasNext()) {
+                ObjectMap.Entry<String, ParticleEffectPool> entry = entries.next();
+                if (requiredPaths.contains(entry.key)) {
                     entry.value.publish(plans.get(entry.value));
                 } else {
                     entry.value.clear();
@@ -153,8 +164,7 @@ public final class ParticleRuntimeAvailability {
     private ParticleEffectPool pool(String atlasTag, String effectPath, int initialInstances) {
         String normalizedAtlasTag = requireText(atlasTag, "atlasTag");
         String normalizedEffectPath = ParticleEffectPath.normalize(effectPath);
-        String key = key(normalizedAtlasTag, normalizedEffectPath);
-        ParticleEffectPool existing = pools.get(key);
+        ParticleEffectPool existing = preparedPool(normalizedAtlasTag, normalizedEffectPath);
         if (existing != null) return existing;
 
         if (effectsRoot == null) {
@@ -195,7 +205,12 @@ public final class ParticleRuntimeAvailability {
                 }
             };
             poolConstructionCount++;
-            pools.put(key, created);
+            ObjectMap<String, ParticleEffectPool> atlas = pools.get(normalizedAtlasTag);
+            if (atlas == null) {
+                atlas = new ObjectMap<>();
+                pools.put(normalizedAtlasTag, atlas);
+            }
+            atlas.put(normalizedEffectPath, created);
             return created;
         } catch (RuntimeException failure) {
             template.dispose();
@@ -203,10 +218,6 @@ public final class ParticleRuntimeAvailability {
                     + normalizedEffectPath + "' with atlas '" + normalizedAtlasTag + "'.",
                     failure);
         }
-    }
-
-    private static String key(String atlasTag, String effectPath) {
-        return requireText(atlasTag, "atlasTag") + "|" + ParticleEffectPath.normalize(effectPath);
     }
 
     private static String requireText(String value, String label) {

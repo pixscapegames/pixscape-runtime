@@ -26,6 +26,11 @@ import java.nio.ByteBuffer;
 
 public class WorldLightCompositionGlSmokeTest {
     @Test
+    public void shadowPreparationAllocatesNothingAndRechecksRestoredContexts() {
+        games.pixscape.runtime.render.lighting.ShadowAllocationGlCheck.verify();
+    }
+
+    @Test
     public void publicDrawingSharesTheSceneAndRecordsEachPhaseOnce() {
         games.pixscape.runtime.engine.DrawingGlCheck.verify();
     }

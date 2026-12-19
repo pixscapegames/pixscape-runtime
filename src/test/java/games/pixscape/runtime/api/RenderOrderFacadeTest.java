@@ -4,7 +4,7 @@ import com.artemis.World;
 import com.artemis.WorldConfigurationBuilder;
 import com.artemis.managers.WorldSerializationManager;
 import com.badlogic.gdx.graphics.OrthographicCamera;
-import com.badlogic.gdx.utils.ObjectMap;
+import static games.pixscape.runtime.system.ParticlePoolFixture.prepareParticlePool;
 import games.pixscape.runtime.animation.AnimationClipDefData;
 import games.pixscape.runtime.animation.AnimationDefData;
 import games.pixscape.runtime.component.*;
@@ -13,9 +13,6 @@ import games.pixscape.runtime.gameobject.GameObjectAsset;
 import games.pixscape.runtime.gameobject.GameObjectRuntimeFragment;
 import games.pixscape.runtime.gameobject.SpawnResult;
 import games.pixscape.runtime.loading.SceneMetaRuntime;
-import games.pixscape.runtime.particle.ParticleEffect;
-import games.pixscape.runtime.particle.ParticleEffectPool;
-import games.pixscape.runtime.particle.ParticleRuntimeAvailability;
 import games.pixscape.runtime.render.DirtyBits;
 import games.pixscape.runtime.render.SortKey64;
 import games.pixscape.runtime.render.VfxRenderState;
@@ -480,23 +477,6 @@ public class RenderOrderFacadeTest {
         clip.end = 0;
         def.clips.add(clip);
         return def;
-    }
-
-    @SuppressWarnings("unchecked")
-    private static void prepareParticlePool(
-            RenderParticleSyncSystem system, String atlasTag, String effectPath)
-            throws Exception {
-        Field availabilityField = RenderParticleSyncSystem.class
-                .getDeclaredField("particleAvailability");
-        availabilityField.setAccessible(true);
-        ParticleRuntimeAvailability availability =
-                (ParticleRuntimeAvailability) availabilityField.get(system);
-        Field poolsField = ParticleRuntimeAvailability.class.getDeclaredField("pools");
-        poolsField.setAccessible(true);
-        ObjectMap<String, ParticleEffectPool> pools =
-                (ObjectMap<String, ParticleEffectPool>) poolsField.get(availability);
-        pools.put(atlasTag + "|" + effectPath,
-                new ParticleEffectPool(new ParticleEffect(), 0, 4));
     }
 
     private static void setField(Object target, String name, Object value) throws Exception {

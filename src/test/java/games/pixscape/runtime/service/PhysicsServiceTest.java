@@ -20,6 +20,34 @@ import org.junit.Test;
 public class PhysicsServiceTest {
 
     @Test
+    public void removingStandaloneEntitiesNeedsNoJointScratchAllocation() {
+        GdxNativesLoader.load();
+        Box2dWorldService box2d = new Box2dWorldService(100f, new Vector2());
+        World world = new World(new WorldConfigurationBuilder()
+                .with(new DirtyTrackerSystem(16), new Box2dSyncSystem(box2d)).build());
+        try {
+            var counter = new games.pixscape.runtime.AllocationCounter();
+            long sum = 0;
+            for (int i = -1000; i < 1000; i++) {
+                int entity = world.create();
+                world.process();
+                long start = counter.bytes();
+                PhysicsService.deleteEntityAndDependentJoints(world, entity);
+                long delta = counter.bytes() - start;
+                if (i >= 0) {
+                    sum += delta;
+                }
+                world.process();
+                Assert.assertFalse(world.getEntityManager().isActive(entity));
+            }
+            Assert.assertEquals(0, sum);
+        } finally {
+            world.dispose();
+            box2d.world.dispose();
+        }
+    }
+
+    @Test
     public void authoredPhysicsAuthorityRejectsEveryAuthoredComponentIndividually() {
         assertAuthoredPhysicsRejected(PhysicsBodyComponent.class);
         assertAuthoredPhysicsRejected(PhysicsShapesComponent.class);

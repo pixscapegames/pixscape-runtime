@@ -3,6 +3,7 @@ package games.pixscape.runtime.render.lighting;
 import com.badlogic.gdx.utils.Array;
 import com.badlogic.gdx.utils.IntMap;
 import com.badlogic.gdx.utils.LongMap;
+import com.badlogic.gdx.utils.ObjectMap;
 import games.pixscape.runtime.component.spatial.SpatialBlocksComponent;
 import games.pixscape.runtime.spatial.SpatialBlockData;
 import games.pixscape.runtime.tiled.TiledLayerData;
@@ -20,10 +21,40 @@ public final class TiledLayerLightingGeometry {
         byte flags;
         int assetId;
         LightingSurface surface;
+
+        @Override
+        public int hashCode() {
+            int hash = 31 * assetId + flags;
+            for (int i = 0; i < 8; i++) {
+                hash = 31 * hash + Float.floatToIntBits(quad[i] == 0 ? 0 : quad[i]);
+            }
+            return hash;
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            if (!(other instanceof Receiver)) {
+                return false;
+            }
+            Receiver r = (Receiver) other;
+            if (flags != r.flags || assetId != r.assetId) {
+                return false;
+            }
+            for (int i = 0; i < 8; i++) {
+                if (quad[i] != r.quad[i]) {
+                    return false;
+                }
+            }
+            return true;
+        }
     }
 
     private LongMap<Receiver> receivers = new LongMap<Receiver>();
-    private LongMap<Array<Receiver>> receiverVariants = new LongMap<Array<Receiver>>();
+    // Only animated cells need more than the displayed receiver. Keys own their quads,
+    // except for the lookup probe which is never inserted into a map.
+    private LongMap<ObjectMap<Receiver, Receiver>> receiverVariants = new LongMap<>();
+    private final Receiver probe = new Receiver();
+    private NativeQuads animationSource;
     private int revision = Integer.MIN_VALUE;
     private TiledLayerData previous;
     private SpatialBlocksComponent previousBlocks;
@@ -150,6 +181,7 @@ public final class TiledLayerLightingGeometry {
         next.rounded = new RoundedLayerSupport(rounded);
         try {
             next.ensure(map, blocks);
+            next.animationSource = quads;
             // A missing linked cell is not visited by the chunk loop below. Reject it
             // before a detached candidate can replace a live opaque caster.
             for (LongMap.Entry<Array<SpatialBlockData>> entry : next.memberships) {
@@ -198,6 +230,7 @@ public final class TiledLayerLightingGeometry {
         descriptions = next.descriptions;
         receivers = next.receivers;
         receiverVariants = next.receiverVariants;
+        animationSource = quads;
         rounded = next.rounded;
         casters.clear();
         casters.addAll(next.casters);
@@ -286,6 +319,7 @@ public final class TiledLayerLightingGeometry {
         casters.clear();
         receivers.clear();
         receiverVariants.clear();
+        animationSource = null;
         hasRounded = nextHasRounded;
         contentRevision = map.contentRevision();
         // Coplanar overlapping triangles can tie in the depth attachment while their
@@ -355,24 +389,23 @@ public final class TiledLayerLightingGeometry {
                                     int assetId, byte flags, float[] quad) {
         long cell = key(gx, gy);
         Receiver cached = receivers.get(cell);
-        // A texture-only animation frame cannot invalidate an automatic physical partition.
-        boolean same = matches(cached, assetId, flags, quad);
-        if (same) return cached.surface;
-        Array<Receiver> variants = receiverVariants.get(cell);
-        if (variants != null) for (Receiver variant : variants)
-            if (matches(variant, assetId, flags, quad)) {
-                receivers.put(cell, variant);
-                return variant.surface;
-            }
+        // Logical assets without local descriptions share the same physical partition.
+        probe.assetId = descriptions.containsKey(assetId) ? assetId : 0;
+        probe.quad = quad;
+        probe.flags = flags;
+        if (probe.equals(cached)) {
+            return cached.surface;
+        }
+        ObjectMap<Receiver, Receiver> variants = receiverVariants.get(cell);
+        Receiver variant = variants == null ? null : variants.get(probe);
+        if (variant != null) {
+            receivers.put(cell, variant);
+            return variant.surface;
+        }
         if (activePreview != null && activePreview.receiver == cached) activePreview.restore();
         LightingSurface curved = rounded.receiver(gx, gy, quad, casters);
         if (curved != null) {
-            cached = new Receiver();
-            cached.quad = LocalSurfaceDescription.copy(quad);
-            cached.flags = flags;
-            cached.assetId = assetId;
-            cached.surface = curved;
-            remember(cell, cached);
+            remember(cell, assetId, curved);
             return curved;
         }
         LocalSurfaceDescription description = descriptions.get(assetId);
@@ -394,12 +427,7 @@ public final class TiledLayerLightingGeometry {
             LightingSurface surface = LocalSurfaceCompiler.compile(description, origin[0], origin[1], origin[2]);
             surface.forwardTopology = ForwardTopology.compile(surface, quad);
             ForwardTopology.prepareImmutableAttributes(surface);
-            cached = new Receiver();
-            cached.quad = LocalSurfaceDescription.copy(quad);
-            cached.flags = flags;
-            cached.assetId = assetId;
-            cached.surface = surface;
-            remember(cell, cached);
+            remember(cell, assetId, surface);
             return surface;
         }
         Array<SpatialBlockData> owners = memberships.get(key(gx, gy));
@@ -494,30 +522,31 @@ public final class TiledLayerLightingGeometry {
             surface.casterSurface = surface.casterContributions.first();
             surface.pocSourceBlockId = surface.casterSurface.pocSourceBlockId;
         }
-        cached = new Receiver();
-        cached.quad = LocalSurfaceDescription.copy(quad);
-        cached.flags = flags;
-        cached.assetId = assetId;
-        cached.surface = surface;
-        remember(cell, cached);
+        remember(cell, assetId, surface);
         return surface;
     }
 
-    private boolean matches(Receiver cached, int assetId, byte flags, float[] quad) {
-        if (cached == null || cached.flags != flags || cached.assetId != assetId
-                && (descriptions.containsKey(cached.assetId) || descriptions.containsKey(assetId))) return false;
-        for (int i = 0; i < 8; i++) if (cached.quad[i] != quad[i]) return false;
-        return true;
-    }
-
-    private void remember(long cell, Receiver receiver) {
+    private void remember(long cell, int assetId, LightingSurface surface) {
+        Receiver receiver = new Receiver();
+        receiver.quad = LocalSurfaceDescription.copy(probe.quad);
+        receiver.flags = probe.flags;
+        receiver.assetId = probe.assetId;
+        receiver.surface = surface;
         receivers.put(cell, receiver);
-        Array<Receiver> variants = receiverVariants.get(cell);
-        if (variants == null) {
-            variants = new Array<Receiver>();
-            receiverVariants.put(cell, variants);
+        int limit = animationSource == null ? 0 : animationSource.frameCount(assetId);
+        if (limit <= 1) {
+            receiverVariants.remove(cell);
+            return;
         }
-        variants.add(receiver);
+        ObjectMap<Receiver, Receiver> variants = receiverVariants.get(cell);
+        if (variants == null) {
+            variants = new ObjectMap<>(2);
+            receiverVariants.put(cell, variants);
+        } else if (variants.size >= limit) {
+            // New geometry beyond the declared frames replaces a previous edit generation.
+            variants.clear();
+        }
+        variants.put(receiver, receiver);
     }
 
     private static boolean requiresSilhouetteImage(Array<SpatialBlockData> owners) {

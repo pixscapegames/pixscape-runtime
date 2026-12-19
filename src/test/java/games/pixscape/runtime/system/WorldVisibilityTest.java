@@ -5,7 +5,6 @@ import com.artemis.WorldConfigurationBuilder;
 import com.badlogic.gdx.graphics.OrthographicCamera;
 import com.badlogic.gdx.utils.GdxNativesLoader;
 import com.badlogic.gdx.utils.IntMap;
-import com.badlogic.gdx.utils.ObjectMap;
 import games.pixscape.runtime.component.*;
 import games.pixscape.runtime.particle.ParticleEffect;
 import games.pixscape.runtime.particle.ParticleEffectPool;
@@ -66,8 +65,7 @@ public class WorldVisibilityTest {
 
     // Seed a live pool instance, then run the ordinary simulation and extraction systems at dt=0.
     private void seed(int total, int tail, float x, float size) throws Exception {
-        ObjectMap<String, ParticleEffectPool> pools = field(particles.particleAvailability(), "pools");
-        pools.put("main|empty.p", new ParticleEffectPool(new ParticleEffect(), 0, 4));
+        ParticlePoolFixture.put(particles, "main", "empty.p", new ParticleEffectPool(new ParticleEffect(), 0, 4));
         int id = world.create();
         world.getMapper(TransformComponent.class).create(id);
         world.getMapper(EntityIndexComponent.class).create(id);

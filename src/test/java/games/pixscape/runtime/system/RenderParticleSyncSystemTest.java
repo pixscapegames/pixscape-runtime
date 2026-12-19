@@ -63,9 +63,8 @@ public class RenderParticleSyncSystemTest {
         int[] visits = {0};
         particles.setLayerVisitObserver(() -> visits[0]++);
         World world = new World(new WorldConfigurationBuilder().with(particles).build());
-        ObjectMap<String, ParticleEffectPool> pools = field(particles.particleAvailability(), "pools");
         ParticleEffectPool pool = new ParticleEffectPool(new ParticleEffect(), 0, 4);
-        pools.put("main|empty.p", pool);
+        ParticlePoolFixture.put(particles, "main", "empty.p", pool);
         try {
             int layer = world.create();
             world.getMapper(LayerComponent.class).create(layer).layerIndex = 4;
@@ -182,8 +181,7 @@ public class RenderParticleSyncSystemTest {
                 new VfxRenderState(8), new OrthographicCamera(), 0, new AtlasRuntimeService(), null);
         World world = new World(new WorldConfigurationBuilder()
                 .with(new DirtyTrackerSystem(16), new Box2dSyncSystem(null), particles).build());
-        ObjectMap<String, ParticleEffectPool> pools = field(particles.particleAvailability(), "pools");
-        pools.put("main|empty.p", new ParticleEffectPool(new ParticleEffect(), 0, 4));
+        ParticlePoolFixture.put(particles, "main", "empty.p", new ParticleEffectPool(new ParticleEffect(), 0, 4));
         try {
             int entity = world.create(), other = world.create(), joint = world.create();
             world.getMapper(TransformComponent.class).create(entity);
@@ -213,8 +211,7 @@ public class RenderParticleSyncSystemTest {
         World world = new World(new WorldConfigurationBuilder()
                 .with(new DirtyTrackerSystem(16), hierarchy, particles).build());
         ParticleEffectPool pool = new ParticleEffectPool(new ParticleEffect(), 0, 4);
-        ObjectMap<String, ParticleEffectPool> pools = field(particles.particleAvailability(), "pools");
-        pools.put("main|empty.p", pool);
+        ParticlePoolFixture.put(particles, "main", "empty.p", pool);
         try {
             world.process();
             int rebuilds = hierarchy.rebuildCount();
@@ -302,9 +299,7 @@ public class RenderParticleSyncSystemTest {
                 new VfxRenderState(8), new OrthographicCamera(), 0,
                 new AtlasRuntimeService(), null);
         World world = new World(new WorldConfigurationBuilder().with(system).build());
-        ObjectMap<String, ParticleEffectPool> pools =
-                field(system.particleAvailability(), "pools");
-        pools.put("main|fire.p", particlePool(true));
+        ParticlePoolFixture.put(system, "main", "fire.p", particlePool(true));
 
         int entity = world.create();
         world.getMapper(TransformComponent.class).create(entity);
@@ -335,10 +330,8 @@ public class RenderParticleSyncSystemTest {
                 new VfxRenderState(8), new OrthographicCamera(), 0,
                 new AtlasRuntimeService(), null);
         World world = new World(new WorldConfigurationBuilder().with(system).build());
-        ObjectMap<String, ParticleEffectPool> pools =
-                field(system.particleAvailability(), "pools");
-        pools.put("main|a.p", particlePool(true));
-        pools.put("main|b.p", particlePool(true));
+        ParticlePoolFixture.put(system, "main", "a.p", particlePool(true));
+        ParticlePoolFixture.put(system, "main", "b.p", particlePool(true));
 
         int entity = world.create();
         world.getMapper(TransformComponent.class).create(entity);
@@ -376,10 +369,8 @@ public class RenderParticleSyncSystemTest {
 
         ParticleEffectPool poolA = new ParticleEffectPool(new ParticleEffect(), 0, 4);
         ParticleEffectPool poolB = new ParticleEffectPool(new ParticleEffect(), 0, 4);
-        ObjectMap<String, ParticleEffectPool> pools =
-                field(system.particleAvailability(), "pools");
-        pools.put("atlas-a|a.p", poolA);
-        pools.put("atlas-b|b.p", poolB);
+        ParticlePoolFixture.put(system, "atlas-a", "a.p", poolA);
+        ParticlePoolFixture.put(system, "atlas-b", "b.p", poolB);
 
         int entity = world.create();
         world.getMapper(TransformComponent.class).create(entity);
@@ -421,9 +412,7 @@ public class RenderParticleSyncSystemTest {
 
         ParticleEffectPool poolA = new ParticleEffectPool(new ParticleEffect(), 0, 4);
         ParticleEffectPool poolB = new ParticleEffectPool(new ParticleEffect(), 0, 4);
-        ObjectMap<String, ParticleEffectPool> pools =
-                field(system.particleAvailability(), "pools");
-        pools.put("atlas-a|a.p", poolA);
+        ParticlePoolFixture.put(system, "atlas-a", "a.p", poolA);
 
         int entity = world.create();
         world.getMapper(TransformComponent.class).create(entity);
@@ -451,7 +440,7 @@ public class RenderParticleSyncSystemTest {
         Assert.assertEquals("a.p", effectPaths.get(entity));
         Assert.assertEquals("atlas-a", effectAtlasTags.get(entity));
 
-        pools.put("atlas-b|b.p", poolB);
+        ParticlePoolFixture.put(system, "atlas-b", "b.p", poolB);
         engine.api().entities().ofEntityId(entity).particles()
                 .setEffect("b.p", "atlas-b");
         world.process();
@@ -479,9 +468,7 @@ public class RenderParticleSyncSystemTest {
         setField(engine, "world", world);
 
         ParticleEffectPool poolA = new ParticleEffectPool(new ParticleEffect(), 0, 4);
-        ObjectMap<String, ParticleEffectPool> pools =
-                field(system.particleAvailability(), "pools");
-        pools.put("atlas-a|a.p", poolA);
+        ParticlePoolFixture.put(system, "atlas-a", "a.p", poolA);
 
         int entity = world.create();
         world.getMapper(TransformComponent.class).create(entity);
@@ -507,7 +494,7 @@ public class RenderParticleSyncSystemTest {
         Assert.assertEquals("atlas-a", emitter.atlasTag);
         Assert.assertEquals("a.p", effectPaths.get(entity));
         Assert.assertEquals("atlas-a", effectAtlasTags.get(entity));
-        Assert.assertNull(pools.get("missing-atlas|b.p"));
+        Assert.assertFalse(system.particleAvailability().isPrepared("missing-atlas", "b.p"));
     }
 
     @Test
@@ -695,8 +682,7 @@ public class RenderParticleSyncSystemTest {
         system.setLayerVisitObserver(() -> layerVisits[0]++);
         World world = new World(new WorldConfigurationBuilder().with(system).build());
         try {
-            ObjectMap<String, ParticleEffectPool> pools = field(system.particleAvailability(), "pools");
-            pools.put("main|fire.p", particlePool(true));
+            ParticlePoolFixture.put(system, "main", "fire.p", particlePool(true));
             PixscapeEngine engine = new PixscapeEngine();
             setField(engine, "world", world);
             ParticleRef first = engine.api().particles().oneshot("fire", 12, 34);
@@ -742,9 +728,8 @@ public class RenderParticleSyncSystemTest {
                 new VfxRenderState(8), new OrthographicCamera(), 0, new AtlasRuntimeService(), null);
         World world = new World(new WorldConfigurationBuilder().with(system).build());
         try {
-            ObjectMap<String, ParticleEffectPool> pools = field(system.particleAvailability(), "pools");
             ParticleEffectPool pool = particlePool(true);
-            pools.put("main|fire.p", pool);
+            ParticlePoolFixture.put(system, "main", "fire.p", pool);
             PixscapeEngine engine = new PixscapeEngine();
             setField(engine, "world", world);
             ParticleRef first = engine.api().particles().spawn("fire", 0, 0);
@@ -781,9 +766,8 @@ public class RenderParticleSyncSystemTest {
                 new VfxRenderState(8), new OrthographicCamera(), 0, new AtlasRuntimeService(), null);
         World world = new World(new WorldConfigurationBuilder().with(system).build());
         try {
-            ObjectMap<String, ParticleEffectPool> pools = field(system.particleAvailability(), "pools");
             ParticleEffectPool poolA = particlePool(true), poolB = particlePool(false);
-            pools.put("main|a.p", poolA); pools.put("main|b.p", poolB);
+            ParticlePoolFixture.put(system, "main", "a.p", poolA); ParticlePoolFixture.put(system, "main", "b.p", poolB);
             PixscapeEngine engine = new PixscapeEngine();
             setField(engine, "world", world);
             EntityRef empty = engine.api().entities().ofEntityId(world.create());
@@ -808,7 +792,7 @@ public class RenderParticleSyncSystemTest {
             system.invalidateAllEffects();
             Assert.assertEquals(0, live.size);
             Assert.assertThrows(IllegalStateException.class, () -> particle.particles().prepareEffect());
-            pools.put("main|b.p", particlePool(false));
+            ParticlePoolFixture.put(system, "main", "b.p", particlePool(false));
             Assert.assertNotNull(particle.particles().prepareEffect());
         } finally {
             world.dispose();

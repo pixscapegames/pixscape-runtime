@@ -10,7 +10,7 @@ import com.badlogic.gdx.graphics.GL20;
 import com.badlogic.gdx.graphics.GL30;
 import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.utils.GdxNativesLoader;
-import com.badlogic.gdx.utils.ObjectMap;
+import static games.pixscape.runtime.system.ParticlePoolFixture.prepareParticlePool;
 import games.pixscape.runtime.component.AnimationComponent;
 import games.pixscape.runtime.component.ParticleEmitterComponent;
 import games.pixscape.runtime.component.PixscapeIdentityComponent;
@@ -18,14 +18,10 @@ import games.pixscape.runtime.component.TiledLayerComponent;
 import games.pixscape.runtime.component.TransformComponent;
 import games.pixscape.runtime.engine.PixscapeEngine;
 import games.pixscape.runtime.loading.SceneMetaRuntime;
-import games.pixscape.runtime.particle.ParticleEffect;
-import games.pixscape.runtime.particle.ParticleEffectPool;
-import games.pixscape.runtime.particle.ParticleRuntimeAvailability;
 import games.pixscape.runtime.system.RenderParticleSyncSystem;
 import games.pixscape.runtime.tiled.TiledLayerData;
 import org.junit.*;
 
-import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
 
 public class EntityRefIdentitySafetyTest {
@@ -445,23 +441,6 @@ public class EntityRefIdentitySafetyTest {
         Assert.assertEquals(transform.y(), out.y, 0f);
         Assert.assertEquals(result, out);
         Assert.assertThrows(IllegalArgumentException.class, () -> transform.xy(null));
-    }
-
-    @SuppressWarnings("unchecked")
-    private static void prepareParticlePool(
-            RenderParticleSyncSystem system, String atlasTag, String effectPath)
-            throws Exception {
-        Field availabilityField = RenderParticleSyncSystem.class
-                .getDeclaredField("particleAvailability");
-        availabilityField.setAccessible(true);
-        ParticleRuntimeAvailability availability =
-                (ParticleRuntimeAvailability) availabilityField.get(system);
-        Field poolsField = ParticleRuntimeAvailability.class.getDeclaredField("pools");
-        poolsField.setAccessible(true);
-        ObjectMap<String, ParticleEffectPool> pools =
-                (ObjectMap<String, ParticleEffectPool>) poolsField.get(availability);
-        pools.put(atlasTag + "|" + effectPath,
-                new ParticleEffectPool(new ParticleEffect(), 0, 4));
     }
 
     private static TiledLayerData tiled(World world, int entityId, int width) {

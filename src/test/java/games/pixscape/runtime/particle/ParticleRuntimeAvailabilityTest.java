@@ -27,6 +27,90 @@ import java.util.Random;
 
 public class ParticleRuntimeAvailabilityTest {
     @Test
+    public void reservedSlotsAllocateNothingOnFirstEmissionAndReuse() throws Exception {
+        FileHandle file = fixture("libgdx-standard.p");
+        AtlasRuntimeService service = new AtlasRuntimeService();
+        service.loadBorrowed("main", atlasWithRegion("smoke"));
+        ParticleRuntimeAvailability available = new ParticleRuntimeAvailability(service, file.parent());
+        Random previous = MathUtils.random;
+        try {
+            MathUtils.random = new Random(17);
+            available.prepare("main", file.name(), 2);
+            ParticleEffectPool.PooledEffect loan = available.obtain("main", file.name());
+            ParticleEmitter emitter = loan.getEmitters().first();
+            ParticleEmitter lazy = new ParticleEmitter(emitter);
+            int count = emitter.getMaxParticleCount();
+            for (int i = 0; i < 20000; i++) {
+                lazy.reset();
+                lazy.addParticles(count);
+            }
+            MathUtils.random.setSeed(42);
+            lazy.reset();
+            lazy.addParticles(count);
+            long expected = MathUtils.random.nextLong();
+            var counter = new games.pixscape.runtime.AllocationCounter();
+            MathUtils.random.setSeed(42);
+            emitter.preAllocateParticles();
+            emitter.reset();
+            long start = counter.bytes();
+            emitter.addParticles(count);
+            long first = counter.bytes() - start;
+            Assert.assertEquals(count, emitter.getActiveCount());
+            Assert.assertEquals(expected, MathUtils.random.nextLong());
+            Assert.assertEquals("First emission", 0, first);
+            float[][] colors = new float[count][];
+            for (int i = 0; i < count; i++) {
+                colors[i] = emitter.particles[i].tint;
+                Assert.assertNotNull(colors[i]);
+            }
+            start = counter.bytes();
+            for (int i = 0; i < 1000; i++) {
+                emitter.reset();
+                emitter.addParticles(count);
+            }
+            long cycles = counter.bytes() - start;
+            Assert.assertEquals(0, cycles);
+            for (int i = 0; i < count; i++) {
+                Assert.assertSame(colors[i], emitter.particles[i].tint);
+            }
+            loan.free();
+        } finally {
+            MathUtils.random = previous;
+            available.clear();
+            service.unloadAll();
+        }
+    }
+
+    @Test
+    public void preparedPoolLookupAndReuseDoNotBuildKeys() throws Exception {
+        FileHandle file = fixture("libgdx-standard.p");
+        String path = file.name();
+        AtlasRuntimeService service = new AtlasRuntimeService();
+        service.loadBorrowed("main", atlasWithRegion("smoke"));
+        ParticleRuntimeAvailability available = new ParticleRuntimeAvailability(service, file.parent());
+        try {
+            available.prepare("main", path, 1);
+            var counter = new games.pixscape.runtime.AllocationCounter();
+            long start = 0;
+            boolean ok = true;
+            for (int i = -20000; i < 1000; i++) {
+                if (i == 0) {
+                    start = counter.bytes();
+                }
+                ok &= available.isPrepared("main", path) && !available.isPrepared("main", "missing.p");
+                available.obtain("main", path).free();
+            }
+            long bytes = counter.bytes() - start;
+            Assert.assertTrue(ok);
+            Assert.assertEquals(1, available.effectConstructionCount());
+            Assert.assertEquals(0, bytes);
+        } finally {
+            available.clear();
+            service.unloadAll();
+        }
+    }
+
+    @Test
     public void nativeImagesRejectClassicAccessThroughoutTheirLifetime() throws Exception {
         FileHandle file = fixture("libgdx-standard.p");
         TextureAtlas atlas = atlasWithRegion("smoke");
