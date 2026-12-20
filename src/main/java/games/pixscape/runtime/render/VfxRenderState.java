@@ -88,7 +88,7 @@ public final class VfxRenderState {
 
         int next = Math.max(MIN_CAPACITY, capacity);
         while (next < required) {
-            next <<= 1;
+            next = Math.min(1 << 27, next << 1);
         }
         allocate(next, true);
         growthCount++;

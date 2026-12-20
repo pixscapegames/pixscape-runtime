@@ -768,6 +768,13 @@ public class ParticleEmitter {
         return images == null ? sprites.size : images.length;
     }
 
+    String boundImageName(int slot) {
+        if (images == null || slot >= images.length || images[slot] == null) {
+            return null;
+        }
+        return images[slot].regionName();
+    }
+
     void bindImages(AtlasRegionMetadata[] next) {
         if (next == images) {
             return;

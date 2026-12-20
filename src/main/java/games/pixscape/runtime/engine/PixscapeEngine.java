@@ -83,6 +83,35 @@ public final class PixscapeEngine {
     private boolean assetManagerConfigurationLocked;
     private final AssetManagerFactory assetManagerFactory;
     private final ObjectIntMap<String> particleReserves = new ObjectIntMap<>();
+    // Zero selects the factory default and preserves lazy snapshots in scenes without effects.
+    private int vfxReserve;
+
+    /**
+     * Sets this engine's initial world VFX storage for subsequent scene loads.
+     * Each load captures the setting when it starts. Changing it leaves the current
+     * world, the project-only world and any load in progress untouched.
+     *
+     * <p>Allow for all simultaneously stored quads, including direct submissions
+     * rejected later. An explicit reserve prepares the VFX columns and independent
+     * UV and color snapshots before READY, even without declared effects. Within
+     * that capacity a late gradient needs no new VFX arrays. Exceeding it can
+     * allocate larger arrays and copy active data. The general frame queue,
+     * screen draws, effect pools, admission budget and GPU resources are independent.
+     * Without this call, scenes start at 16,384 slots and snapshots remain lazy
+     * when no effect is prepared.</p>
+     *
+     * @param initialQuads initial number of world quads, from 1 through 2^27
+     * @return this engine
+     * @throws IllegalArgumentException if the size is outside the supported range
+     */
+    public PixscapeEngine setVfxReserve(int initialQuads) {
+        // Match VfxRenderState's column limit without allocating storage in the setter.
+        if (initialQuads <= 0 || initialQuads > (1 << 27)) {
+            throw new IllegalArgumentException("Invalid world VFX reserve");
+        }
+        vfxReserve = initialQuads;
+        return this;
+    }
 
     /**
      * Configures the initial free effects for a declared particle type in subsequent scene loads.
@@ -98,6 +127,8 @@ public final class PixscapeEngine {
     }
 
     private RuntimeConfig cfg;
+    private String sceneAtlasFile;
+    private String sceneAtlasTag = "main";
     private boolean loaded;
     private boolean sceneLoaded;
     private SceneMetaRuntime activeSceneMeta;
@@ -112,6 +143,7 @@ public final class PixscapeEngine {
     private DrawList drawList;
     private FrameRenderQueue frameQueue;
     private VfxRenderState vfxState;
+    private boolean projectVfxPending;
     private TiledRenderState tiledState;
     private MetricsBatch metricsBatch;
     private float ambientMulR = 1f;
@@ -442,6 +474,7 @@ public final class PixscapeEngine {
         }
 
         this.cfg = RuntimeProjectIO.loadProject(runtimeProjectDir);
+        resetSceneAtlasTag();
         RuntimeProjectIO.loadAnimations(runtimeProjectDir, animationRegistry);
         RuntimeProjectIO.loadTileAnimations(runtimeProjectDir, animatedTileRegistry);
         tilesetProfiles = RuntimeProjectIO.loadTilesetProfiles(runtimeProjectDir);
@@ -500,8 +533,11 @@ public final class PixscapeEngine {
      * @throws RuntimeException         if file, scene, or Runtime preparation fails
      */
     public PixscapeEngine loadScene(String sceneName) {
-        if (!loaded) loadProject(userRootDir);
-        SceneLoadHandleImpl handle = (SceneLoadHandleImpl) beginLoadScene(sceneName);
+        int initialVfxQuads = vfxReserve;
+        if (!loaded) {
+            loadProject(userRootDir);
+        }
+        SceneLoadHandleImpl handle = beginLoadScene(sceneName, initialVfxQuads);
         handle.update();
         if (isWebGlApplication() && handle.phase() == SceneLoadPhase.FILES
                 && !handle.isFailed()) {
@@ -539,6 +575,10 @@ public final class PixscapeEngine {
      * @throws IllegalArgumentException if the resolved scene is unknown
      */
     public SceneLoadHandle beginLoadScene(String sceneName) {
+        return beginLoadScene(sceneName, vfxReserve);
+    }
+
+    private SceneLoadHandleImpl beginLoadScene(String sceneName, int initialVfxQuads) {
         requireOutsideRender();
         if (!loaded) throw new IllegalStateException("loadProject() must be called before scene loading.");
         if (activeSceneLoad != null
@@ -546,13 +586,16 @@ public final class PixscapeEngine {
             throw new IllegalStateException("Another scene load is already active.");
         }
         String resolved = resolveSceneName(sceneName);
-        if (cfg.getSceneMeta(resolved) == null) {
+        SceneMetaRuntime meta = cfg.getSceneMeta(resolved);
+        if (meta == null) {
             throw new IllegalArgumentException("Unknown scene: " + resolved);
         }
         releasePendingSceneAvailability();
+        // Pair the plan with its input, even if metadata changes during progressive loading.
+        String atlasFile = meta.getClass() == SceneMetaRuntime.class ? meta.file : null;
         pendingSceneAvailability = new SceneAvailabilityPlan(
                 fileAvailability, cfg, runtimeProjectDir, resolved, tilesetProfiles);
-        activeSceneLoad = new SceneLoadHandleImpl(pendingSceneAvailability);
+        activeSceneLoad = new SceneLoadHandleImpl(pendingSceneAvailability, initialVfxQuads, atlasFile);
         return activeSceneLoad;
     }
 
@@ -839,7 +882,7 @@ public final class PixscapeEngine {
 
     private void rebuildWorld(RuntimeConfig config,
                               FileHandle projectDir,
-                              SceneMetaRuntime meta) {
+                              SceneMetaRuntime meta, int initialVfxQuads) {
 
         if (config == null) throw new IllegalArgumentException("config is null");
         if (projectDir == null) throw new IllegalArgumentException("projectDir is null");
@@ -863,7 +906,8 @@ public final class PixscapeEngine {
         dynamicEntityState = new DynamicEntityRenderState();
         drawList = new DrawList();
         frameQueue = new FrameRenderQueue(false);
-        vfxState = new VfxRenderState();
+        projectVfxPending = false;
+        vfxState = initialVfxQuads == 0 ? new VfxRenderState() : new VfxRenderState(initialVfxQuads);
         tiledState = new TiledRenderState();
 
         GLCaps caps = GLCaps.detect();
@@ -1102,6 +1146,7 @@ public final class PixscapeEngine {
         sceneLoaded = false;
         activeSceneMeta = null;
         activeSceneLoad = null;
+        resetSceneAtlasTag();
         assetManagerConfigurationLocked = false;
     }
 
@@ -1364,6 +1409,15 @@ public final class PixscapeEngine {
      * dispose it.</p>
      */
     public VfxRenderState getVfxState() {
+        if (projectVfxPending) {
+            // Match the documented factory reserve before the first public access.
+            if (vfxState.activeCount == 0) {
+                vfxState.setCapacity(16384);
+            } else {
+                vfxState.ensureCapacity(16384);
+            }
+            projectVfxPending = false;
+        }
         return vfxState;
     }
 
@@ -1404,10 +1458,27 @@ public final class PixscapeEngine {
     }
 
     public String getCurrentSceneAtlasTag() {
-        if (cfg == null) return "main";
-        SceneMetaRuntime meta = cfg.getCurrentSceneMeta();
-        String sceneTag = RuntimeConfig.sceneDirName(meta);
-        return sceneTag == null || isBlank(sceneTag) ? "main" : sceneTag;
+        SceneMetaRuntime meta = cfg == null ? null : cfg.getCurrentSceneMeta();
+        // Expert metadata is mutable. Only the immutable file string determines the tag.
+        if (meta != null && meta.getClass() != SceneMetaRuntime.class) {
+            // A custom getFile() need not return the backing field.
+            return atlasTagOrMain(RuntimeConfig.sceneDirName(meta));
+        }
+        String file = meta == null ? null : meta.file;
+        if (file != sceneAtlasFile) {
+            sceneAtlasTag = atlasTagOrMain(RuntimeConfig.sceneDirName(meta));
+            sceneAtlasFile = file;
+        }
+        return sceneAtlasTag;
+    }
+
+    private static String atlasTagOrMain(String tag) {
+        return tag == null || isBlank(tag) ? "main" : tag;
+    }
+
+    private void resetSceneAtlasTag() {
+        sceneAtlasFile = null;
+        sceneAtlasTag = "main";
     }
 
     public String getDefaultShaderName() {
@@ -1513,6 +1584,7 @@ public final class PixscapeEngine {
         layerState = null;
         drawList = null;
         frameQueue = null;
+        projectVfxPending = false;
         vfxState = null;
         tiledState = null;
         stats = null;
@@ -1552,6 +1624,7 @@ public final class PixscapeEngine {
         dynamicEntityState = new DynamicEntityRenderState();
         drawList = new DrawList();
         frameQueue = new FrameRenderQueue(false);
+        projectVfxPending = false;
         vfxState = new VfxRenderState();
         tiledState = new TiledRenderState();
 
@@ -1579,7 +1652,10 @@ public final class PixscapeEngine {
         layerState = new LayerStateSOA();
         drawList = new DrawList();
         frameQueue = new FrameRenderQueue(false);
-        vfxState = new VfxRenderState();
+        // The project-only world has no scene emitters or application systems. Keep
+        // a functional minimum until an expert actually borrows the state.
+        projectVfxPending = !includeApplicationSystems;
+        vfxState = projectVfxPending ? new VfxRenderState(16) : new VfxRenderState();
         tiledState = new TiledRenderState();
 
         GLCaps caps = GLCaps.detect();
@@ -1657,6 +1733,7 @@ public final class PixscapeEngine {
         disposeWorldAndRuntime();
         animationRegistry.clear();
         this.cfg = new RuntimeConfig();
+        resetSceneAtlasTag();
 
         ShaderRegistry.initDefaults(platformTarget, null, null);
 
@@ -1668,6 +1745,7 @@ public final class PixscapeEngine {
         layerState = new LayerStateSOA();
         drawList = new DrawList();
         frameQueue = new FrameRenderQueue(false);
+        projectVfxPending = false;
         vfxState = new VfxRenderState();
         tiledState = new TiledRenderState();
 
@@ -1736,6 +1814,8 @@ public final class PixscapeEngine {
             return;
         }
 
+        // A world-only rebuild reuses storage but starts a new command stream.
+        getVfxState().clearFrame();
         identityRegistry.bind(null, null);
 
         SceneMetaRuntime meta = config.getCurrentSceneMeta();
@@ -1790,7 +1870,7 @@ public final class PixscapeEngine {
     // Scene loading
     // ---------------------------------------------------------------------
 
-    private void constructScene(SceneAvailabilityPlan candidate, SceneLoader loader) {
+    private void constructScene(SceneAvailabilityPlan candidate, SceneLoader loader, int initialVfxQuads) {
         if (candidate == null || !candidate.isComplete()) {
             throw new IllegalStateException("Scene file availability is not complete.");
         }
@@ -1800,7 +1880,7 @@ public final class PixscapeEngine {
         if (hudScreenRuntime != null) hudScreenRuntime.hide();
         lastSceneDefaultHudFailure = null;
         if (activeSceneAvailability != null) activeSceneAvailability.releaseHudResources();
-        rebuildWorld(cfg, runtimeProjectDir, meta);
+        rebuildWorld(cfg, runtimeProjectDir, meta, initialVfxQuads);
         retireActiveSceneAvailability();
 
         loader.loadInto(world, false);
@@ -1810,7 +1890,7 @@ public final class PixscapeEngine {
     }
 
     private void prepareSceneRuntime(
-            SceneAvailabilityPlan candidate, int step) {
+            SceneAvailabilityPlan candidate, int step, int initialVfxQuads) {
         if (world == null) throw new IllegalStateException("Candidate World is unavailable.");
         if (cfg == null) throw new IllegalStateException("loadProject() must be called before loadScene().");
         SceneMetaRuntime meta = cfg.getSceneMeta(candidate.sceneName());
@@ -1830,6 +1910,10 @@ public final class PixscapeEngine {
                 requireSystem(RenderParticleSyncSystem.class)
                         .prepareRuntimeAvailability(
                                 candidate.sceneTag(), meta.runtimeParticleEffectPaths, particleReserves);
+                if (initialVfxQuads != 0) {
+                    // Also covers late world producers. Idempotent if particles already reserved it.
+                    VfxFrameCapacity.reserve(vfxState, frameQueue);
+                }
                 return;
             case 2:
                 requireSystem(RenderTiledSyncSystem.class)
@@ -1871,7 +1955,7 @@ public final class PixscapeEngine {
         requireSystem(DirtyFlushSystem.class).finishRuntimeAvailability();
     }
 
-    private void publishReadyScene(SceneAvailabilityPlan candidate) {
+    private void publishReadyScene(SceneAvailabilityPlan candidate, String atlasFile) {
         SceneMetaRuntime meta = cfg.getSceneMeta(candidate.sceneName());
         if (meta.physicsEnabled) {
             setPhysicsPoseAuthority(PhysicsPoseAuthority.Mode.RUNTIME_PHYSICS);
@@ -1881,6 +1965,10 @@ public final class PixscapeEngine {
         pendingSceneAvailability = null;
         activeSceneMeta = meta;
         cfg.currentSceneName = candidate.sceneName();
+        if (atlasFile != null) {
+            sceneAtlasFile = atlasFile;
+            sceneAtlasTag = atlasTagOrMain(candidate.sceneTag());
+        }
         sceneLoaded = true;
         applySceneDefaultHud(meta);
         drawing = new SceneDrawing(this, sceneCamera, () -> activeSceneLoad == null
@@ -2499,14 +2587,18 @@ public final class PixscapeEngine {
     private final class SceneLoadHandleImpl implements SceneLoadHandle {
         private static final int RUNTIME_STEP_COUNT = 6;
         private final SceneAvailabilityPlan candidate;
+        private final int initialVfxQuads;
+        private final String atlasFile;
         private SceneLoadPhase phase = SceneLoadPhase.FILES;
         private float progress;
         private int runtimeStep;
         private Throwable failure;
         private boolean constructionStarted;
 
-        private SceneLoadHandleImpl(SceneAvailabilityPlan candidate) {
+        private SceneLoadHandleImpl(SceneAvailabilityPlan candidate, int initialVfxQuads, String atlasFile) {
+            this.atlasFile = atlasFile;
             this.candidate = candidate;
+            this.initialVfxQuads = initialVfxQuads;
         }
 
         @Override
@@ -2529,7 +2621,7 @@ public final class PixscapeEngine {
                         SceneLoader loader = new SceneLoader(file, cfg.getSceneMeta(candidate.sceneName()));
                         candidate.stageGameObjects();
                         constructionStarted = true;
-                        constructScene(candidate, loader);
+                        constructScene(candidate, loader, initialVfxQuads);
                         phase = SceneLoadPhase.RUNTIME;
                         setProgress(0.70f);
                         return;
@@ -2544,12 +2636,12 @@ public final class PixscapeEngine {
                             }
                         }
                         restoreGraphics(candidate);
-                        prepareSceneRuntime(candidate, runtimeStep);
+                        prepareSceneRuntime(candidate, runtimeStep, initialVfxQuads);
                         runtimeStep++;
                         setProgress(0.70f + 0.29f
                                 * ((float) runtimeStep / (float) RUNTIME_STEP_COUNT));
                         if (runtimeStep == RUNTIME_STEP_COUNT) {
-                            publishReadyScene(candidate);
+                            publishReadyScene(candidate, atlasFile);
                             phase = SceneLoadPhase.READY;
                             progress = 1f;
                         }

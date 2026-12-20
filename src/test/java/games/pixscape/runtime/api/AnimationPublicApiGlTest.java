@@ -16,6 +16,7 @@ import games.pixscape.runtime.component.OrientedBoundsComponent;
 import games.pixscape.runtime.component.RenderMaterialComponent;
 import games.pixscape.runtime.component.TextureRegionComponent;
 import games.pixscape.runtime.engine.PixscapeEngine;
+import games.pixscape.runtime.system.GameObjectHierarchySystem;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -663,7 +664,213 @@ public class AnimationPublicApiGlTest {
         actor = api.entities().requireName("Actor");
     }
 
+    @Test
+    public void projectAndReloadKeepSmallWorldsFunctionalAcrossSpawnBursts() {
+        project(() -> {
+            var provisional = engine.getWorld();
+            assertNotNull(engine.api());
+            assertNotNull(engine.getIdentityRegistry());
+            assertEquals(1024, provisional.getSystem(GameObjectHierarchySystem.class)
+                    .topology().getEntityCapacity());
+            assertThrows(IllegalArgumentException.class, () -> engine.beginLoadScene("missing"));
+            assertSame(provisional, engine.getWorld());
+            ready();
+            var active = engine.getWorld();
+            assertNotSame(provisional, active);
+            var hierarchy = active.getSystem(GameObjectHierarchySystem.class);
+            assertEquals(1024, hierarchy.topology().getEntityCapacity());
+            AnimationRef[] burst = new AnimationRef[1100];
+            int[] firstLinks = null;
+            for (int wave = 0; wave < 2; wave++) {
+                for (int i = 0; i < burst.length; i++) {
+                    burst[i] = api.animations().spawn("Reach", i, 0);
+                }
+                tick(0);
+                assertTrue(burst[burst.length - 1].entity().exists());
+                assertTrue(hierarchy.topology().getEntityCapacity() > 1024);
+                if (firstLinks != null) {
+                    assertSame(firstLinks, hierarchy.topology().parentEntityId);
+                }
+                firstLinks = hierarchy.topology().parentEntityId;
+                for (AnimationRef animation : burst) {
+                    animation.remove();
+                }
+                tick(0);
+            }
+            ready();
+            assertNotSame(active, engine.getWorld());
+            assertEquals(1024, engine.getWorld().getSystem(GameObjectHierarchySystem.class)
+                    .topology().getEntityCapacity());
+            assertTrue(actor.exists());
+        });
+    }
+
+    private static Object storageField(Object owner, String name) {
+        try {
+            var field = owner.getClass().getDeclaredField(name);
+            field.setAccessible(true);
+            return field.get(owner);
+        } catch (ReflectiveOperationException ex) {
+            throw new AssertionError(ex);
+        }
+    }
+
+    @Test
+    public void worldReserveIsPerEngineValidatedAndCapturedBeforeProgressiveWork() {
+        project(() -> {
+            assertSame(engine, engine.setVfxReserve(1 << 27));
+            engine.setVfxReserve(37);
+            var other = new PixscapeEngine();
+            assertEquals(0, storageField(other, "vfxReserve"));
+            other.setVfxReserve(7);
+            for (int bad : new int[]{0, -1, Integer.MIN_VALUE, (1 << 27) + 1, Integer.MAX_VALUE}) {
+                assertThrows(IllegalArgumentException.class, () -> engine.setVfxReserve(bad));
+            }
+            var provisional = (games.pixscape.runtime.render.VfxRenderState) storageField(engine, "vfxState");
+            assertEquals(16, provisional.getCapacity());
+            assertEquals(16384, engine.getVfxState().getCapacity());
+            var load = engine.beginLoadScene("Demo");
+            engine.setVfxReserve(20003);
+            while (!load.isReady() && !load.isFailed()) {
+                load.update();
+            }
+            assertTrue(load.isReady());
+            var active = engine.getVfxState();
+            assertEquals(37, active.getCapacity());
+            assertEquals(4096, engine.getFrameQueue().getCapacity());
+            games.pixscape.runtime.loading.VfxReservationTest.checkPreparedWorldDraws(active, engine.getFrameQueue());
+            engine.loadScene("Demo");
+            assertEquals(20003, engine.getVfxState().getCapacity());
+            engine.setVfxReserve(1);
+            assertEquals(20003, engine.getVfxState().getCapacity());
+            ready();
+            assertEquals(1, engine.getVfxState().getCapacity());
+            assertEquals(7, storageField(other, "vfxReserve"));
+        });
+    }
+
+    @Test
+    public void emptySceneDistinguishesDefaultFromExplicitReserveAndRecoversAfterFailure() {
+        project(() -> {
+            ready();
+            assertEquals(16384, engine.getVfxState().getCapacity());
+            assertNull(storageField(storageField(engine.getFrameQueue(), "vfxUvs"), "data"));
+            assertNull(storageField(storageField(engine.getFrameQueue(), "vfxColors"), "extra"));
+            assertNull(storageField(storageField(engine.getVfxState(), "colors"), "extra"));
+            engine.setVfxReserve(16384);
+            assertThrows(IllegalArgumentException.class, () -> engine.loadScene("missing"));
+            engine.setPreRenderSystemCustomizer(builder -> {
+                engine.setVfxReserve(97);
+            });
+            engine.loadScene("Demo");
+            assertEquals(16384, engine.getVfxState().getCapacity());
+            games.pixscape.runtime.loading.VfxReservationTest.checkPreparedWorldDraws(
+                    engine.getVfxState(), engine.getFrameQueue());
+            engine.setPreRenderSystemCustomizer(null);
+            ready();
+            assertEquals(97, engine.getVfxState().getCapacity());
+            ready();
+            assertEquals(97, engine.getVfxState().getCapacity());
+        });
+    }
+
+    @Test
+    public void projectVfxStorageIsDeferredUntilBorrowedAndRetiredWithTheWorld() {
+        project(() -> {
+            games.pixscape.runtime.render.VfxRenderState projectState;
+            try {
+                var field = PixscapeEngine.class.getDeclaredField("vfxState");
+                field.setAccessible(true);
+                projectState = (games.pixscape.runtime.render.VfxRenderState) field.get(engine);
+            } catch (ReflectiveOperationException ex) {
+                throw new AssertionError(ex);
+            }
+            assertEquals(16, projectState.getCapacity());
+            assertSame(projectState, engine.getVfxState());
+            assertEquals(16384, projectState.getCapacity());
+            assertEquals(0, projectState.getGrowthCount());
+            float[] original = projectState.x1;
+            assertSame(original, engine.getVfxState().x1);
+            ready();
+            assertNotSame(projectState, engine.getVfxState());
+            assertEquals(16384, engine.getVfxState().getCapacity());
+            assertEquals(0, engine.getVfxState().activeCount);
+            assertEquals(0, engine.getVfxState().getGrowthCount());
+            var scene = engine.getVfxState();
+            ready();
+            assertNotSame(scene, engine.getVfxState());
+            assertEquals(16384, engine.getVfxState().getCapacity());
+        });
+    }
+
+    @Test
+    public void atlasTagFollowsPublishedScenesAndPreparedParticles() {
+        project(() -> {
+            FileHandle root = new FileHandle(temp.getRoot());
+            FileHandle project = root.child("pixscape-project");
+            FileHandle atlas = project.child("atlases/scene1.atlas");
+            atlas.writeString("smoke\nindex:-1\nbounds:0,0,10,20\n", true);
+            atlas.copyTo(project.child("atlases/second.atlas"));
+            project.child("scenes/second.json").writeString(
+                    resource("scene1.json").readString().replace("scene1", "second"), false);
+            Gdx.files.classpath("games/pixscape/runtime/particle/libgdx-standard.p")
+                    .copyTo(project.child("effects/spark.p"));
+            engine.config().getSceneMeta("Demo").runtimeParticleEffectPaths.add("spark.p");
+            var second = new games.pixscape.runtime.loading.SceneMetaRuntime("Other", "second.json");
+            second.nextEntityStableId = 3;
+            second.runtimeParticleEffectPaths.add("spark.p");
+            engine.config().scenes.put("Other", second);
+            assertEquals("scene1", engine.getCurrentSceneAtlasTag());
+            engine.loadScene("Demo");
+            checkSpark("scene1");
+            var load = engine.beginLoadScene("Other");
+            second.file = "changed.json";
+            while (!load.isReady() && !load.isFailed()) {
+                assertEquals("scene1", engine.getCurrentSceneAtlasTag());
+                load.update();
+            }
+            if (load.isFailed()) {
+                throw new IllegalStateException(load.failure());
+            }
+            assertEquals("changed", engine.getCurrentSceneAtlasTag());
+            second.file = "second.json";
+            checkSpark("second");
+            engine.config().scenes.put("Broken",
+                    new games.pixscape.runtime.loading.SceneMetaRuntime("Broken", "absent.json"));
+            assertThrows(RuntimeException.class, () -> engine.loadScene("Broken"));
+            assertEquals("second", engine.getCurrentSceneAtlasTag());
+            ready();
+            checkSpark("scene1");
+            engine.loadScene("Other");
+            FileHandle nextRoot = root.child("next");
+            fixture(nextRoot.child("pixscape-project"));
+            engine.loadProject(root);
+            assertEquals("second", engine.getCurrentSceneAtlasTag());
+            assertThrows(IllegalStateException.class, () -> engine.loadProject(nextRoot));
+            engine.dispose();
+            assertEquals("second", engine.getCurrentSceneAtlasTag());
+            engine.loadProject(nextRoot);
+            assertEquals("scene1", engine.getCurrentSceneAtlasTag());
+        });
+    }
+
+    private void checkSpark(String expectedTag) {
+        assertEquals(expectedTag, engine.getCurrentSceneAtlasTag());
+        ParticleRef effect = engine.api().particles().spawn("spark.p", 0, 0);
+        var emitter = engine.getWorld().getMapper(games.pixscape.runtime.component.ParticleEmitterComponent.class)
+                .get(effect.entityId());
+        assertEquals(expectedTag, emitter.atlasTag);
+        assertEquals("spark.p", emitter.effectPath);
+    }
+
     private void scene(Runnable scenario) {
+        project(() -> {
+            ready();
+            scenario.run();
+        });
+    }
+
+    private void project(Runnable scenario) {
         assumeTrue("1".equals(System.getenv("PIXSCAPE_ANIMATION_GL_TEST")));
         Throwable[] failure = {null};
         FileHandle root = new FileHandle(temp.getRoot());
@@ -681,7 +888,6 @@ public class AnimationPublicApiGlTest {
                     engine = new PixscapeEngine();
                     engine.loadProject(root);
                     engine.resize(160, 120);
-                    ready();
                     scenario.run();
                 } catch (Throwable ex) {
                     failure[0] = ex;
@@ -730,5 +936,60 @@ public class AnimationPublicApiGlTest {
                 + "reach__a2\nindex:0\nbounds:24,0,10,20\n"
                 + "reach__a2\nindex:1\nbounds:36,0,19,17\noffsets:4,3,30,24\n"
                 + "reach__a2\nindex:2\nbounds:56,0,19,17\noffsets:4,3,30,24\n", false);
+    }
+
+    @Test
+    public void animationFactoriesOnlyAddThePersistentCreationPoseToSpriteCost() {
+        scene(() -> {
+            IllegalArgumentException byName = assertThrows(IllegalArgumentException.class,
+                    () -> api.animations().spawn("Absent", 1, 2));
+            assertTrue(byName.getMessage().contains("not available in current scene atlas"));
+            assertThrows(IllegalArgumentException.class, () -> api.animations().spawn(3, 1, 2));
+            games.pixscape.runtime.AllocationCounter counter = new games.pixscape.runtime.AllocationCounter();
+            Object[] keep = new Object[32];
+            long[] minimum = {Long.MAX_VALUE, Long.MAX_VALUE, Long.MAX_VALUE, Long.MAX_VALUE};
+            for (int pass = 0; pass < 8; pass++) {
+                for (int kind = 0; kind < minimum.length; kind++) {
+                    long start = counter.bytes();
+                    for (int i = 0; i < keep.length; i++) {
+                        if (kind == 0) {
+                            keep[i] = new AnimationReference();
+                        } else if (kind == 1) {
+                            keep[i] = api.sprites().spawn(2, i, 0);
+                        } else if (kind == 2) {
+                            keep[i] = api.animations().spawn(2, i, 0);
+                        } else {
+                            keep[i] = api.animations().spawn("Reach", i, 0);
+                        }
+                    }
+                    long bytes = counter.bytes() - start;
+                    // Reuse the same ECS slots. Exclude pool growth and one-time VM costs.
+                    if (pass >= 3) {
+                        minimum[kind] = Math.min(minimum[kind], bytes);
+                    }
+                    if (kind == 0) {
+                        continue;
+                    }
+                    tick(0);
+                    for (Object value : keep) {
+                        if (kind == 1) {
+                            SpriteRef sprite = (SpriteRef) value;
+                            assertEquals(2, sprite.sprite().assetId());
+                            assertFalse(sprite.entity().animation().exists());
+                            sprite.remove();
+                        } else {
+                            AnimationRef animation = (AnimationRef) value;
+                            assertEquals(animation.entityId(), animation.entity().entityId());
+                            support(animation.entity(), 30, 24, 18, 2);
+                            animation.remove();
+                        }
+                    }
+                    tick(0);
+                }
+            }
+            assertTrue(minimum[0] > 0);
+            assertEquals(minimum[0] + minimum[1], minimum[2]);
+            assertEquals(minimum[0] + minimum[1], minimum[3]);
+        });
     }
 }

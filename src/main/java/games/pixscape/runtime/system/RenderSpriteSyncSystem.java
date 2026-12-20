@@ -195,7 +195,9 @@ public final class RenderSpriteSyncSystem extends BaseSystem implements Profiled
 
         for (int i = 0, n = work.size; i < n; i++) {
             int e = work.get(i);
-            if (!world.getEntityManager().isActive(e)) continue;
+            // Removed entities may still have readable components until Artemis purges them.
+            // Never reacquire a released slot from a pending dirty record.
+            if (!spriteSub.getActiveEntityIds().get(e)) continue;
 
             PointLightComponent pointLight = mPointLight.getSafe(e, null);
             ConeLightComponent coneLight = mConeLight.getSafe(e, null);
@@ -411,6 +413,8 @@ public final class RenderSpriteSyncSystem extends BaseSystem implements Profiled
     public void prepareRuntimeAvailability() {
         begin();
         processSystemInternal();
+        RenderSortSystem sort = world.getSystem(RenderSortSystem.class);
+        if (sort != null) sort.prepareRuntimeAvailability();
     }
 
     @Override

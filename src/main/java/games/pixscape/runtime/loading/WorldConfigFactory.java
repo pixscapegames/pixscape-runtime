@@ -35,6 +35,18 @@ public final class WorldConfigFactory {
     public static final int DEFAULT_TILED_VISIBLE_SLOTS_CAPACITY = 4096;
     private static final float DEFAULT_PIXELS_PER_METER = 100f;
 
+    /**
+     * Fresh Artemis worlds assign dense indices, independent of serialized keys, stable IDs
+     * and render slots. Use the existing dirty tracker floor for empty or unknown content.
+     * Allow a quarter of the scene for additional creations, rounded up to 64 entries.
+     * This is a startup estimate, never a limit on custom systems or deferred spawns.
+     */
+    static int initialEntityCapacity(SceneMetaRuntime meta) {
+        int count = meta == null ? 0 : meta.loadedEntityCount;
+        long withMargin = count + (count + 3L) / 4L;
+        return (int) Math.min(Integer.MAX_VALUE, Math.max(1024L, (withMargin + 63L) & ~63L));
+    }
+
     private WorldConfigFactory() {
     }
 
@@ -278,7 +290,7 @@ public final class WorldConfigFactory {
 
         int ecsStart = 0;
         int ecsEnd = DEFAULT_DYNAMIC_ECS_RENDER_CAPACITY;
-        int entityCapacityHint = DEFAULT_ECS_ENTITY_CAPACITY_HINT;
+        int entityCapacityHint = initialEntityCapacity(meta);
         int vfxStart = 0;
         int vfxEnd = vfxStart + DEFAULT_VFX_BUDGET;
 
@@ -431,7 +443,11 @@ public final class WorldConfigFactory {
         dynamicEntityState.setEntityCapacity(Math.min(DEFAULT_ECS_ENTITY_CAPACITY_HINT, Math.max(1024, ecsCapacity)));
         drawList.setCapacity(ecsCapacity);
         frameQueue.setCapacity(DEFAULT_FRAME_QUEUE_CAPACITY);
-        vfxState.setCapacity(INITIAL_VFX_CAPACITY);
+        // A supplied state may already hold a caller's explicit physical reserve
+        // and live slots. The admission limit is independent of this allocation.
+        if (vfxState.getCapacity() == 0) {
+            vfxState.setCapacity(INITIAL_VFX_CAPACITY);
+        }
         tiledState.setCapacity(DEFAULT_TILED_VISIBLE_SLOTS_CAPACITY);
     }
 

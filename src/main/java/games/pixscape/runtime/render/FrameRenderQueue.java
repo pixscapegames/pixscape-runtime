@@ -106,6 +106,14 @@ public final class FrameRenderQueue {
     private final VfxColors vfxColors = new VfxColors();
     private final VfxUvs vfxUvs = new VfxUvs();
 
+    // A re-preparation can happen while a previous frame is still borrowed.
+    void reserveVfxStorage(int capacity) {
+        if (vfxUvs.data == null || vfxUvs.data.length < capacity * VfxUvs.STRIDE) {
+            vfxUvs.resize(capacity, vfxUvs.count);
+        }
+        vfxColors.reserve(capacity, vfxUvs.count);
+    }
+
     /** Snapshot by source slot. Ordinary images and split tile pieces need no VFX storage. */
     public void snapshotVfxUvs(VfxRenderState source) {
         vfxUvs.snapshot(source);

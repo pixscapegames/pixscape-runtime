@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+* Configure world VFX storage for future scene loads with `PixscapeEngine.setVfxReserve(int)`.
+  An explicit reserve prepares UV and color snapshots before READY even in scenes without
+  declared effects. The default remains 16,384 quads. Storage grows on demand.
+
 * Animated Spatial visuals inherit their own initial occlusion rectangle and shadow pivot when a clip has no override. A first change creates an independent variant. Game Object members can play newly associated animations immediately.
 
 * Animated sprites load in WebGL2 scenes again. Signed logical sizes preserve the pivot and drawing orientation. Zero FPS freezes time while still displaying new selections, including reverse clips and atlas replacements.

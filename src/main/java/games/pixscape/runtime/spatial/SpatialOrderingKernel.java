@@ -6,6 +6,11 @@ public final class SpatialOrderingKernel {
     private final SpatialBucketPlanner planner = new SpatialBucketPlanner();
     private final SpatialBucketDrawListComposer composer = new SpatialBucketDrawListComposer();
 
+    void reserve(int actors, int draws, int anchors) {
+        planner.reserve(actors, draws, anchors);
+        composer.ensureComposedCapacity(draws);
+    }
+
     public int[] orderedSlots() {
         return composer.composedSlots;
     }

@@ -66,7 +66,7 @@ public final class SpatialBucketDrawListComposer {
         return write;
     }
 
-    private void ensureComposedCapacity(int required) {
+    void ensureComposedCapacity(int required) {
         if (required <= composedSlots.length) return;
         int next = Math.max(8, composedSlots.length);
         while (required > next) next <<= 1;

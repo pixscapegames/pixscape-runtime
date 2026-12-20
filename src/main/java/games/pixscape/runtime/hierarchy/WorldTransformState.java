@@ -126,15 +126,14 @@ public final class WorldTransformState {
     }
 
     public void ensureEntityCapacity(int entityId) {
-        if (entityId < 0) return;
-        int required = entityId + 1;
-        if (resolved == null) {
-            setEntityCapacity(Math.max(MIN_CAPACITY, required));
+        if (entityId < entityCapacity) {
             return;
         }
-        if (required <= entityCapacity) return;
-        int next = Math.max(MIN_CAPACITY, entityCapacity);
-        while (next < required) next <<= 1;
+        int next = Math.max(MIN_CAPACITY, GameObjectTopologyState.grownCapacity(entityCapacity, entityId));
+        if (resolved == null) {
+            setEntityCapacity(next);
+            return;
+        }
         resolved = grow(resolved, next);
         x = grow(x, next);
         y = grow(y, next);

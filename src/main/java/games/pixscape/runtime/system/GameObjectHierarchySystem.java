@@ -76,10 +76,10 @@ public final class GameObjectHierarchySystem extends BaseSystem {
     private EntitySubscription identitySubscription;
     private EntitySubscription allEntities;
 
-    private int[] observedParentStableId = new int[MIN_CAPACITY];
-    private int[] observedStableId = new int[MIN_CAPACITY];
+    private int[] observedParentStableId;
+    private int[] observedStableId;
     private final IntSet preparedInsertions = new IntSet();
-    private long[] sortKeys = new long[MIN_CAPACITY];
+    private long[] sortKeys;
     private boolean topologyDirty = true;
     private int rebuildCount;
 
@@ -654,8 +654,7 @@ public final class GameObjectHierarchySystem extends BaseSystem {
         worldTransforms.ensureEntityCapacity(entityId);
         if (entityId < observedStableId.length) return;
         int old = observedStableId.length;
-        int next = old;
-        while (next <= entityId) next <<= 1;
+        int next = topology.getEntityCapacity();
         observedStableId = Arrays.copyOf(observedStableId, next);
         observedParentStableId = Arrays.copyOf(observedParentStableId, next);
         Arrays.fill(observedStableId, old, next, -1);
@@ -664,8 +663,7 @@ public final class GameObjectHierarchySystem extends BaseSystem {
 
     private void ensureSortCapacity(int count) {
         if (count <= sortKeys.length) return;
-        int next = sortKeys.length;
-        while (next < count) next <<= 1;
+        int next = (int) Math.min(Integer.MAX_VALUE, Math.max(count, 2L * sortKeys.length));
         sortKeys = Arrays.copyOf(sortKeys, next);
     }
 

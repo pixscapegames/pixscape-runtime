@@ -79,6 +79,28 @@ public final class RenderSortSystem extends BaseSystem implements ProfiledSystem
         processSystemInternal();
     }
 
+    void prepareRuntimeAvailability() {
+        RenderTiledSyncSystem tiles = world.getSystem(RenderTiledSyncSystem.class);
+        int tileCount = tiles == null ? 0 : tiles.preparedTileCount;
+        int sprites = ecsState == null ? 0 : ecsState.activeCount;
+        // The existing draw reserve also covers transient entries. A flattened layer can
+        // exceed it even when the camera initially sees only a few of its cells.
+        int draws = Math.max(drawList.data().length, sprites + tileCount);
+        if (gameObjectComposition != null) {
+            int entities = world.getAspectSubscriptionManager().get(com.artemis.Aspect.all()).getEntities().size();
+            hierarchyStack.ensureCapacity(entities);
+            childScratch.ensureCapacity(entities);
+        }
+        drawList.ensureCapacity(draws);
+        drawList.composition().ensureCapacity(draws);
+        ensureTmpCapacity(draws);
+        if (tiles != null) ensureTiledTmpCapacity(tiles.largestLayer);
+        SpatialRenderOrderSystem spatial = world.getSystem(SpatialRenderOrderSystem.class);
+        if (spatial != null) {
+            spatial.prepareRuntimeAvailability(draws, tiles == null ? 0 : tiles.largestAnchorCount);
+        }
+    }
+
     private void processSystemInternal() {
         RenderCompositionList composition = drawList.composition();
         if (composition.size > 0) {

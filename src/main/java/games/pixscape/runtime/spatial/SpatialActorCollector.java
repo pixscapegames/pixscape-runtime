@@ -43,14 +43,14 @@ public final class SpatialActorCollector {
         this.assets = assets;
     }
 
-    private ActorSpatialRectangleData rectangle(int entity, SpatialRepresentationComponent spatial) {
+    ActorSpatialRectangleData rectangle(int entity, SpatialRepresentationComponent spatial, boolean required) {
         games.pixscape.runtime.component.AnimationComponent animation = animations == null ? null : animations.getSafe(entity, null);
         games.pixscape.runtime.component.AssetRefComponent asset = assets == null ? null : assets.getSafe(entity, null);
         int id = asset == null ? 0 : asset.assetId;
         String clip = animation == null ? null : animation.currentClip;
         ActorSpatialRectangleData value = spatial == null || spatial.rectangles == null
                 ? null : spatial.rectangles.resolve(id, clip);
-        if (value == null) {
+        if (value == null && required) {
             throw new IllegalArgumentException("Spatial visual entity " + entity
                     + " has no authored representation for asset " + id + ", clip " + clip);
         }
@@ -312,7 +312,7 @@ public final class SpatialActorCollector {
             return false;
         }
 
-        ActorSpatialRectangleData rectangle = rectangle(entity, height);
+        ActorSpatialRectangleData rectangle = rectangle(entity, height, true);
         ActorSpatialGeometry geometry = state.prepareActorSpatialGeometry(slot, rectangle);
         if (geometry.vertexCount == 0) {
             return false;
@@ -320,11 +320,7 @@ public final class SpatialActorCollector {
         ensureActorCapacity(actorCount + 1);
         int actor = actorCount++;
         actorSlot[actor] = slot;
-        if (slot >= actorIndexBySlot.length) {
-            int previous = actorIndexBySlot.length;
-            actorIndexBySlot = grow(actorIndexBySlot, Math.max(slot + 1, Math.max(8, previous * 2)));
-            java.util.Arrays.fill(actorIndexBySlot, previous, actorIndexBySlot.length, -1);
-        }
+        ensureSlotCapacity(slot + 1);
         actorIndexBySlot[slot] = actor;
         actorEntityId[actor] = entity;
         actorDrawIndex[actor] = drawIndex;
@@ -423,7 +419,14 @@ public final class SpatialActorCollector {
         return Math.max(width, depth) * 0.5f;
     }
 
-    private void ensureActorCapacity(int required) {
+    void ensureSlotCapacity(int required) {
+        int previous = actorIndexBySlot.length;
+        if (required <= previous) return;
+        actorIndexBySlot = grow(actorIndexBySlot, Math.max(required, Math.max(8, previous * 2)));
+        java.util.Arrays.fill(actorIndexBySlot, previous, actorIndexBySlot.length, -1);
+    }
+
+    void ensureActorCapacity(int required) {
         if (required <= actorSlot.length) return;
         int next = Math.max(8, actorSlot.length);
         while (required > next) next <<= 1;

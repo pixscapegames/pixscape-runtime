@@ -712,6 +712,29 @@ public class ParticleRuntimeAvailabilityTest {
     }
 
     @Test
+    public void extraReservePreservesRandomStreamUntilConcurrentUse() throws Exception {
+        FileHandle file = fixture("libgdx-standard.p");
+        AtlasRuntimeService atlases = new AtlasRuntimeService();
+        atlases.loadBorrowed("main", atlasWithRegion("smoke"));
+        java.util.Random saved = com.badlogic.gdx.math.MathUtils.random;
+        try {
+            long[][] samples = new long[2][3];
+            for (int i = 0; i < samples.length; i++) {
+                com.badlogic.gdx.math.MathUtils.random = new java.util.Random(27);
+                ParticleRuntimeAvailability available = new ParticleRuntimeAvailability(atlases, file.parent());
+                available.prepare("main", file.name(), i + 1);
+                for (int j = 0; j < 3; j++) {
+                    if (j > 0) available.obtain("main", file.name());
+                    samples[i][j] = com.badlogic.gdx.math.MathUtils.random.nextLong();
+                }
+            }
+            Assert.assertArrayEquals(samples[0], samples[1]);
+        } finally {
+            com.badlogic.gdx.math.MathUtils.random = saved;
+        }
+    }
+
+    @Test
     public void reserveAllocatesRealEffectsAndParticlesThenGrowsAndReusesWithoutParsing() throws Exception {
         FileHandle file = fixture("libgdx-standard.p");
         AtlasRuntimeService atlases = new AtlasRuntimeService();
@@ -800,6 +823,41 @@ public class ParticleRuntimeAvailabilityTest {
                 ParticleEmitter.class.getDeclaredField("particles").getModifiers()));
         Assert.assertTrue(Modifier.isPublic(
                 ParticleEmitter.class.getDeclaredMethod("getParticles").getModifiers()));
+    }
+
+    @Test
+    public void preparedCopiesReuseOnlyMatchingNamesAndStillResolveTheCurrentAtlas() throws Exception {
+        class RecordingAtlas extends AtlasRuntimeService {
+            String lookup;
+
+            @Override
+            public games.pixscape.runtime.service.AtlasRegionMetadata particleImage(String tag, String name) {
+                lookup = name;
+                return super.particleImage(tag, name);
+            }
+        }
+        FileHandle file = fixture("libgdx-standard.p");
+        RecordingAtlas atlas = new RecordingAtlas();
+        atlas.loadBorrowed("main", atlasWithRegion("smoke"));
+        ParticleRuntimeAvailability available = new ParticleRuntimeAvailability(atlas, file.parent());
+        try {
+            available.prepare("main", file.name(), 1);
+            ParticleEffect copy = new ParticleEffect(available.preparedTemplate("main", file.name()));
+            String prepared = atlas.particleImage("main", "smoke").regionName();
+            Array<String> paths = copy.getEmitters().first().getImagePaths();
+            paths.set(0, "dir.v2\\smoke.png");
+            atlas.lookup = null;
+            available.bindImages("main", copy);
+            Assert.assertSame(prepared, atlas.lookup);
+            for (String missing : new String[]{"Smoke", "smoke2", "smok", "other"}) {
+                paths.set(0, "dir/" + missing + ".png");
+                Assert.assertThrows(MissingParticleAtlasRegionException.class,
+                        () -> available.bindImages("main", copy));
+                Assert.assertEquals(missing, atlas.lookup);
+            }
+        } finally {
+            available.clear();
+        }
     }
 
     private static FileHandle fixture(String name) throws Exception {

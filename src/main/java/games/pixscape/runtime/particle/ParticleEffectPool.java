@@ -40,9 +40,39 @@ public class ParticleEffectPool extends Pool<ParticleEffectPool.PooledEffect> {
         this.effect = effect;
     }
 
+    private int dormant;
+
+    // Pool.fill pushes in creation order. Keep the original started instance on top,
+    // deferring random draws for additional copies until they would have been built.
+    void reserve(int count) {
+        int missing = count - getFree();
+        if (missing <= 0) return;
+        int previous = getFree();
+        Array<PooledEffect> existing = null;
+        if (previous > 0) {
+            // Increasing a previously prepared reserve must not change its borrow order.
+            existing = new Array<>(previous);
+            while (getFree() > 0) existing.add(obtain());
+        }
+        dormant = previous == 0 ? missing - 1 : missing;
+        try {
+            fill(missing);
+        } finally {
+            dormant = 0;
+            for (int i = previous - 1; i >= 0; i--) {
+                super.free(existing.get(i));
+            }
+        }
+    }
+
     protected PooledEffect newObject() {
         PooledEffect pooledEffect = new PooledEffect(effect);
-        pooledEffect.start();
+        if (dormant > 0) {
+            dormant--;
+            pooledEffect.pendingStart = true;
+        } else {
+            pooledEffect.start();
+        }
         return pooledEffect;
     }
 
@@ -121,6 +151,7 @@ public class ParticleEffectPool extends Pool<ParticleEffectPool.PooledEffect> {
     }
 
     public class PooledEffect extends ParticleEffect {
+        boolean pendingStart;
         PooledEffect(ParticleEffect effect) {
             super(effect);
         }

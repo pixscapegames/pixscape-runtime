@@ -44,7 +44,7 @@ public final class SpatialActorBucketSorter {
         if (source != actorOrder) System.arraycopy(source, start, actorOrder, start, count);
     }
 
-    private void ensureMergeCapacity(int required) {
+    void ensureMergeCapacity(int required) {
         if (required <= mergeScratch.length) return;
         int next = Math.max(8, mergeScratch.length);
         while (next < required) next <<= 1;

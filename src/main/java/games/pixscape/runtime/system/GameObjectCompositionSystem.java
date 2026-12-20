@@ -305,7 +305,7 @@ public final class GameObjectCompositionSystem extends BaseSystem {
     private void ensureObservedCapacity(int required) {
         int old = observedParent.length;
         if (required <= old) return;
-        int capacity = Math.max(required, Math.max(16, old * 2));
+        int capacity = (int) Math.min(Integer.MAX_VALUE, Math.max(required, Math.max(16L, 2L * old)));
         observedParent = Arrays.copyOf(observedParent, capacity);
         observedFirst = Arrays.copyOf(observedFirst, capacity);
         observedNext = Arrays.copyOf(observedNext, capacity);
@@ -404,8 +404,7 @@ public final class GameObjectCompositionSystem extends BaseSystem {
 
     private void ensureOrderCapacity(int required) {
         if (required <= orderA.length) return;
-        int next = orderA.length;
-        while (next < required) next <<= 1;
+        int next = (int) Math.min(Integer.MAX_VALUE, Math.max(required, 2L * orderA.length));
         orderA = Arrays.copyOf(orderA, next);
         orderB = Arrays.copyOf(orderB, next);
     }

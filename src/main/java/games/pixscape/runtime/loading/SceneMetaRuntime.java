@@ -24,6 +24,10 @@ public class SceneMetaRuntime implements PhysicsShapeIdState {
      */
     public String defaultHudScreenId;
     public int nextEntityStableId = 1;
+
+    // Last scene document inspected for world construction. Never persisted or used as an ID.
+    transient int loadedEntityCount;
+
     /**
      * Explicit particle files exported in this scene's runtimeAvailability.
      */

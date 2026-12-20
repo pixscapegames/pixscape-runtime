@@ -33,8 +33,7 @@ public final class GameObjectCompositionState {
     public void ensureEntityCapacity(int entityId) {
         if (entityId < entityCapacity) return;
         int old = entityCapacity;
-        int next = old;
-        while (next <= entityId) next <<= 1;
+        int next = GameObjectTopologyState.grownCapacity(old, entityId);
         effectiveLayer = Arrays.copyOf(effectiveLayer, next);
         tiledLayerOwner = Arrays.copyOf(tiledLayerOwner, next);
         Arrays.fill(tiledLayerOwner, old, next, -1);

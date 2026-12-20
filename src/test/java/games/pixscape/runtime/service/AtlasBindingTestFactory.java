@@ -52,6 +52,10 @@ public final class AtlasBindingTestFactory {
     }
 
     /** Two frames with different transparent margins in the same 16x16 source canvas. */
+    public static NormalMapBinding normal(AtlasAssetBinding binding) {
+        return NormalMapBinding.nativeFrame(binding.metadata(), binding.metadata());
+    }
+
     public static AtlasAssetBinding trimmedFrames() {
         var first = new AtlasRegionMetadata("animation__a1", 0, 0, .5f, 1, 7, 16, 16);
         var second = new AtlasRegionMetadata(first.page, "animation__a1", 1, 1, 8, 0,

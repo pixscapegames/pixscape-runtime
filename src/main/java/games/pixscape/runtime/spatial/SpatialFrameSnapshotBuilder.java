@@ -113,7 +113,7 @@ public final class SpatialFrameSnapshotBuilder {
         return lastClearedActorSlotCount;
     }
 
-    private void ensureCapacity(int slotCapacity, int drawCapacity, int actorCapacity) {
+    void ensureCapacity(int slotCapacity, int drawCapacity, int actorCapacity) {
         if (slotCapacity > actorSlotMask.length) {
             int oldCapacity = actorSlotMask.length;
             int next = Math.max(8, actorSlotMask.length);

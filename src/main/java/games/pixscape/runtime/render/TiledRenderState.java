@@ -62,6 +62,9 @@ public final class TiledRenderState {
             if (order != null) order.release(this);
             order = new TiledRenderOrder(layer);
             preparedOrders.put(entityId, order);
+            // Reserve group metadata without publishing any visible layer or reference.
+            ensureVisibleTileLayerCapacity(preparedOrders.size);
+            visibleLayerByEntity.ensureCapacity(Math.max(0, preparedOrders.size - visibleLayerByEntity.size));
         }
         return order;
     }

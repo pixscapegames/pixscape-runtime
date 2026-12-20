@@ -6,6 +6,24 @@ import org.junit.Assert;
 import org.junit.Test;
 
 public class TiledRenderStateTest {
+    @Test
+    public void preparedLayersCanAllEnterTheCameraTogether() throws Exception {
+        TiledRenderState state = new TiledRenderState(8);
+        state.registerRefs(7);
+        var storage = TiledRenderState.class.getDeclaredField("visibleTileLayerPreparedOrder");
+        storage.setAccessible(true);
+        for (int i = 0; i < 7; i++) {
+            state.prepareOrderForLayer(i, new TiledLayerData(1, 1, 16, 16, 1)).prepare(state);
+        }
+        Assert.assertEquals(0, state.getVisibleTileLayerCount());
+        Object prepared = storage.get(state);
+        for (int i = 0; i < 7; i++) {
+            state.addVisibleRef(i);
+            state.addPreparedLocalTileLayer(i, i, 0, 0, i, 1, state.orderForLayer(i));
+        }
+        Assert.assertSame(prepared, storage.get(state));
+    }
+
 
     @Test
     public void runtimeGroupsKeepInterleavedFallbackRangesAndInvalidateOnlyTheirOwnOrder() {

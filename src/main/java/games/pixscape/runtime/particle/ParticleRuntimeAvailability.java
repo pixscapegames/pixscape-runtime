@@ -40,7 +40,7 @@ public final class ParticleRuntimeAvailability {
         ParticleEffectPool pool = pool(atlasTag, effectPath, initialInstances);
         if (initialInstances > pool.max)
             throw new IllegalStateException("Particle pool was prepared with a smaller retention limit.");
-        pool.fill(Math.max(0, initialInstances - pool.getFree()));
+        pool.reserve(initialInstances);
     }
 
     /**
@@ -56,6 +56,10 @@ public final class ParticleRuntimeAvailability {
                     + "'. Add it to Runtime Availability before scene loading.");
         }
         ParticleEffectPool.PooledEffect effect = prepared.obtain();
+        if (effect.pendingStart) {
+            effect.start();
+            effect.pendingStart = false;
+        }
         obtainCount++;
         effect.setEmittersCleanUpBlendFunction(false);
         return effect;

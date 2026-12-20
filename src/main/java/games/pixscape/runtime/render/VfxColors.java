@@ -14,7 +14,13 @@ final class VfxColors {
     }
 
     void grow(int capacity, int count) {
-        if (extra != null && extra.length < capacity * 3) {
+        if (extra != null) {
+            reserve(capacity, count);
+        }
+    }
+
+    void reserve(int capacity, int count) {
+        if (extra == null || extra.length < capacity * 3) {
             float[] next = new float[capacity * 3];
             if (count > first) {
                 System.arraycopy(extra, first * 3, next, first * 3, (count - first) * 3);
@@ -26,10 +32,7 @@ final class VfxColors {
     void snapshot(VfxColors source, int count, int capacity) {
         clear();
         if (source.first < count) {
-            grow(capacity, 0);
-            if (extra == null) {
-                extra = new float[capacity * 3];
-            }
+            reserve(capacity, 0);
             first = source.first;
             System.arraycopy(source.extra, first * 3, extra, first * 3, (count - first) * 3);
         }
@@ -60,10 +63,8 @@ final class VfxColors {
             return packed;
         }
         if (first > index) {
+            reserve(capacity, 0);
             first = index;
-            if (extra == null) {
-                extra = new float[capacity * 3];
-            }
         }
         int base = index * 3;
         extra[base] = modify(c2, tint, opacity, premultiplied);

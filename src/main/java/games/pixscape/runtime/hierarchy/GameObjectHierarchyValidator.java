@@ -392,8 +392,7 @@ public final class GameObjectHierarchyValidator {
 
     private void ensureStateCapacity(int entityId) {
         if (entityId < visitState.length) return;
-        int next = visitState.length;
-        while (next <= entityId) next <<= 1;
+        int next = GameObjectTopologyState.grownCapacity(visitState.length, entityId);
         byte[] expanded = new byte[next];
         System.arraycopy(visitState, 0, expanded, 0, visitState.length);
         visitState = expanded;

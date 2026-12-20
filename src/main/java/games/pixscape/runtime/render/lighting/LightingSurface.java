@@ -121,7 +121,21 @@ public final class LightingSurface {
         return receiverExclusionIds == null ? selfShadowExclusionId : receiverExclusionIds[sourceFloatOffset / 24];
     }
 
+    private ForwardTopology.Workspace topologyWorkspace;
+
     public LightingSurface(float[] vertices) {
+        this(vertices, null);
+    }
+
+    LightingSurface(float[] vertices, ForwardTopology.Workspace workspace) {
         this.vertices = vertices;
+        topologyWorkspace = workspace;
+    }
+
+    synchronized ForwardTopology.Workspace topologyWorkspace() {
+        if (topologyWorkspace == null) {
+            topologyWorkspace = new ForwardTopology.Workspace();
+        }
+        return topologyWorkspace;
     }
 }

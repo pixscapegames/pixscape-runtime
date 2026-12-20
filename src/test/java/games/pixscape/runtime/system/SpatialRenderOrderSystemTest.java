@@ -27,6 +27,50 @@ import org.junit.Test;
 public class SpatialRenderOrderSystemTest {
 
     @Test
+    public void preparedOrderingStorageSurvivesFirstFrameAndAnotherScene() throws Exception {
+        for (int capacity : new int[]{128, 32}) {
+            Fixture f = new Fixture(capacity);
+            try {
+                f.createActor(2, 4, 0, 0, true);
+                f.createActor(5, 6, 0, 0, true);
+                f.createLayer(0, true);
+                ((games.pixscape.runtime.loading.SceneLoadingInvocationStrategy)
+                        f.world.getInvocationStrategy()).synchronizeEntitySubscriptions();
+                RenderSortSystem sort = f.world.getSystem(RenderSortSystem.class);
+                java.lang.reflect.Method prepare = RenderSortSystem.class.getDeclaredMethod("prepareRuntimeAvailability");
+                prepare.setAccessible(true);
+                prepare.invoke(sort);
+                Object kernel = storage(f.spatial, "orderingKernel");
+                Object[] owners = {sort, storage(f.spatial, "snapshotBuilder"), storage(kernel, "planner"),
+                        storage(kernel, "composer"), f.ecsState};
+                String[] fields = {"tmpSlots", "drawIndexToBucketAfter", "bucketActorCount",
+                        "composedSlots", "actorSpatialGeometry"};
+                Object[] arrays = new Object[owners.length];
+                for (int i = 0; i < arrays.length; i++) {
+                    arrays[i] = storage(owners[i], fields[i]);
+                    Assert.assertTrue(fields[i], java.lang.reflect.Array.getLength(arrays[i]) >= capacity);
+                }
+                Object first = java.lang.reflect.Array.get(arrays[4], 0);
+                Assert.assertNotNull(first);
+                f.process();
+                f.process();
+                Assert.assertSame(first, java.lang.reflect.Array.get(arrays[4], 0));
+                for (int i = 0; i < arrays.length; i++) {
+                    Assert.assertSame(fields[i], arrays[i], storage(owners[i], fields[i]));
+                }
+            } finally {
+                f.world.dispose();
+            }
+        }
+    }
+
+    private static Object storage(Object owner, String name) throws Exception {
+        java.lang.reflect.Field field = owner.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(owner);
+    }
+
+    @Test
     public void orthogonalWallAfterRoofSortsWithoutPhysicsWithIndependentSpatialOffsets() throws Exception {
         Fixture f = new Fixture(1024);
         f.createLayer(2, true);
@@ -1656,6 +1700,7 @@ public class SpatialRenderOrderSystemTest {
             spatial = new SpatialRenderOrderSystem(ecsState, tiledState, drawList, registry);
 
             WorldConfigurationBuilder builder = new WorldConfigurationBuilder()
+                    .register(new games.pixscape.runtime.loading.SceneLoadingInvocationStrategy())
                     .with(
                             new RenderBuildDrawListSystem(ecsState, tiledState, layerState, drawList, stats, 128, -1, -1),
                             new RenderSortSystem(ecsState, tiledState, drawList)

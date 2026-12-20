@@ -12,6 +12,10 @@ import com.badlogic.gdx.graphics.g2d.TextureAtlas;
 import com.badlogic.gdx.utils.Array;
 import com.badlogic.gdx.utils.IntMap;
 import com.badlogic.gdx.utils.ObjectMap;
+import games.pixscape.runtime.AllocationCounter;
+import games.pixscape.runtime.loading.SceneLoadingInvocationStrategy;
+import games.pixscape.runtime.render.FrameRenderQueue;
+import games.pixscape.runtime.render.VfxAdmission;
 import games.pixscape.runtime.api.ParticleFacade;
 import games.pixscape.runtime.api.ParticleRef;
 import games.pixscape.runtime.api.EntityRef;
@@ -797,6 +801,169 @@ public class RenderParticleSyncSystemTest {
         } finally {
             world.dispose();
         }
+    }
+
+    @Test
+    public void declaredEffectPreparesFirstUniformAndLateGradientWithoutEmitting() throws Exception {
+        checkVfxPreparation(false);
+    }
+
+    @Test
+    public void sceneEmitterPreparesFirstUniformAndLateGradientWithoutPlaying() throws Exception {
+        checkVfxPreparation(true);
+    }
+
+    private void checkVfxPreparation(boolean authored) throws Exception {
+        // Load JVM helpers on unrelated storage. No frame is processed on the new World.
+        AllocationCounter counter = new AllocationCounter();
+        VfxRenderState warm = new VfxRenderState(3);
+        FrameRenderQueue scratch = new FrameRenderQueue(3);
+        float[] vertices = new float[20];
+        for (int i = 0; i < 128; i++) {
+            warm.clearFrame();
+            scratch.clear();
+            writeVfx(warm, vertices, (i & 1) != 0);
+            extractVfx(warm, scratch);
+        }
+
+        FileHandle root = new FileHandle(temporaryFolder.newFolder("vfx-effects"));
+        writeEffect(root.child("sparks.p"));
+        AtlasRuntimeService atlas = new AtlasRuntimeService();
+        atlas.loadBorrowed("scene", new TextureAtlas());
+        VfxRenderState source = new VfxRenderState(13);
+        FrameRenderQueue queue = new FrameRenderQueue(2);
+        RenderParticleSyncSystem particles = new RenderParticleSyncSystem(source,
+                new OrthographicCamera(), 0, atlas, root);
+        Array<String> paths = authored ? null : declared("sparks.p");
+        World world = vfxWorld(particles, source, queue);
+        try {
+            if (authored) {
+                int id = world.create();
+                world.getMapper(TransformComponent.class).create(id);
+                ParticleEmitterComponent emitter = world.getMapper(ParticleEmitterComponent.class).create(id);
+                emitter.atlasTag = "scene";
+                emitter.effectPath = "sparks.p";
+                ((SceneLoadingInvocationStrategy) world.getInvocationStrategy()).synchronizeEntitySubscriptions();
+            }
+            float[] original = uvStorage(source, "uvs");
+            particles.prepareRuntimeAvailability("scene", paths);
+            Assert.assertEquals(0, source.activeCount);
+            Assert.assertEquals(0, queue.size);
+            Assert.assertTrue(field(particles, "effects", IntMap.class).isEmpty());
+            Assert.assertSame(original, uvStorage(source, "uvs"));
+            float[] uv = uvStorage(queue, "vfxUvs");
+            float[] colors = colorStorage(source, "colors");
+            float[] copy = colorStorage(queue, "vfxColors");
+            Assert.assertNotNull(uv);
+            Assert.assertNotNull(colors);
+            Assert.assertNotNull(copy);
+            Assert.assertEquals(8 * source.getCapacity(), uv.length);
+            Assert.assertEquals(3 * source.getCapacity(), colors.length);
+            Assert.assertEquals(colors.length, copy.length);
+            Assert.assertNotSame(original, uv);
+            Assert.assertNotSame(colors, copy);
+            games.pixscape.runtime.loading.VfxReservationTest.checkPreparedWorldDraws(source, queue);
+
+            for (int step = 0; step < 48; step++) {
+                source.clearFrame();
+                queue.clear();
+                boolean gradient = step == 32 || step == 47;
+                long start = counter.bytes();
+                writeVfx(source, vertices, gradient);
+                extractVfx(source, queue);
+                long allocated = counter.bytes() - start;
+                Assert.assertEquals(0L, allocated);
+                Assert.assertEquals(gradient, queue.hasVertexColors(0));
+                for (int corner = 0; corner < 4; corner++) {
+                    Assert.assertEquals(vertices[5 * corner + 2], queue.drawColor(0, corner), 0f);
+                    Assert.assertEquals(vertices[5 * corner + 3], queue.drawU(0, corner), 0f);
+                    Assert.assertEquals(vertices[5 * corner + 4], queue.drawV(0, corner), 0f);
+                }
+            }
+            particles.prepareRuntimeAvailability("scene", paths);
+            Assert.assertEquals(1, source.activeCount);
+            Assert.assertEquals(1, queue.size);
+            Assert.assertEquals(0, source.getGrowthCount());
+            Assert.assertEquals(0, queue.getGrowthCount());
+            Assert.assertSame(uv, uvStorage(queue, "vfxUvs"));
+            Assert.assertSame(colors, colorStorage(source, "colors"));
+            Assert.assertSame(copy, colorStorage(queue, "vfxColors"));
+            Assert.assertEquals(.75f, queue.drawColor(0, 3), 0f);
+
+            // Force a real overflow, then reserve again while the old frame is still published.
+            int capacity = source.getCapacity();
+            for (int i = 0; i < capacity; i++) {
+                writeVfx(source, vertices, false);
+            }
+            Assert.assertEquals(1, source.getGrowthCount());
+            Assert.assertEquals(.75f, colorStorage(source, "colors")[2], 0f);
+            uvStorage(source, "uvs")[0] = .9f;
+            colorStorage(source, "colors")[2] = .8f;
+            particles.prepareRuntimeAvailability("scene", paths);
+            Assert.assertEquals(capacity + 1, source.activeCount);
+            Assert.assertEquals(1, source.getGrowthCount());
+            Assert.assertEquals(1, queue.size);
+            Assert.assertEquals(.125f, queue.drawU(0, 0), 0f);
+            Assert.assertEquals(.75f, queue.drawColor(0, 3), 0f);
+            Assert.assertEquals(8 * source.getCapacity(), uvStorage(queue, "vfxUvs").length);
+            Assert.assertEquals(3 * source.getCapacity(), colorStorage(queue, "vfxColors").length);
+            queue.clear();
+            extractVfx(source, queue);
+            Assert.assertEquals(.9f, queue.drawU(0, 0), 0f);
+            Assert.assertEquals(.8f, queue.drawColor(0, 3), 0f);
+            Assert.assertEquals(.25f, queue.drawColor(capacity, 3), 0f);
+        } finally {
+            world.dispose();
+        }
+
+        VfxRenderState empty = new VfxRenderState(11);
+        FrameRenderQueue replacement = new FrameRenderQueue(1);
+        RenderParticleSyncSystem next = new RenderParticleSyncSystem(empty,
+                new OrthographicCamera(), 0, atlas, root);
+        world = vfxWorld(next, empty, replacement);
+        try {
+            next.prepareRuntimeAvailability("scene", new Array<String>());
+            replacement.snapshotVfxUvs(empty);
+            Assert.assertNull(uvStorage(replacement, "vfxUvs"));
+            Assert.assertNull(colorStorage(empty, "colors"));
+            Assert.assertNull(colorStorage(replacement, "vfxColors"));
+            writeVfx(empty, vertices, true);
+            extractVfx(empty, replacement);
+            Assert.assertEquals(.75f, replacement.drawColor(0, 3), 0f);
+        } finally {
+            world.dispose();
+        }
+    }
+
+    private static World vfxWorld(RenderParticleSyncSystem particles, VfxRenderState source,
+                                  FrameRenderQueue queue) {
+        return new World(new WorldConfigurationBuilder().register(new SceneLoadingInvocationStrategy())
+                .with(particles, new RenderExtractFrameQueueSystem(null, null, source,
+                        null, queue, null, 0, 0, 0)).build());
+    }
+
+    private static float[] uvStorage(Object owner, String name) throws Exception {
+        return field(field(owner, name), "data");
+    }
+
+    private static float[] colorStorage(Object owner, String name) throws Exception {
+        return field(field(owner, name), "extra");
+    }
+
+    private static void writeVfx(VfxRenderState source, float[] vertices, boolean gradient) {
+        for (int i = 0; i < 4; i++) {
+            vertices[5 * i + 2] = gradient && i == 3 ? .75f : .25f;
+            vertices[5 * i + 3] = .125f * (i + 1);
+            vertices[5 * i + 4] = .125f * (4 - i);
+        }
+        source.addParticleQuad(7, 0, 1, 0, 0, 0, 0, 0,
+                0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 1, 1, 0, (byte) 0, 5,
+                vertices, null, -1, 1f, VfxAdmission.Priority.EXPLICIT);
+    }
+
+    private static void extractVfx(VfxRenderState source, FrameRenderQueue queue) {
+        queue.snapshotVfxUvs(source);
+        queue.addVfxRange(source, 0, source.activeCount, 0, 0);
     }
 
     private static void writeEffect(FileHandle file) throws Exception {

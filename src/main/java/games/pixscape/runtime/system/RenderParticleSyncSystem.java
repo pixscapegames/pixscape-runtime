@@ -24,6 +24,7 @@ import games.pixscape.runtime.profiling.SystemProfiler;
 import games.pixscape.runtime.profiling.SystemProfilers;
 import games.pixscape.runtime.render.BlendMode;
 import games.pixscape.runtime.render.RenderRepeatFlags;
+import games.pixscape.runtime.render.VfxFrameCapacity;
 import games.pixscape.runtime.render.VfxRenderState;
 import games.pixscape.runtime.service.AtlasRuntimeService;
 import games.pixscape.runtime.service.PhysicsService;
@@ -94,24 +95,35 @@ public final class RenderParticleSyncSystem extends BaseSystem implements Profil
 
     public void prepareRuntimeAvailability(String defaultAtlasTag, Array<String> declaredEffectPaths,
                                            ObjectIntMap<String> reserves) {
-        prepareAuthoredParticles(reserves);
-        if (declaredEffectPaths == null) return;
-        for (int i = 0; i < declaredEffectPaths.size; i++) {
-            String path = ParticleEffectPath.normalize(declaredEffectPaths.get(i));
-            particleAvailability.prepare(defaultAtlasTag, path, reserves.get(path, 1));
+        boolean prepared = prepareAuthoredParticles(reserves);
+        if (declaredEffectPaths != null) {
+            for (int i = 0; i < declaredEffectPaths.size; i++) {
+                String path = ParticleEffectPath.normalize(declaredEffectPaths.get(i));
+                particleAvailability.prepare(defaultAtlasTag, path, reserves.get(path, 1));
+                prepared = true;
+            }
+        }
+        if (prepared) {
+            RenderExtractFrameQueueSystem extraction = world.getSystem(RenderExtractFrameQueueSystem.class);
+            VfxFrameCapacity.reserve(vfxState, extraction == null ? null : extraction.queueFor(vfxState));
         }
     }
 
-    private void prepareAuthoredParticles(ObjectIntMap<String> reserves) {
+    private boolean prepareAuthoredParticles(ObjectIntMap<String> reserves) {
+        boolean prepared = false;
         IntBag entities = subscription.getEntities();
         int[] data = entities.getData();
         for (int i = 0, n = entities.size(); i < n; i++) {
             ParticleEmitterComponent emitter = mEmitter.get(data[i]);
             if (emitter == null || emitter.effectPath == null
-                    || emitter.effectPath.length() == 0) continue;
+                    || emitter.effectPath.length() == 0) {
+                continue;
+            }
             String path = ParticleEffectPath.normalize(emitter.effectPath);
             particleAvailability.prepare(emitter.atlasTag, path, reserves.get(path, 1));
+            prepared = true;
         }
+        return prepared;
     }
 
     /** INTERNAL. Scene drawing uses the same prepared templates as ECS effects. */

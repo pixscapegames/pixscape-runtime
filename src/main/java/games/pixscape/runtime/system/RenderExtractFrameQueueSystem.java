@@ -102,6 +102,10 @@ public final class RenderExtractFrameQueueSystem extends BaseSystem implements P
         this.stats = stats;
     }
 
+    FrameRenderQueue queueFor(VfxRenderState source) {
+        return source == vfxState ? frameQueue : null;
+    }
+
     @Override
     protected void processSystem() {
         if (profiler.enabled()) {

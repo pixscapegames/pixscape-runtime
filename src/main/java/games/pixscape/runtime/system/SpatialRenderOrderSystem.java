@@ -220,15 +220,7 @@ public final class SpatialRenderOrderSystem extends BaseSystem implements Profil
         }
 
         buildTiledDrawIndexMap();
-        if (preparedMaps.length < faceMapCount) {
-            int capacity = Math.max(faceMapCount, Math.max(8, preparedMaps.length * 2));
-            preparedMaps = new SpatialLayerFaceRuntime[capacity];
-            preparedMapData = new TiledLayerData[capacity];
-            preparedMapLayers = new int[capacity];
-            preparedMapOffsetX = new float[capacity];
-            preparedMapOffsetY = new float[capacity];
-            preparedSearch = new SpatialSharedAnchorIndex.Context[capacity];
-        }
+        ensurePreparedMapCapacity(faceMapCount);
         int preparedCount = 0;
         for (int mapIndex = 0; mapIndex < faceMapCount; mapIndex++) {
             int owner = faceMapEntities[mapIndex];
@@ -386,6 +378,30 @@ public final class SpatialRenderOrderSystem extends BaseSystem implements Profil
         }
         if (removedSource) {
             releasePreparedMaps();
+        }
+    }
+
+    void prepareRuntimeAvailability(int draws, int anchors) {
+        SpatialFrameCapacity.reserve(actorCollector, snapshotBuilder, orderingKernel,
+                ecsState, mSpatialRepresentation, draws, anchors);
+        int maps = tiledMapsSub.getEntities().size();
+        if (maps > 0) {
+            ensureFaceMapCapacity(maps);
+            ensurePreparedMapCapacity(maps);
+            ensureTiledRefToDrawIndexCapacity(tiledState == null ? 0 : tiledState.getCapacity());
+            ensureMappedTiledRefCapacity(draws);
+        }
+    }
+
+    private void ensurePreparedMapCapacity(int required) {
+        if (preparedMaps.length < required) {
+            int capacity = Math.max(required, Math.max(8, preparedMaps.length * 2));
+            preparedMaps = new SpatialLayerFaceRuntime[capacity];
+            preparedMapData = new TiledLayerData[capacity];
+            preparedMapLayers = new int[capacity];
+            preparedMapOffsetX = new float[capacity];
+            preparedMapOffsetY = new float[capacity];
+            preparedSearch = new SpatialSharedAnchorIndex.Context[capacity];
         }
     }
 

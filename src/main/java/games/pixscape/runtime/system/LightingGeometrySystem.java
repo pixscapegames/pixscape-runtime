@@ -164,72 +164,25 @@ public final class LightingGeometrySystem extends BaseSystem {
         frame.casters.truncate(frame.staticCasterCount);
         for (int slot = 0; slot < dynamic.activeCount; slot++) {
             int e = dynamic.renderSlotToEntityId[slot];
-            if (e < 0 || dynamic.light[slot] != 0) continue;
+            if (e < 0) continue;
+            if (dynamic.light[slot] != 0) {
+                lightFor(e);
+                continue;
+            }
             SurfaceLightingComponent a = surfaces.getSafe(e, null);
             games.pixscape.runtime.component.spatial.SpatialRepresentationComponent h = heights.getSafe(e, null);
             if (h != null && h.rectangles != null) {
                 h.rectangles.validate();
             }
-            prepareSurface(e, a, spatialOwner(e)).normalMap = null;
+            LightingSurface surface = prepareSurface(e, a, spatialOwner(e));
+            surface.normalMap = null;
+            if (surface.shadowCaster) spriteCaster(e);
         }
+        frame.lights.ensureCapacity(lights.size);
+        prepareStaticCasters();
     }
 
-    private int spatialOwner(int e) {
-        return composition == null ? (footprints.has(e) ? e : -1) : composition.spatialOwner(e);
-    }
-
-    /** Shared cold preparation and frame publication. Only a change of mesh requires new storage. */
-    private LightingSurface prepareSurface(int e, SurfaceLightingComponent authored, int owner) {
-        String rejection = authored == null ? null : authored.incompatibility(owner);
-        if (rejection != null) {
-            PixscapeIdentityComponent identity = world.getMapper(PixscapeIdentityComponent.class).getSafe(e, null);
-            throw new LightingAdmissionException("Lighting entity " + e
-                    + (identity == null ? "" : " (stableId " + identity.stableId + ")") + ": " + rejection);
-        }
-        LocalSurfaceDescription description = authored == null ? null : authored.description;
-        LightingSurface surface = frame.entities.get(e);
-        if (surface == null || description != localDescriptions.get(e)) {
-            if (description == null) {
-                surface = new LightingSurface(new float[48]);
-                localDescriptions.remove(e);
-            } else {
-                surface = LocalSurfaceCompiler.compile(description, 0, 0, 0);
-                if (surface.receiverVertices != null) {
-                    surface.localReceiverVertices = surface.receiverVertices;
-                    surface.receiverVertices = LocalSurfaceDescription.copy(surface.localReceiverVertices);
-                }
-                localDescriptions.put(e, description);
-            }
-            frame.entities.put(e, surface);
-        }
-        surface.actor = true;
-        surface.imageQuad = description == null;
-        surface.groundReceiver = authored != null && authored.surface == SurfaceLightingComponent.Surface.GROUND;
-        if (surface.imageQuad) {
-            surface.twoSided = !surface.groundReceiver;
-            surface.approximate = !surface.groundReceiver;
-            surface.forwardTopology = ForwardTopology.NATIVE;
-        }
-        surface.receiveLight = (authored == null || authored.receiveLight) && (description == null || description.receiveLight);
-        surface.shadowCaster = authored != null && authored.shadowCaster && (description == null || description.shadowCaster);
-        surface.selfShadowExclusionId = shadowExclusionIdentities.idForActor(e);
-        surface.shadowGroupId = surface.selfShadowExclusionId;
-        surface.shadowVertices = null;
-        surface.shadowVertexCount = 0;
-        if (owner < 0) {
-            surface.actorShadowRectangle = null;
-        } else if (surface.actorShadowRectangle == null) {
-            surface.actorShadowRectangle = new ActorShadowRectangleCaster();
-        }
-        return surface;
-    }
-
-    @Override
-    protected void processSystem() {
-        if (!queue.lightingEnabled) return;
-        frame = queue.lighting;
-        long started = System.nanoTime();
-        frame.lights.clear();
+    private void prepareStaticCasters() {
         frame.tiles = tiled.lightingSurfaces;
         if (staticRevision != tiled.lightingRevision) {
             frame.casters.clear();
@@ -288,10 +241,107 @@ public final class LightingGeometrySystem extends BaseSystem {
             frame.staticCasterCount = frame.casters.size;
             for (com.badlogic.gdx.utils.IntMap.Entries<LightingFrame.Caster> entries = staticCasters.entries(); entries.hasNext(); )
                 if (entries.next().key >= serial) entries.remove();
+            reserveVaryingCasters(sync);
             frame.staticCasterRevision = tiled.lightingRevision;
             frame.casterIndex.rebuild(frame, frame.staticCasterCount);
             staticRevision = tiled.lightingRevision;
         } else frame.casters.truncate(frame.staticCasterCount);
+    }
+
+    // Exercise every distinct silhouette against the same suffix slot range. Only the
+    // maximum number of simultaneous contributions per cell needs to be retained.
+    private void reserveVaryingCasters(RenderTiledSyncSystem sync) {
+        int serial = 0;
+        for (int i = 0; i < varyingTiles.size; i++) {
+            int ref = varyingTiles.get(i);
+            LightingSurface[] variants = sync.casterVariants(ref);
+            if (variants == null) continue;
+            int end = serial;
+            for (LightingSurface variant : variants) {
+                if (variant == null || !variant.shadowCaster) continue;
+                end = Math.max(end, appendVaryingCaster(ref, variant, serial));
+                frame.casters.truncate(frame.staticCasterCount);
+            }
+            serial = end;
+        }
+        frame.casters.ensureCapacity(serial + spriteCasters.size);
+    }
+
+    private LightingFrame.Caster spriteCaster(int e) {
+        LightingFrame.Caster c = spriteCasters.get(e);
+        if (c == null) {
+            c = new LightingFrame.Caster();
+            spriteCasters.put(e, c);
+        }
+        return c;
+    }
+
+    private LightingFrame.Light lightFor(int e) {
+        LightingFrame.Light light = lights.get(e);
+        if (light == null) {
+            light = new LightingFrame.Light();
+            lights.put(e, light);
+        }
+        return light;
+    }
+
+    private int spatialOwner(int e) {
+        return composition == null ? (footprints.has(e) ? e : -1) : composition.spatialOwner(e);
+    }
+
+    /** Shared cold preparation and frame publication. Only a change of mesh requires new storage. */
+    private LightingSurface prepareSurface(int e, SurfaceLightingComponent authored, int owner) {
+        String rejection = authored == null ? null : authored.incompatibility(owner);
+        if (rejection != null) {
+            PixscapeIdentityComponent identity = world.getMapper(PixscapeIdentityComponent.class).getSafe(e, null);
+            throw new LightingAdmissionException("Lighting entity " + e
+                    + (identity == null ? "" : " (stableId " + identity.stableId + ")") + ": " + rejection);
+        }
+        LocalSurfaceDescription description = authored == null ? null : authored.description;
+        LightingSurface surface = frame.entities.get(e);
+        if (surface == null || description != localDescriptions.get(e)) {
+            if (description == null) {
+                surface = new LightingSurface(new float[48]);
+                localDescriptions.remove(e);
+            } else {
+                surface = LocalSurfaceCompiler.compile(description, 0, 0, 0);
+                if (surface.receiverVertices != null) {
+                    surface.localReceiverVertices = surface.receiverVertices;
+                    surface.receiverVertices = LocalSurfaceDescription.copy(surface.localReceiverVertices);
+                }
+                localDescriptions.put(e, description);
+            }
+            frame.entities.put(e, surface);
+        }
+        surface.actor = true;
+        surface.imageQuad = description == null;
+        surface.groundReceiver = authored != null && authored.surface == SurfaceLightingComponent.Surface.GROUND;
+        if (surface.imageQuad) {
+            surface.twoSided = !surface.groundReceiver;
+            surface.approximate = !surface.groundReceiver;
+            surface.forwardTopology = ForwardTopology.NATIVE;
+        }
+        surface.receiveLight = (authored == null || authored.receiveLight) && (description == null || description.receiveLight);
+        surface.shadowCaster = authored != null && authored.shadowCaster && (description == null || description.shadowCaster);
+        surface.selfShadowExclusionId = shadowExclusionIdentities.idForActor(e);
+        surface.shadowGroupId = surface.selfShadowExclusionId;
+        surface.shadowVertices = null;
+        surface.shadowVertexCount = 0;
+        if (owner < 0) {
+            surface.actorShadowRectangle = null;
+        } else if (surface.actorShadowRectangle == null) {
+            surface.actorShadowRectangle = new ActorShadowRectangleCaster();
+        }
+        return surface;
+    }
+
+    @Override
+    protected void processSystem() {
+        if (!queue.lightingEnabled) return;
+        frame = queue.lighting;
+        long started = System.nanoTime();
+        frame.lights.clear();
+        prepareStaticCasters();
         // A frame-dependent silhouette uses the dynamic suffix and exact current bounds.
         // Never rebuild the static wall graph or index on animation transitions.
         int nextCaster = 0;
@@ -299,12 +349,7 @@ public final class LightingGeometrySystem extends BaseSystem {
             int ref = varyingTiles.get(i);
             LightingSurface surface = tiled.lightingSurfaces.get(ref);
             if (surface.shadowCaster) {
-                int first = frame.casters.size;
-                nextCaster = appendTileCasters(ref, surface, animatedCasters, nextCaster);
-                shadowGroups.apply(surface);
-                for (int j = first; j < frame.casters.size; j++) {
-                    shadowGroups.apply(frame.casters.get(j).surface);
-                }
+                nextCaster = appendVaryingCaster(ref, surface, nextCaster);
             }
         }
         // Both static and animated silhouettes sample the current image.
@@ -365,11 +410,7 @@ public final class LightingGeometrySystem extends BaseSystem {
                 surface.normalMap = surface.normalMap.forFrame(actorAnimations.get(e).frame);
             }
             if (surface.shadowCaster) {
-                LightingFrame.Caster c = spriteCasters.get(e);
-                if (c == null) {
-                    c = new LightingFrame.Caster();
-                    spriteCasters.put(e, c);
-                }
+                LightingFrame.Caster c = spriteCaster(e);
                 c.surface = surface;
                 c.texture = dynamic.textureHandle[slot];
                 c.u1 = dynamic.u1[slot];
@@ -382,6 +423,16 @@ public final class LightingGeometrySystem extends BaseSystem {
         }
         if (shadowPreparation != null) shadowPreparation.prepare(frame);
         frame.preparationCpuNs = System.nanoTime() - started;
+    }
+
+    private int appendVaryingCaster(int ref, LightingSurface surface, int serial) {
+        int first = frame.casters.size;
+        int next = appendTileCasters(ref, surface, animatedCasters, serial);
+        shadowGroups.apply(surface);
+        for (int j = first; j < frame.casters.size; j++) {
+            shadowGroups.apply(frame.casters.get(j).surface);
+        }
+        return next;
     }
 
     private int appendTileCasters(int ref, LightingSurface surface, IntMap<LightingFrame.Caster> storage, int serial) {
@@ -491,11 +542,7 @@ public final class LightingGeometrySystem extends BaseSystem {
         if (!ActiveLights.isActive(true, p != null, p != null && p.enabled, c != null, c != null && c.enabled)) return;
         if (games.pixscape.runtime.service.ShaderRegistry.getOrigin(dynamic.shader[slot]) != games.pixscape.runtime.render.ShaderOrigin.CORE)
             throw new IllegalArgumentException("2.5D lighting requires a standard point/cone source; custom light shader at entity " + e);
-        LightingFrame.Light l = lights.get(e);
-        if (l == null) {
-            l = new LightingFrame.Light();
-            lights.put(e, l);
-        }
+        LightingFrame.Light l = lightFor(e);
         float sx = (dynamic.x1[slot] + dynamic.x3[slot]) * .5f, sy = (dynamic.y1[slot] + dynamic.y3[slot]) * .5f;
         l.x = LightingCoordinates.worldX(sx, sy, 0);
         l.y = LightingCoordinates.worldY(sx, sy, 0);

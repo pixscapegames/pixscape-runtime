@@ -49,6 +49,18 @@ public class RenderSpriteDirtyUnionTest {
     }
 
     @Test
+    public void dirtyRemovalCannotResurrectReleasedSlot() {
+        int id = sprite();
+        world.process();
+        Assert.assertEquals(1, state.activeCount);
+        dirty.material(id);
+        world.edit(id).remove(VisibilityComponent.class);
+        world.process();
+        Assert.assertEquals(DynamicEntityRenderState.NO_SLOT, state.renderSlotForEntity(id));
+        Assert.assertEquals(0, state.activeCount);
+    }
+
+    @Test
     public void noDirtySkipsWorkAndSingleCategoriesRemainAvailableToConsumers() {
         int e = sprite();
         world.process();

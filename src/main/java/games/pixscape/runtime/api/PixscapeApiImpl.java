@@ -1354,9 +1354,7 @@ public final class PixscapeApiImpl implements PixscapeAPI {
             return t != null ? out.set(t.x, t.y) : out.set(0f, 0f);
         }
 
-        private final com.badlogic.gdx.math.Affine2 coordinateFrame = new com.badlogic.gdx.math.Affine2();
-
-        private void readCoordinateFrame() {
+        private Vector2 convert(float x, float y, Vector2 out, boolean inverse, boolean vector) {
             World world = handle.world();
             TransformComponent transform = t(false);
             if (world == null || transform == null) {
@@ -1366,21 +1364,47 @@ public final class PixscapeApiImpl implements PixscapeAPI {
             games.pixscape.runtime.hierarchy.WorldTransformState poses = hierarchy == null
                     ? null : hierarchy.worldTransforms();
             int id = handle.entityId;
+            float m00, m01, m02, m10, m11, m12;
             if (poses != null && poses.isResolved(id)) {
-                coordinateFrame.m00 = poses.m00[id];
-                coordinateFrame.m01 = poses.m01[id];
-                coordinateFrame.m02 = poses.m02[id];
-                coordinateFrame.m10 = poses.m10[id];
-                coordinateFrame.m11 = poses.m11[id];
-                coordinateFrame.m12 = poses.m12[id];
+                m00 = poses.m00[id];
+                m01 = poses.m01[id];
+                m02 = poses.m02[id];
+                m10 = poses.m10[id];
+                m11 = poses.m11[id];
+                m12 = poses.m12[id];
             } else {
                 if (world.getMapper(GameObjectMemberComponent.class).has(id)
                         || world.getMapper(PhysicsRuntimeBodyComponent.class).has(id)) {
                     throw new IllegalStateException("Entity pose has not been resolved yet.");
                 }
-                games.pixscape.runtime.hierarchy.GameObjectTransformMath.toMemberFrame(transform,
-                        world.getMapper(GameObjectComponent.class).has(id), coordinateFrame);
+                // Match GameObjectTransformMath.toMemberFrame before the first published pose.
+                boolean gameObject = world.getMapper(GameObjectComponent.class).has(id);
+                float cos = (float) Math.cos(transform.rotationRad);
+                float sin = (float) Math.sin(transform.rotationRad);
+                m00 = cos * transform.scaleX;
+                m01 = -sin * transform.scaleY;
+                m10 = sin * transform.scaleX;
+                m11 = cos * transform.scaleY;
+                m02 = transform.x;
+                m12 = transform.y;
+                if (gameObject) {
+                    m02 = transform.x + transform.originX - m00 * transform.originX - m01 * transform.originY;
+                    m12 = transform.y + transform.originY - m10 * transform.originX - m11 * transform.originY;
+                }
             }
+
+            if (!inverse) {
+                float tx = m00 * x + m01 * y;
+                float ty = m10 * x + m11 * y;
+                return vector ? out.set(tx, ty) : out.set(tx + m02, ty + m12);
+            }
+            float determinant = m00 * m11 - m01 * m10;
+            if (!Float.isFinite(determinant) || Math.abs(determinant) <= 0.000001f) {
+                throw new IllegalStateException("Entity frame is not invertible.");
+            }
+            float dx = vector ? x : x - m02;
+            float dy = vector ? y : y - m12;
+            return out.set((m11 * dx - m01 * dy) / determinant, (m00 * dy - m10 * dx) / determinant);
         }
 
         @Override
@@ -1389,9 +1413,7 @@ public final class PixscapeApiImpl implements PixscapeAPI {
                 throw new IllegalArgumentException("out must not be null");
             }
             requireFinite("Local point", x, y);
-            readCoordinateFrame();
-            return out.set(coordinateFrame.m00 * x + coordinateFrame.m01 * y + coordinateFrame.m02,
-                    coordinateFrame.m10 * x + coordinateFrame.m11 * y + coordinateFrame.m12);
+            return convert(x, y, out, false, false);
         }
 
         @Override
@@ -1400,19 +1422,7 @@ public final class PixscapeApiImpl implements PixscapeAPI {
                 throw new IllegalArgumentException("out must not be null");
             }
             requireFinite("World point", x, y);
-            readCoordinateFrame();
-            float determinant = requireInvertibleFrame();
-            float dx = x - coordinateFrame.m02, dy = y - coordinateFrame.m12;
-            return out.set((coordinateFrame.m11 * dx - coordinateFrame.m01 * dy) / determinant,
-                    (coordinateFrame.m00 * dy - coordinateFrame.m10 * dx) / determinant);
-        }
-
-        private float requireInvertibleFrame() {
-            float determinant = coordinateFrame.m00 * coordinateFrame.m11 - coordinateFrame.m01 * coordinateFrame.m10;
-            if (!Float.isFinite(determinant) || Math.abs(determinant) <= 0.000001f) {
-                throw new IllegalStateException("Entity frame is not invertible.");
-            }
-            return determinant;
+            return convert(x, y, out, true, false);
         }
 
         @Override
@@ -1421,9 +1431,7 @@ public final class PixscapeApiImpl implements PixscapeAPI {
                 throw new IllegalArgumentException("out must not be null");
             }
             requireFinite("Local vector", x, y);
-            readCoordinateFrame();
-            return out.set(coordinateFrame.m00 * x + coordinateFrame.m01 * y,
-                    coordinateFrame.m10 * x + coordinateFrame.m11 * y);
+            return convert(x, y, out, false, true);
         }
 
         @Override
@@ -1432,10 +1440,7 @@ public final class PixscapeApiImpl implements PixscapeAPI {
                 throw new IllegalArgumentException("out must not be null");
             }
             requireFinite("World vector", x, y);
-            readCoordinateFrame();
-            float determinant = requireInvertibleFrame();
-            return out.set((coordinateFrame.m11 * x - coordinateFrame.m01 * y) / determinant,
-                    (coordinateFrame.m00 * y - coordinateFrame.m10 * x) / determinant);
+            return convert(x, y, out, true, true);
         }
 
         @Override
@@ -3604,13 +3609,17 @@ public final class PixscapeApiImpl implements PixscapeAPI {
         }
 
         SpriteRef spawn(AtlasAssetBinding binding, float x, float y) {
+            return new SpriteRefImpl(spawnEntity(binding, x, y));
+        }
+
+        EntityRef spawnEntity(AtlasAssetBinding binding, float x, float y) {
             int entityId = createSpriteEntity(
                     engine,
                     binding,
                     currentAtlasTag(engine),
                     x,
                     y);
-            return new SpriteRefImpl(entities.ofEntityId(entityId));
+            return entities.ofEntityId(entityId);
         }
     }
 
@@ -3739,9 +3748,9 @@ public final class PixscapeApiImpl implements PixscapeAPI {
                         "Unknown Animation asset id: " + assetId + ".");
             }
             AtlasAssetBinding binding = assets.requireById(def.assetId());
-            SpriteRef sprite = sprites.spawn(binding, x, y);
-            configureAnimationFromDef(engine, sprite.entityId(), def, binding);
-            return new AnimationRefImpl(sprite.entity());
+            EntityRef entity = sprites.spawnEntity(binding, x, y);
+            configureAnimationFromDef(engine, entity.entityId(), def, binding);
+            return new AnimationRefImpl(entity);
         }
 
         @Override
@@ -3757,9 +3766,9 @@ public final class PixscapeApiImpl implements PixscapeAPI {
                         "Animation '" + name + "' is not available in current scene atlas. Add it to Runtime Availability before export."
                 );
             }
-            SpriteRef sprite = sprites.spawn(binding, x, y);
-            configureAnimationFromDef(engine, sprite.entityId(), def, binding);
-            return new AnimationRefImpl(sprite.entity());
+            EntityRef entity = sprites.spawnEntity(binding, x, y);
+            configureAnimationFromDef(engine, entity.entityId(), def, binding);
+            return new AnimationRefImpl(entity);
         }
 
         @Override

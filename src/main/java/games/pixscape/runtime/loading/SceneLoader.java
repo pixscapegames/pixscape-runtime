@@ -59,9 +59,15 @@ public final class SceneLoader {
         SceneMetaRuntime.validateSceneSchemaVersion(
                 sceneMeta != null ? sceneMeta.sceneSchemaVersion : -1,
                 sceneMeta != null ? sceneMeta.name : inFile.path());
-        checked = checkLightingFields(serialized, inFile.path());
+        JsonValue root = new JsonReader().parse(serialized);
+        checked = checkLightingFields(root, inFile.path());
+        JsonValue entities = root.get("entities");
+        int entityCount = entities == null ? 0 : entities.size;
         candidateMeta = new SceneMetaRuntime(sceneMeta);
         document = checked ? validateSerializedScene(serialized, candidateMeta, inFile) : serialized;
+        if (sceneMeta != null) {
+            sceneMeta.loadedEntityCount = entityCount;
+        }
     }
 
     public SaveFileFormat loadInto(World world, boolean clearContentFirst) {
@@ -451,11 +457,11 @@ public final class SceneLoader {
      * Cold load/export check: feature-era independent planes require explicit conversion.
      */
     public static void validateMapLightingConvention(String serialized, String source) {
-        checkLightingFields(serialized, source);
+        checkLightingFields(new JsonReader().parse(serialized), source);
     }
 
-    private static boolean checkLightingFields(String serialized, String source) {
-        JsonValue root = new JsonReader().parse(serialized), identifiers = root.get("componentIdentifiers");
+    private static boolean checkLightingFields(JsonValue root, String source) {
+        JsonValue identifiers = root.get("componentIdentifiers");
         JsonValue name = identifiers != null ? identifiers.get(TiledLayerComponent.class.getName()) : null;
         String mapName = name != null ? name.asString() : "TiledLayerComponent";
         JsonValue alias = identifiers == null ? null : identifiers.get(SurfaceLightingComponent.class.getName());

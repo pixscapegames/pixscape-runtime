@@ -573,7 +573,25 @@ after a successful visibility check. Mutable direct slots are checked at list
 build. Update local order fields consistently when editing a slot. Keep slot
 IDs only within the producer frame and reacquire array references after growth.
 
-16,384 is the initial VFX reserve. Storage grows on demand. A configured
+The default initial world VFX reserve is 16,384 quads. With no prepared effects
+the extra color storage and queue snapshots remain lazy by default.
+`PixscapeEngine.setVfxReserve(int initialQuads)` is a chainable, per-engine setting
+for subsequent scene loads. It accepts 1 through 2^27 inclusive, without rounding.
+Allow enough heap for the requested arrays. Invalid values throw
+`IllegalArgumentException` and leave the previous setting intact. The setting persists
+until replaced. Both `loadScene` and `beginLoadScene` capture it at entry. Later changes
+leave that load and the current world untouched, including the project-only world.
+
+Count quads stored simultaneously by world producers, including direct slots rejected
+later. An explicit call prepares the source columns, admission positions and independent
+UV and color snapshots before READY even for a scene without declared effects. Up to
+that capacity the first uniform draw and a later gradient need no new VFX arrays.
+Exceeding it can allocate larger arrays and copy live commands. Growth retains their
+indices. Reacquire borrowed arrays after growth. This guarantee covers VFX storage
+only. The general frame queue, screen drawing pass, effect pools and GPU budgets have
+independent capacities. The setting does not change order, priorities or rejection rules.
+
+A configured
 budget counts only eligible commands, in proposal order. An admitted automatic
 rank outside the encoding fails before frame extraction. Discard the failed
 workspace and start a fresh frame. Never submit an incomplete composition.
