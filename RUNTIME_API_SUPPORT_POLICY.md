@@ -415,7 +415,7 @@ one effect per declared type, including its particle storage. Configure a differ
 before loading the scene:
 
 ```java
-engine.setParticleReserve("Flame", 8); // zero is allowed; applies to subsequent scene loads
+engine.prepareParticlePool("Flame", 8); // zero is allowed; applies to subsequent scene loads
 SceneLoadHandle loading = engine.beginLoadScene("demo");
 // Advance loading until READY, then use the existing APIs normally:
 GameObjectInstance enemy = engine.api().gameObjects().spawn("enemy", 100f, 200f);

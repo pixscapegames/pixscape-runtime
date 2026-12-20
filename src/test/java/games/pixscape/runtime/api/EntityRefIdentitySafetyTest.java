@@ -494,4 +494,295 @@ public class EntityRefIdentitySafetyTest {
         if (type == char.class) return (char) 0;
         return null;
     }
+
+    private ParticleSource smokeSource(PixscapeEngine engine) throws Exception {
+        engine.initEmptyRuntime();
+        World world = engine.getWorld();
+        prepareParticlePool(world.getSystem(RenderParticleSyncSystem.class), "main", "smoke.p");
+        world.getMapper(games.pixscape.runtime.component.LayerComponent.class).create(world.create()).layerIndex = 42;
+        world.process();
+        return engine.api().particles().createSource("smoke").layer(42).order(3)
+                .size(1.4f).ignoreAmbientLighting(true).loop(true);
+    }
+
+    @Test
+    public void emissionTokensCannotCrossSourcesEnginesOrWorlds() throws Exception {
+        PixscapeEngine engine = new PixscapeEngine();
+        PixscapeEngine other = new PixscapeEngine();
+        disableRendering(engine);
+        disableRendering(other);
+        try {
+            ParticleSource source = smokeSource(engine);
+            ParticleSource sibling = engine.api().particles().createSource("smoke").layer(42).loop(true);
+            ParticleSource remote = smokeSource(other);
+            long a = source.play(1, 2);
+            long b = sibling.play(3, 4);
+            long c = remote.play(5, 6);
+            Assert.assertNotEquals(a, b);
+            Assert.assertNotEquals(a, c);
+            for (ParticleSource wrong : new ParticleSource[]{sibling, remote}) {
+                Assert.assertFalse(wrong.isActive(a));
+                Assert.assertEquals(-1, wrong.entityId(a));
+                wrong.setPosition(a, 99, 99);
+                wrong.complete(a);
+                wrong.remove(a);
+            }
+            EntityRef first = engine.api().entities().requireEntityId(source.entityId(a));
+            Assert.assertEquals(1, first.transform().x(), 0);
+            Assert.assertEquals(42, first.renderOrder().layerIndex());
+            Assert.assertEquals(3, first.renderOrder().zIndex());
+            Assert.assertTrue(first.particles().isIgnoringAmbientLighting());
+            Assert.assertTrue(first.particles().isLooping());
+            Assert.assertEquals(1.4f, engine.getWorld().getMapper(
+                    games.pixscape.runtime.component.ParticleOverridesComponent.class).get(first.entityId()).sizeMul, 0);
+            ParticleSource next = smokeSource(engine);
+            long current = next.play(8, 9);
+            source.remove(current);
+            Assert.assertEquals(-1, source.entityId(a));
+            Assert.assertEquals(-1, next.entityId(a));
+            Assert.assertTrue(next.entityId(current) >= 0);
+            Assert.assertThrows(IllegalStateException.class, () -> source.play(0, 0));
+            Assert.assertTrue(remote.entityId(c) >= 0);
+            engine.dispose();
+            Assert.assertFalse(next.isActive(current));
+            Assert.assertEquals(-1, next.entityId(current));
+        } finally {
+            engine.dispose();
+            other.dispose();
+        }
+    }
+
+    @Test
+    public void classicFacadesAndControlsCannotMutateRecycledEntities() throws Exception {
+        PixscapeEngine engine = new PixscapeEngine();
+        disableRendering(engine);
+        try {
+            ParticleSource source = smokeSource(engine);
+            World world = engine.getWorld();
+            ParticleRef classic = engine.api().particles().spawn("smoke", 0, 0);
+            TransformFacade position = classic.transform();
+            ParticleFacade particles = classic.particles();
+            RenderOrderFacade order = classic.entity().renderOrder();
+            world.process();
+            classic.remove();
+            world.process();
+            long token = source.play(8, 9);
+            int id = source.entityId(token);
+            Assert.assertEquals(classic.entityId(), id);
+            position.setX(500);
+            particles.pause().complete();
+            order.zIndex(99);
+            classic.remove();
+            world.process();
+            EntityRef ref = engine.api().entities().requireEntityId(id);
+            Assert.assertEquals(8, ref.transform().x(), 0);
+            Assert.assertEquals(3, ref.renderOrder().zIndex());
+            Assert.assertTrue(ref.particles().isLooping());
+            source.setPosition(token, 7, 8);
+            Assert.assertEquals(7, ref.transform().x(), 0);
+            world.delete(id);
+            world.process();
+            ParticleRef replacement = engine.api().particles().spawn("smoke", 2, 1);
+            Assert.assertEquals(id, replacement.entityId());
+            source.setPosition(token, 1, 9);
+            source.complete(token);
+            source.remove(token);
+            world.process();
+            Assert.assertTrue(replacement.entity().exists());
+            Assert.assertEquals(2, replacement.transform().x(), 0);
+            Assert.assertTrue(replacement.particles().isLooping());
+            Assert.assertEquals(-1, source.entityId(token));
+        } finally {
+            engine.dispose();
+        }
+    }
+
+    @Test
+    public void emissionFailureAndEarlyDeletionReturnEachBorrowExactlyOnce() throws Exception {
+        PixscapeEngine engine = new PixscapeEngine();
+        disableRendering(engine);
+        try {
+            ParticleSource source = smokeSource(engine);
+            World world = engine.getWorld();
+            var system = world.getSystem(RenderParticleSyncSystem.class);
+            class CountingPool extends games.pixscape.runtime.particle.ParticleEffectPool {
+                int returns;
+
+                CountingPool() {
+                    super(new games.pixscape.runtime.particle.ParticleEffect(), 0, 4);
+                }
+
+                @Override
+                public void free(PooledEffect effect) {
+                    returns++;
+                    super.free(effect);
+                }
+            }
+            CountingPool pool = new CountingPool();
+            games.pixscape.runtime.system.ParticlePoolFixture.put(system, "main", "smoke.p", pool);
+            ParticleSource.Initializer check = Assert::assertNotNull;
+            long a = source.play(0, 0, check);
+            long b = source.play(2, 2, check);
+            Assert.assertNotEquals(source.entityId(a), source.entityId(b));
+            Assert.assertThrows(IllegalArgumentException.class, () -> source.oneshot(0, 0, effect -> {
+                throw new IllegalArgumentException("Invalid test configuration");
+            }));
+            source.remove(b);
+            source.remove(b);
+            world.process();
+            Assert.assertEquals(2, pool.getFree());
+            Assert.assertEquals(-1, source.entityId(b));
+            Assert.assertTrue(source.entityId(a) >= 0);
+            source.complete(a);
+            Assert.assertTrue(source.isActive(a));
+            world.process();
+            world.process();
+            Assert.assertEquals(-1, source.entityId(a));
+            Assert.assertEquals(3, pool.getFree());
+            long last = source.oneshot(0, 0, check);
+            Assert.assertEquals(2, pool.getFree());
+            engine.dispose();
+            engine.dispose();
+            Assert.assertEquals(-1, source.entityId(last));
+            Assert.assertEquals(4, pool.returns);
+            Assert.assertEquals(0, pool.getFree());
+        } finally {
+            engine.dispose();
+        }
+    }
+
+    private static Object privateField(Object owner, String name) throws Exception {
+        var field = owner.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(owner);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void preparedSourcesShareOneReserveAndReuseGrowth() throws Exception {
+        PixscapeEngine engine = new PixscapeEngine();
+        disableRendering(engine);
+        try {
+            Assert.assertSame(engine, engine.prepareParticlePool(" /smoke ", 2)
+                    .prepareParticlePool("smoke.p", 2));
+            Assert.assertThrows(IllegalArgumentException.class, () -> engine.prepareParticlePool("smoke", -1));
+            Assert.assertThrows(IllegalArgumentException.class, () -> engine.prepareParticlePool(" ", 2));
+            engine.initEmptyRuntime();
+            World world = engine.getWorld();
+            int layer = world.create();
+            world.getMapper(games.pixscape.runtime.component.LayerComponent.class).create(layer).layerIndex = 42;
+            world.getMapper(games.pixscape.runtime.component.LayerNameComponent.class).create(layer).name = "ground";
+            world.process();
+            var system = world.getSystem(RenderParticleSyncSystem.class);
+            var effects = new games.pixscape.runtime.particle.ParticleEffectPool(
+                    new games.pixscape.runtime.particle.ParticleEffect(), 0, 4);
+            games.pixscape.runtime.system.ParticlePoolFixture.put(system, "main", "smoke.p", effects);
+            var paths = com.badlogic.gdx.utils.Array.with("smoke.p", "/smoke");
+            var reserves = (com.badlogic.gdx.utils.ObjectIntMap<String>) privateField(engine, "particleReserves");
+            var api = (PixscapeApiImpl) engine.api();
+            for (int i = 0; i < 2; i++) {
+                system.prepareRuntimeAvailability("main", paths, reserves);
+                api.prepareParticleControls("main", paths, reserves);
+            }
+            Object scope = privateField(privateField(api, "entityReferences"), "emissions");
+            Assert.assertEquals(2, privateField(scope, "reserved"));
+            int before = world.getAspectSubscriptionManager().get(com.artemis.Aspect.all()).getEntities().size();
+            ParticleSource small = api.particles().createSource("/smoke").size(0.5f).layer("ground").loop(true);
+            ParticleSource large = api.particles().createSource("smoke.p").size(2).layer(42).loop(true);
+            var controls = (com.badlogic.gdx.utils.Pool<?>) privateField(small, "controls");
+            Assert.assertSame(controls, privateField(large, "controls"));
+            Assert.assertEquals(2, controls.getFree());
+            Assert.assertEquals(2, effects.getFree());
+            world.process();
+            Assert.assertEquals(before, world.getAspectSubscriptionManager().get(com.artemis.Aspect.all())
+                    .getEntities().size());
+            var sizes = world.getMapper(games.pixscape.runtime.component.ParticleOverridesComponent.class);
+            ParticleSource.Initializer init = Assert::assertNotNull;
+            for (ParticleSource source : new ParticleSource[]{small, large}) {
+                float expected = source == small ? 0.5f : 2f;
+                ParticleSource other = source == small ? large : small;
+                long a = source.play(1, 2, init);
+                long b = source.play(3, 4, init);
+                Assert.assertEquals(0, controls.getFree());
+                Assert.assertEquals(0, effects.getFree());
+                Assert.assertFalse(other.isActive(a));
+                other.remove(a);
+                Assert.assertEquals(expected, sizes.get(source.entityId(a)).sizeMul, 0);
+                Assert.assertEquals(expected, sizes.get(source.entityId(b)).sizeMul, 0);
+                source.remove(a);
+                source.remove(b);
+                world.process();
+                Assert.assertEquals(2, controls.getFree());
+                Assert.assertEquals(2, effects.getFree());
+            }
+            for (int i = 0; i < 2; i++) {
+                long first = small.play(0, 0, init);
+                long second = large.play(1, 1, init);
+                long extra = large.play(2, 2, init);
+                Assert.assertEquals(0, controls.getFree());
+                Assert.assertEquals(0, effects.getFree());
+                Assert.assertEquals(0.5f, sizes.get(small.entityId(first)).sizeMul, 0);
+                Assert.assertEquals(2f, sizes.get(large.entityId(extra)).sizeMul, 0);
+                small.remove(first);
+                large.remove(second);
+                large.remove(extra);
+                world.process();
+                Assert.assertEquals(3, controls.getFree());
+                Assert.assertEquals(3, effects.getFree());
+            }
+        } finally {
+            engine.dispose();
+        }
+    }
+
+    @Test
+    public void defaultSourceAndConfigurationOnlyAffectFuturePlayback() throws Exception {
+        PixscapeEngine engine = new PixscapeEngine();
+        disableRendering(engine);
+        try {
+            ParticleSource sibling = smokeSource(engine);
+            World world = engine.getWorld();
+            int layer = world.create();
+            world.getMapper(games.pixscape.runtime.component.LayerComponent.class).create(layer).layerIndex = 0;
+            world.process();
+            ParticlesAPI api = engine.api().particles();
+            Assert.assertThrows(IllegalArgumentException.class, () -> api.createSource(null));
+            Assert.assertThrows(IllegalStateException.class, () -> api.createSource("unknown"));
+            ParticleSource source = api.createSource("smoke");
+            Assert.assertSame(privateField(sibling, "controls"), privateField(source, "controls"));
+            Assert.assertEquals(1, ((com.badlogic.gdx.utils.Pool<?>) privateField(source, "controls")).getFree());
+            long token = source.play(3, 4);
+            var ref = engine.api().entities().requireEntityId(source.entityId(token));
+            Assert.assertSame(source, source.layer(42).size(2).order(5).ignoreAmbientLighting(true).loop(true));
+            Assert.assertEquals(0, ref.renderOrder().layerIndex());
+            Assert.assertEquals(0, ref.renderOrder().zIndex());
+            Assert.assertFalse(ref.particles().isLooping());
+            Assert.assertFalse(ref.particles().isIgnoringAmbientLighting());
+            Assert.assertFalse(world.getMapper(games.pixscape.runtime.component.ParticleOverridesComponent.class)
+                    .has(ref.entityId()));
+            Assert.assertThrows(IllegalArgumentException.class, () -> source.layer("missing"));
+            Assert.assertThrows(IllegalArgumentException.class, () -> source.layer(-1));
+            Assert.assertThrows(IllegalArgumentException.class, () -> source.order(Integer.MAX_VALUE));
+            Assert.assertThrows(IllegalArgumentException.class, () -> source.size(-1));
+            Assert.assertThrows(IllegalArgumentException.class, () -> source.size(Float.NaN));
+            Assert.assertThrows(IllegalArgumentException.class, () -> source.size(Float.POSITIVE_INFINITY));
+            Assert.assertThrows(IllegalArgumentException.class, () -> source.play(Float.NaN, 0));
+            Assert.assertThrows(IllegalArgumentException.class, () -> source.oneshot(1, Float.NEGATIVE_INFINITY));
+            long once = source.oneshot(1, 2);
+            long loop = source.play(2, 3);
+            var emitters = world.getMapper(ParticleEmitterComponent.class);
+            Assert.assertFalse(emitters.get(source.entityId(once)).looping);
+            Assert.assertTrue(emitters.get(source.entityId(loop)).looping);
+            Assert.assertTrue(emitters.get(source.entityId(loop)).ignoreAmbientLighting);
+            Assert.assertEquals(5, engine.api().entities().requireEntityId(source.entityId(loop)).renderOrder().zIndex());
+            Assert.assertEquals(3, engine.api().entities().requireEntityId(sibling.entityId(sibling.play(1, 0)))
+                    .renderOrder().zIndex());
+            source.layer(0);
+            world.delete(layer);
+            world.process();
+            Assert.assertThrows(IllegalArgumentException.class, () -> source.play(0, 0));
+        } finally {
+            engine.dispose();
+        }
+    }
 }

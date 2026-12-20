@@ -9,6 +9,17 @@ import games.pixscape.runtime.particle.ParticleEmitter.Particle;
  */
 public interface ParticlesAPI {
     /**
+     * Creates independent settings for an available effect in the current World.
+     * Sources of the same effect share its prepared capacity. No entity is created
+     * and no simulation is borrowed until playback. Use on the Runtime thread.
+     * Implementations without reusable sources may reject this optional operation.
+     * @throws IllegalStateException if the effect is unavailable
+     */
+    default ParticleSource createSource(String effectPath) {
+        throw new UnsupportedOperationException("Reusable particle sources are unavailable");
+    }
+
+    /**
      * Copy a prepared native scene template after READY, outside World processing and rendering.
      * Configure, position, start and advance the returned simulation yourself on the Runtime thread.
      * For ECS simulation use {@link ParticleFacade#prepareEffect()} instead.

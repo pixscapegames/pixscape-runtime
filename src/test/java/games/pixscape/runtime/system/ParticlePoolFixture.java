@@ -17,7 +17,7 @@ public final class ParticlePoolFixture {
     }
 
     @SuppressWarnings("unchecked")
-    static void put(RenderParticleSyncSystem system, String tag, String path, ParticleEffectPool pool) throws Exception {
+    public static void put(RenderParticleSyncSystem system, String tag, String path, ParticleEffectPool pool) throws Exception {
         Field field = ParticleRuntimeAvailability.class.getDeclaredField("pools");
         field.setAccessible(true);
         var pools = (ObjectMap<String, ObjectMap<String, ParticleEffectPool>>) field.get(system.particleAvailability());

@@ -114,14 +114,18 @@ public final class PixscapeEngine {
     }
 
     /**
-     * Configures the initial free effects for a declared particle type in subsequent scene loads.
+     * Prepares simulations and shared emission controls for a declared effect at scene load.
+     * The last count for each normalized name replaces earlier requests. This counts
+     * simultaneous effects, independently of the world VFX quad reserve.
      * The default is one; zero disables preallocation. This does not add a Runtime Availability
      * declaration. Settings live with this engine and may be replaced before the next load.
      * Exhaustion allocates from the prepared template without file I/O. Pools retain up to
      * max(16, initialInstances) free effects and are released with their scene.
      */
-    public PixscapeEngine setParticleReserve(String effectPathOrName, int initialInstances) {
-        if (initialInstances < 0) throw new IllegalArgumentException("Particle reserve must be non-negative.");
+    public PixscapeEngine prepareParticlePool(String effectPathOrName, int initialInstances) {
+        if (initialInstances < 0) {
+            throw new IllegalArgumentException("Particle reserve must be non-negative.");
+        }
         particleReserves.put(ParticleEffectPath.normalize(effectPathOrName), initialInstances);
         return this;
     }
@@ -1910,6 +1914,8 @@ public final class PixscapeEngine {
                 requireSystem(RenderParticleSyncSystem.class)
                         .prepareRuntimeAvailability(
                                 candidate.sceneTag(), meta.runtimeParticleEffectPaths, particleReserves);
+                api();
+                publicApi.prepareParticleControls(candidate.sceneTag(), meta.runtimeParticleEffectPaths, particleReserves);
                 if (initialVfxQuads != 0) {
                     // Also covers late world producers. Idempotent if particles already reserved it.
                     VfxFrameCapacity.reserve(vfxState, frameQueue);
