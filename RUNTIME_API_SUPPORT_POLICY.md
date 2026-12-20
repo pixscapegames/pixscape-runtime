@@ -138,6 +138,71 @@ The following table summarizes the intended API surface. It is not an exhaustive
 
 A supported type can contain individual members with a different contract. In particular, a high-level API may expose an expert getter or native object without making the returned implementation high-level.
 
+### Entity actions
+
+`PixscapeAPI.actions()` returns the HIGH_LEVEL `ActionsAPI` for the READY scene.
+The default method lets other implementations opt out with `UnsupportedOperationException`.
+The engine clock, pooled execution state and preflight helpers on `PixscapeApiImpl` are INTERNAL.
+
+```java
+ActionsAPI actions = engine.api().actions();
+actions.reserve(64);
+ActionDefinition move = actions.moveTo(800f, 400f, 0.6f, Interpolation.sine);
+long first = actions.start(mage, move);
+long second = actions.start(elf, move);
+actions.cancel(first);
+boolean running = actions.isRunning(second);
+```
+
+Only `start` schedules work. Each execution captures the initial property on the next
+positive `update`, after the World delta is set and before the HUD acts. Rendering does
+not advance the clock. A zero duration still waits for that step. The last valid start
+on an entity's position, rotation, scale or alpha channel wins. Delays coexist.
+Retiring the scene invalidates the facade and tokens. Reacquire the facade for a new
+scene. Definitions can be reused with other targets and scenes. Curves are borrowed
+and must be safe to share.
+
+Transforms use local member coordinates and respect Physics and Tiled restrictions.
+Angles are signed radians without wrapping. Alpha uses the existing sprite tint and
+leaves visibility unchanged. Invalid samples stop their action. Initial facade access,
+definition construction and capacity growth can allocate. Retain references and
+definitions for repeated use.
+
+`sequence` forwards remaining time immediately, including instantaneous steps at
+an exact boundary. `parallel` visits unfinished branches in declaration order with
+the same delta and consumes the longest branch. Branches must claim disjoint
+channels, including nested steps. A composition owns the union of its channels
+until it stops. A valid conflicting start cancels the entire previous composition.
+
+`repeat` recaptures each cycle's initial values. Zero repetitions do nothing.
+`forever` requires a positive cycle duration. Its duration is positive infinity.
+`run` shares a caller-provided Runnable and executes it once per visit. A runtime
+exception from it cancels that execution. Public starts from a callback wait for
+the next positive update. Keep callbacks safe to share and avoid retaining stale
+scene references in them.
+
+Reserve one slot per node in each simultaneous execution, including the root and
+every occurrence of a shared definition. Count a loop body once, regardless of
+its repetition count. Third-party implementations may opt out of the five
+composition factories with the default `UnsupportedOperationException`.
+
+### Reading sprite clip metadata
+
+`AnimationDefinition` and `AnimationClipInfo` are read-only, project-scoped HIGH_LEVEL views.
+Reacquire them after project replacement. The definition's `currentClip()` names its authored
+default. Reading an entity's selection requires its active asset and its own clip name.
+
+```java
+AnimationDefinition asset = engine.api().animations().definition(entity.sprite().assetId());
+AnimationClipInfo selected = asset.clipInfo(entity.animation().clip());
+AnimationClipInfo authored = asset.defaultClipInfo();
+```
+
+The indexed lookup returns the same immutable object for an exact name and null for a null,
+blank or unknown name. Bounds include both endpoints and preserve reverse playback order.
+Clip duration uses the inclusive frame count divided by authored FPS. Instance playback may
+use a different rate. Reading metadata never changes playback or the default selection.
+
 ### Adding sprite animations to one instance
 
 After scene READY, an animation must have a registered definition and a binding
@@ -378,6 +443,20 @@ failed preparation or engine disposal. A type is prepared once regardless of how
 gameplay creates. Missing declarations fail without file access or lazy preparation.
 `loadProject` remains idempotent for the loaded project. Dispose before loading a different
 project; attempting to replace its path while still loaded fails without changing active state.
+
+`GameObjectFactory.requireMemberInfo(name)` returns a read-only HIGH_LEVEL view of a
+uniquely named non-root member. The exact name index is shared with spawned instances.
+Both the factory and its views expire when their definition or scene is replaced.
+`hasAnimation(id)` checks the authored set only. Adding an animation to an instance
+does not edit this set or guarantee that a particular clip exists.
+
+`copyPlacement(size, out)` predicts the initial pose at (0, 0) using both authored root
+scales multiplied by a positive factor. It rejects singular frames and non-unit resizing
+of hierarchies with authored Physics. Dimensions and pivot stay in local pixels.
+Spatial lengths remain unscaled, including inherited footprints. Use the resolved
+owner pose to locate them. If gameplay explicitly scales the footprint after spawning,
+apply the same factor once to its offsets and radius. Successful queries are indexed
+and allocation-free with caller-owned output. No instance or file access is needed.
 
 Spawning copies mutable components, properties, animations, shapes and compiled fixtures,
 allocates fresh scene identities and publishes only the created entities to the identity index

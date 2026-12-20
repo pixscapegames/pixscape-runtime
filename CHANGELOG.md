@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+* Schedule movement, rotation, scale, alpha and delays through `PixscapeAPI.actions()`.
+  Definitions are reusable. Each execution captures its own start on the next positive
+  update. Compose actions with `sequence`, `parallel`, `repeat`, `forever` and `run`.
+  A single token controls the composition. Starting a conflicting action replaces
+  the entire composition on that entity.
+
+* Inspect a prepared Game Object before spawning with `GameObjectFactory.requireMemberInfo(name)`.
+  Check authored animations and copy the initial placement and Spatial ownership into reusable storage.
+
+* Read immutable clip bounds, frame counts, duration at authored FPS and horizontal flip with
+  `AnimationDefinition.clipInfo(name)` and `defaultClipInfo()`. Third-party implementations
+  of `AnimationDefinition` must implement `clipInfo(String)` when recompiling.
+
 * Configure world VFX storage for future scene loads with `PixscapeEngine.setVfxReserve(int)`.
   An explicit reserve prepares UV and color snapshots before READY even in scenes without
   declared effects. The default remains 16,384 quads. Storage grows on demand.

@@ -1,6 +1,7 @@
 package games.pixscape.runtime.animation;
 
 import com.badlogic.gdx.utils.ObjectMap;
+import games.pixscape.runtime.api.AnimationClipInfo;
 import games.pixscape.runtime.api.AnimationDefinition;
 
 public final class AnimationDef implements AnimationDefinition {
@@ -90,6 +91,11 @@ public final class AnimationDef implements AnimationDefinition {
         return clip(clipName) != null;
     }
 
+    @Override
+    public AnimationClipInfo clipInfo(String name) {
+        return clip(name);
+    }
+
     /**
      * Returns the registry-owned clip in O(1) average time, or {@code null}.
      */
@@ -114,7 +120,7 @@ public final class AnimationDef implements AnimationDefinition {
         }
 
         AnimationClipDef copy = new AnimationClipDef(
-                source.name, source.start, source.end, source.flipX, source.anchorX, source.anchorY);
+                source.name, source.start, source.end, source.flipX, source.anchorX, source.anchorY, fps);
         clipsByName.put(copy.name(), copy);
     }
 

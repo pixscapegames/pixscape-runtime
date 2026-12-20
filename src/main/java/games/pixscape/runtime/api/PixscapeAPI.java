@@ -9,6 +9,11 @@ public interface PixscapeAPI {
      */
     EntitiesAPI entities();
 
+    /** Scene actions. Requires READY. Third-party implementations may omit this capability. */
+    default ActionsAPI actions() {
+        throw new UnsupportedOperationException("Scene actions are not supported by this implementation.");
+    }
+
     /** Read-only scene layers. Requires READY. Reacquire after scene replacement. */
     LayersAPI layers();
 

@@ -280,6 +280,7 @@ public final class PixscapeApiImpl implements PixscapeAPI {
     private final PixscapeEngine engine;
     private final EntityReferenceTracker entityReferences;
     private final SceneLayerResolver sceneLayers;
+    private final java.util.function.Supplier<ActionsAPI> sceneActions;
     private RenderAPI drawing;
     private LayersApiImpl layers;
 
@@ -333,7 +334,13 @@ public final class PixscapeApiImpl implements PixscapeAPI {
     private final PhysicsAPI physics;
 
     public PixscapeApiImpl(PixscapeEngine engine) {
+        this(engine, () -> engine.api().actions());
+    }
+
+    /** INTERNAL. Lazy binding keeps unused scenes free of action storage and listeners. */
+    public PixscapeApiImpl(PixscapeEngine engine, java.util.function.Supplier<ActionsAPI> sceneActions) {
         this.engine = engine;
+        this.sceneActions = sceneActions;
         this.entityReferences = new EntityReferenceTracker(engine);
         this.sceneLayers = new SceneLayerResolver();
         this.ecs = new EcsApiImpl(engine);
@@ -368,6 +375,11 @@ public final class PixscapeApiImpl implements PixscapeAPI {
             SpatialScenePolicy.requireActorLayer(world, layer);
         }
         return layer;
+    }
+
+    @Override
+    public ActionsAPI actions() {
+        return sceneActions.get();
     }
 
     @Override
@@ -1343,6 +1355,33 @@ public final class PixscapeApiImpl implements PixscapeAPI {
 
     }
 
+    /** INTERNAL. Validate the existing capability without creating a component or writing a pose. */
+    private static TransformFacadeImpl actionTransform(EntityRef target) {
+        if (!(target instanceof EntityRefImpl)) {
+            throw new IllegalArgumentException("Expected a Runtime entity reference.");
+        }
+        TransformFacadeImpl transform = (TransformFacadeImpl) target.transform();
+        if (transform.t(false) == null) {
+            throw new IllegalArgumentException("Action requires an existing transform.");
+        }
+        return transform;
+    }
+
+    /** INTERNAL. Preflight uses the same guards as the actual facade writes. */
+    public static void requireActionPosition(EntityRef target) {
+        TransformFacadeImpl.requirePhysicsMutationAllowed(actionTransform(target).handle);
+    }
+
+    /** INTERNAL. */
+    public static void requireActionRotation(EntityRef target, float angle) {
+        actionTransform(target).requireRotation(angle);
+    }
+
+    /** INTERNAL. */
+    public static void requireActionScale(EntityRef target, float sx, float sy) {
+        actionTransform(target).requireScale(sx, sy);
+    }
+
     static final class TransformFacadeImpl implements TransformFacade {
         private final EntityHandle handle;
 
@@ -1562,14 +1601,20 @@ public final class PixscapeApiImpl implements PixscapeAPI {
             return this;
         }
 
-        @Override
-        public TransformFacade setRotationRad(float radians) {
-            if (handle.world() == null) return this;
+        private void requireRotation(float radians) {
             requireFinite("Transform rotation", radians);
             TransformComponent current = t(false);
             TiledEntityRole.requireTransform(handle.world(), handle.entityId,
                     radians, scaleX(), scaleY(), current == null ? 0f : current.originX, current == null ? 0f : current.originY);
             requirePhysicsMutationAllowed(handle);
+        }
+
+        @Override
+        public TransformFacade setRotationRad(float radians) {
+            if (handle.world() == null) {
+                return this;
+            }
+            requireRotation(radians);
             TransformComponent t = t(true);
             if (t != null && t.rotationRad != radians) {
                 t.rotationRad = radians;
@@ -1604,14 +1649,20 @@ public final class PixscapeApiImpl implements PixscapeAPI {
             return setScale(uniform, uniform);
         }
 
-        @Override
-        public TransformFacade setScale(float sx, float sy) {
-            if (handle.world() == null) return this;
+        private void requireScale(float sx, float sy) {
             requireFinite("Transform scale", sx, sy);
             TransformComponent current = t(false);
             TiledEntityRole.requireTransform(handle.world(), handle.entityId,
                     rotationRad(), sx, sy, current == null ? 0f : current.originX, current == null ? 0f : current.originY);
             requireScaleMutationAllowed(sx, sy);
+        }
+
+        @Override
+        public TransformFacade setScale(float sx, float sy) {
+            if (handle.world() == null) {
+                return this;
+            }
+            requireScale(sx, sy);
             TransformComponent t = t(true);
             if (t != null && (t.scaleX != sx || t.scaleY != sy)) {
                 t.scaleX = sx;
@@ -2825,10 +2876,7 @@ public final class PixscapeApiImpl implements PixscapeAPI {
             AnimationDef def = activeDef();
             AnimationClipDef clip = def != null ? def.clip(a.currentClip) : null;
             if (clip == null) return false;
-            int start = Math.max(0, clip.start());
-            int end = Math.max(0, clip.end());
-            int count = Math.abs(end - start) + 1;
-            return count > 0 && a.stateTime >= count / a.fps;
+            return a.stateTime >= clip.frameCount() / a.fps;
         }
 
         private AnimationComponent anim() {

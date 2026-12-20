@@ -8,6 +8,7 @@ import com.badlogic.gdx.utils.IntArray;
 import com.badlogic.gdx.utils.IntIntMap;
 import com.badlogic.gdx.utils.IntMap;
 import com.badlogic.gdx.utils.ObjectIntMap;
+import games.pixscape.runtime.api.MemberPlacement;
 import games.pixscape.runtime.component.*;
 import games.pixscape.runtime.component.light.ConeLightComponent;
 import games.pixscape.runtime.component.light.PointLightComponent;
@@ -435,6 +436,16 @@ public final class GameObjectRuntimeFragmentSpawner {
         return ordered;
     }
 
+    static void copyTransform(GameObjectAsset.TransformData data, TransformComponent value) {
+        value.x = data.x;
+        value.y = data.y;
+        value.rotationRad = data.rotationRad;
+        value.scaleX = data.scaleX;
+        value.scaleY = data.scaleY;
+        value.originX = data.originX;
+        value.originY = data.originY;
+    }
+
     private static void apply(
             World world, int entityId, GameObjectAsset.GameObjectEntityData data,
             int rootSourceId, String sourceAssetId, IntIntMap sourceToStable,
@@ -443,13 +454,11 @@ public final class GameObjectRuntimeFragmentSpawner {
             float rootWorldX, float rootWorldY, int layerIndex) {
         if (data.transform != null) {
             TransformComponent value = world.getMapper(TransformComponent.class).create(entityId);
-            value.x = data.sourceEntityId == rootSourceId ? rootWorldX : data.transform.x;
-            value.y = data.sourceEntityId == rootSourceId ? rootWorldY : data.transform.y;
-            value.rotationRad = data.transform.rotationRad;
-            value.scaleX = data.transform.scaleX;
-            value.scaleY = data.transform.scaleY;
-            value.originX = data.transform.originX;
-            value.originY = data.transform.originY;
+            copyTransform(data.transform, value);
+            if (data.sourceEntityId == rootSourceId) {
+                value.x = rootWorldX;
+                value.y = rootWorldY;
+            }
             value.refreshCaches();
         }
         EntityIndexComponent index = world.getMapper(EntityIndexComponent.class).create(entityId);
@@ -773,6 +782,7 @@ public final class GameObjectRuntimeFragmentSpawner {
     public static final class PreparedGameObject {
         private final Object preparationIdentity = new Object();
         private final PreparedMemberNames memberNames;
+        private final PreparedMemberPlacements placements;
         private final GameObjectAsset asset;
         private final String sourceAssetId;
         private final Array<GameObjectAsset.GameObjectEntityData> ordered;
@@ -796,6 +806,17 @@ public final class GameObjectRuntimeFragmentSpawner {
             return memberNames;
         }
 
+        public boolean hasAnimation(int memberIndex, int animationId) {
+            return placements.hasAnimation(memberIndex, animationId);
+        }
+
+        public void copyPlacement(int memberIndex, float size, MemberPlacement out) {
+            if (hasPhysics && size != 1f) {
+                throw new IllegalArgumentException("Cannot resize a Game Object with authored Physics.");
+            }
+            placements.copy(memberIndex, size, out);
+        }
+
         public int nodeCount() {
             return ordered.size;
         }
@@ -810,6 +831,7 @@ public final class GameObjectRuntimeFragmentSpawner {
                                    IntMap<PreparedPhysics> physics, boolean hasPhysics) {
             this.asset = asset;
             this.memberNames = new PreparedMemberNames(ordered, asset.rootSourceEntityId);
+            this.placements = new PreparedMemberPlacements(ordered);
             this.sourceAssetId = sourceAssetId;
             this.ordered = ordered;
             this.bindings = bindings;

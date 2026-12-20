@@ -171,6 +171,7 @@ public final class PixscapeEngine {
     private final TileAnimationRegistry animatedTileRegistry = new TileAnimationRegistry();
     private RuntimeTilesetProfiles tilesetProfiles = RuntimeTilesetProfiles.empty();
     private PixscapeApiImpl publicApi;
+    private ActionExecutions actions;
     // Captured at scene construction, which can precede READY by several load steps.
     private OrthographicCamera sceneCamera;
     private SceneDrawing drawing;
@@ -682,32 +683,71 @@ public final class PixscapeEngine {
         final GameObjectRuntimeFragmentSpawner.PreparedGameObject model = readyFile == null
                 ? scene.requireGameObject(logicalId) : scene.prepareGameObject(readyFile, logicalId);
         final Object preparationIdentity = model.preparationIdentity();
+        final int count = model.memberNames().memberCount();
         return new GameObjectFactory() {
-            private void requireCurrent() {
-                if (!sceneLoaded || activeSceneAvailability != scene || world == null
-                        || scene.requireGameObject(logicalId).preparationIdentity() != preparationIdentity) {
-                    throw new IllegalStateException("Game Object factory was retired; prepare it again for the current scene/asset.");
+            private final GameObjectMemberInfo[] members = bindMembers();
+
+            private GameObjectMemberInfo[] bindMembers() {
+                GameObjectMemberInfo[] views = new GameObjectMemberInfo[count];
+                for (int i = 0; i < count; i++) {
+                    final int index = i;
+                    views[i] = new GameObjectMemberInfo() {
+                        @Override
+                        public boolean hasAnimation(int animationId) {
+                            return current().hasAnimation(index, animationId);
+                        }
+
+                        @Override
+                        public void copyPlacement(float size, MemberPlacement out) {
+                            current().copyPlacement(index, size, out);
+                        }
+                    };
                 }
+                return views;
+            }
+
+            private GameObjectRuntimeFragmentSpawner.PreparedGameObject current() {
+                if (sceneLoaded && activeSceneAvailability == scene && world != null) {
+                    GameObjectRuntimeFragmentSpawner.PreparedGameObject prepared = scene.requireGameObject(logicalId);
+                    if (prepared.preparationIdentity() == preparationIdentity) {
+                        return prepared;
+                    }
+                }
+                throw new IllegalStateException("Game Object factory was retired; prepare it again for the current scene/asset.");
+            }
+
+            @Override
+            public GameObjectMemberInfo requireMemberInfo(String name) {
+                return members[requireMemberIndex(current().memberNames(), name)];
             }
 
             @Override
             public GameObjectInstance spawn(float x, float y, int layerIndex) {
-                requireCurrent();
+                current();
                 return spawnPreparedGameObject(logicalId, x, y, layerIndex, null);
             }
 
             @Override
             public int nodeCount() {
-                requireCurrent();
-                return scene.requireGameObject(logicalId).nodeCount();
+                return current().nodeCount();
             }
 
             @Override
             public int jointCount() {
-                requireCurrent();
-                return scene.requireGameObject(logicalId).jointCount();
+                return current().jointCount();
             }
         };
+    }
+
+    private static int requireMemberIndex(GameObjectRuntimeFragmentSpawner.PreparedMemberNames memberNames, String name) {
+        int index = memberNames.find(name);
+        if (index == -1) {
+            throw new IllegalArgumentException("Ambiguous Game Object member name: " + name);
+        }
+        if (index == -2) {
+            throw new IllegalArgumentException("Missing Game Object member name: " + name);
+        }
+        return index;
     }
 
     /**
@@ -863,14 +903,7 @@ public final class PixscapeEngine {
 
         @Override
         public EntityRef requireMember(String name) {
-            int index = memberNames.find(name);
-            if (index == -1) {
-                throw new IllegalArgumentException("Ambiguous Game Object member name: " + name);
-            }
-            if (index == -2) {
-                throw new IllegalArgumentException("Missing Game Object member name: " + name);
-            }
-            return members[index];
+            return members[requireMemberIndex(memberNames, name)];
         }
 
         @Override
@@ -958,8 +991,19 @@ public final class PixscapeEngine {
 
     }
 
+    /** The scene owns its pooled executions. Unused scenes need no action storage or listener. */
+    ActionExecutions actions() {
+        if (!sceneLoaded || world == null) {
+            throw new IllegalStateException("Actions require a READY scene.");
+        }
+        if (actions == null) {
+            actions = new ActionExecutions(api().ecs());
+        }
+        return actions;
+    }
+
     /**
-     * Sets the active Artemis World's delta and advances the independent active HUD once.
+     * Sets the active Artemis World's delta, advances scene actions, then advances the HUD once.
      *
      * <p>This method does not call {@link World#process()} and does not by itself advance
      * the complete world simulation. It does call Scene2D act for an active HUD, including
@@ -968,8 +1012,15 @@ public final class PixscapeEngine {
      * @param dt frame delta time in seconds
      */
     public void update(float dt) {
-        if (world != null) world.setDelta(dt);
-        if (hudScreenRuntime != null) hudScreenRuntime.act(dt);
+        if (world != null) {
+            world.setDelta(dt);
+        }
+        if (actions != null && sceneLoaded) {
+            actions.advance(dt);
+        }
+        if (hudScreenRuntime != null) {
+            hudScreenRuntime.act(dt);
+        }
     }
 
     /**
@@ -1246,7 +1297,7 @@ public final class PixscapeEngine {
      */
     public PixscapeAPI api() {
         if (publicApi == null) {
-            publicApi = new PixscapeApiImpl(this);
+            publicApi = new PixscapeApiImpl(this, () -> actions().facade);
         }
         return publicApi;
     }
@@ -1522,6 +1573,10 @@ public final class PixscapeEngine {
     }
 
     private void retireWorldBindings() {
+        if (actions != null) {
+            actions.retire();
+            actions = null;
+        }
         sceneCamera = null;
         if (drawing != null) {
             drawing.retire();

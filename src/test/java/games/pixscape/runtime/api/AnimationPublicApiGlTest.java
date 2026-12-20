@@ -15,6 +15,7 @@ import games.pixscape.runtime.component.AnimationComponent;
 import games.pixscape.runtime.component.OrientedBoundsComponent;
 import games.pixscape.runtime.component.RenderMaterialComponent;
 import games.pixscape.runtime.component.TextureRegionComponent;
+import games.pixscape.runtime.engine.ActionExecutionIsolationTest;
 import games.pixscape.runtime.engine.PixscapeEngine;
 import games.pixscape.runtime.system.GameObjectHierarchySystem;
 import org.junit.Rule;
@@ -35,6 +36,78 @@ public class AnimationPublicApiGlTest {
     private PixscapeEngine engine;
     private PixscapeAPI api;
     private EntityRef actor;
+
+    @Test
+    public void renderedMotionAndFadeMatchDirectFacadeWrites() {
+        scene(() -> {
+            actor.animation().play(1, null).pause();
+            actor.sprite().setVisible(true).setTint(1f, .5f, .25f, .4f);
+            actor.transform().setPosition(0, 0);
+            byte[] initial = actionPixels();
+            actor.transform().setPosition(10, 4);
+            byte[] moved = actionPixels();
+            actor.sprite().setAlpha(.2f);
+            byte[] expected = actionPixels();
+            assertFalse(java.util.Arrays.equals(initial, moved));
+            assertFalse(java.util.Arrays.equals(moved, expected));
+            actor.transform().setPosition(0, 0);
+            actor.sprite().setAlpha(.4f);
+            ActionsAPI actions = api.actions();
+            actions.start(actor, actions.moveBy(20, 8, 1));
+            actions.start(actor, actions.fadeOut(1));
+            assertArrayEquals(initial, actionPixels());
+            engine.update(.5f);
+            assertArrayEquals(expected, actionPixels());
+            assertArrayEquals(expected, actionPixels());
+            engine.update(.5f);
+            byte[] faded = actionPixels();
+            actor.sprite().setVisible(false);
+            assertArrayEquals(actionPixels(), faded);
+            assertFalse(java.util.Arrays.equals(expected, faded));
+        });
+    }
+
+    @Test
+    public void composedMotionAndFadeAdvanceOnlyOnUpdates() {
+        scene(() -> {
+            actor.animation().play(1, null).pause();
+            actor.sprite().setVisible(true).setTint(1f, .5f, .25f, .2f);
+            actor.transform().setPosition(10, 4);
+            byte[] expected = actionPixels();
+            actor.transform().setPosition(0, 0);
+            actor.sprite().setAlpha(.4f);
+            byte[] initial = actionPixels();
+            assertFalse(java.util.Arrays.equals(expected, initial));
+            ActionsAPI a = api.actions();
+            int[] credits = {0};
+            long token = a.start(actor, a.sequence(a.repeat(2, a.delay(.125f)),
+                    a.parallel(a.moveBy(20, 8, 1), a.fadeOut(1)), a.run(() -> credits[0]++)));
+            engine.update(.75f);
+            assertArrayEquals(expected, actionPixels());
+            assertArrayEquals(expected, actionPixels());
+            assertEquals(0, credits[0]);
+            assertTrue(a.isRunning(token));
+            engine.update(.5f);
+            assertEquals(1, credits[0]);
+            assertFalse(a.isRunning(token));
+            byte[] faded = actionPixels();
+            actor.sprite().setVisible(false);
+            assertArrayEquals(actionPixels(), faded);
+            assertFalse(java.util.Arrays.equals(expected, faded));
+        });
+    }
+
+    private byte[] actionPixels() {
+        Gdx.gl.glClearColor(0, 0, 0, 1);
+        Gdx.gl.glClear(com.badlogic.gdx.graphics.GL20.GL_COLOR_BUFFER_BIT);
+        engine.render();
+        return com.badlogic.gdx.utils.ScreenUtils.getFrameBufferPixels(0, 0, 160, 120, false);
+    }
+
+    @Test
+    public void actionClockFollowsUpdatesInsteadOfRenderPasses() {
+        scene(() -> ActionExecutionIsolationTest.verifyRenderClock(engine, actor));
+    }
 
     @Test
     public void spawnUsesFlippedDefaultStartAndOriginalDimensions() {
@@ -78,6 +151,21 @@ public class AnimationPublicApiGlTest {
             assertEquals("right", first.animation().clip());
             assertEquals(8, second.animation().fps(), 0);
             assertEquals("left", second.animation().clip());
+            Object[] firstPose = pose(first.entity());
+            Object[] secondPose = pose(second.entity());
+            AnimationDefinition active = api.animations().definition(first.sprite().assetId());
+            assertSame(def, active);
+            AnimationClipInfo right = active.clipInfo(first.animation().clip());
+            AnimationClipInfo left = api.animations().definition(second.sprite().assetId()).clipInfo(second.animation().clip());
+            assertSame(def.defaultClipInfo(), left);
+            assertNotSame(left, right);
+            assertTrue(left.flipX());
+            assertFalse(right.flipX());
+            assertEquals(2, right.frameCount());
+            assertEquals(.25f, right.duration(), 0f);
+            assertEquals("left", def.currentClip());
+            assertArrayEquals(firstPose, pose(first.entity()));
+            assertArrayEquals(secondPose, pose(second.entity()));
             bounds(second.entity(), 7, 3, 19, 17);
             assertTrue(api.assets().contains(1));
             assertFalse(first.animation().hasAnimation(1, "idle"));
@@ -354,6 +442,9 @@ public class AnimationPublicApiGlTest {
             FileHandle file = resource("idle.gameobject");
             byte[] initial = file.readBytes();
             GameObjectFactory factory = api.gameObjects().prepare("idle", file);
+            GameObjectMemberInfo authored = factory.requireMemberInfo("Unit");
+            assertTrue(authored.hasAnimation(1));
+            assertFalse(authored.hasAnimation(2));
             GameObjectInstance first = factory.spawn(10, 20);
             EntityRef unit = first.requireMember("Unit");
             EntityRef sibling = factory.spawn(40, 20).requireMember("Unit");
@@ -367,6 +458,7 @@ public class AnimationPublicApiGlTest {
             assertThrows(IllegalArgumentException.class, () -> a.addAnimation(2).play(2, "missing"));
             ids(unit, 1, 2);
             assertTrue(a.hasAnimation(2, "left"));
+            assertFalse(authored.hasAnimation(2));
             assertArrayEquals(prior, pose(unit));
             a.play(2, "left").pause();
             tick(0);

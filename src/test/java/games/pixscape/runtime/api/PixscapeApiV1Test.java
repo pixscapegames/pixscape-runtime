@@ -16,6 +16,7 @@ import static games.pixscape.runtime.system.ParticlePoolFixture.prepareParticleP
 import games.pixscape.runtime.animation.AnimationClipDef;
 import games.pixscape.runtime.animation.AnimationClipDefData;
 import games.pixscape.runtime.animation.AnimationDefData;
+import games.pixscape.runtime.animation.AnimationGeometry;
 import games.pixscape.runtime.component.*;
 import games.pixscape.runtime.component.light.ConeLightComponent;
 import games.pixscape.runtime.component.light.PointLightComponent;
@@ -1913,6 +1914,53 @@ public class PixscapeApiV1Test {
         Assert.assertFalse(world.getMapper(AssetRefComponent.class).has(bare));
         Assert.assertFalse(world.getMapper(TextureRegionComponent.class).has(bare));
         Assert.assertFalse(world.getMapper(RenderMaterialComponent.class).has(bare));
+    }
+
+    @Test
+    public void fractionalClipDurationMatchesCompletionAndPreservesReaderRounding() throws Exception {
+        PixscapeEngine engine = setupEngineWithWorld();
+        World world = engine.getWorld();
+        AnimationDefData data = singleClipAnimation(1, "hero", 29.97f, "back");
+        data.frameCount = 8;
+        data.clips.clear();
+        data.clips.add(animationClip("back", 6, 4, true));
+        engine.getAnimationRegistry().put(data);
+        int id = createRenderableSprite(world);
+        AnimationComponent state = world.getMapper(AnimationComponent.class).create(id);
+        state.currentClip = "back";
+        state.animationAssetIds.add(1);
+        state.fps = data.fps;
+        state.loop = false;
+        EntityRef actor = engine.api().entities().requireEntityId(id);
+        AnimationFacade player = actor.animation();
+        AnimationDefinition asset = engine.api().animations().definition(actor.sprite().assetId());
+        AnimationClipInfo clip = asset.clipInfo(player.clip());
+        float duration = clip.duration();
+        Assert.assertEquals(3f / 29.97f, duration, 0f);
+        player.setStateTime(Math.nextDown(duration));
+        Assert.assertFalse(player.isFinished());
+        player.setStateTime(duration);
+        Assert.assertTrue(player.isFinished());
+        player.setStateTime(Math.nextUp(duration));
+        Assert.assertTrue(player.isFinished());
+
+        // The frame sampler divides the double clock by a float interval. At this rate
+        // the first loop wraps one float after the non-looping completion boundary.
+        player.setLoop(true);
+        float interval = 1f / data.fps;
+        player.setStateTime(Math.nextDown(interval));
+        Assert.assertEquals(6, AnimationGeometry.advance(state, 6, 4, 0));
+        player.setStateTime(interval);
+        Assert.assertEquals(5, AnimationGeometry.advance(state, 6, 4, 0));
+        player.setStateTime(duration);
+        Assert.assertEquals(4, AnimationGeometry.advance(state, 6, 4, 0));
+        player.setStateTime(Math.nextUp(duration));
+        Assert.assertEquals(6, AnimationGeometry.advance(state, 6, 4, 0));
+        player.setLoop(false).setFps(10f).setStateTime(duration);
+        Assert.assertFalse(player.isFinished());
+        player.setStateTime(.3f);
+        Assert.assertTrue(player.isFinished());
+        Assert.assertEquals(duration, clip.duration(), 0f);
     }
 
     @Test
