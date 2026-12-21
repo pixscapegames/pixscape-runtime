@@ -3,20 +3,29 @@ package games.pixscape.runtime.engine;
 import com.artemis.Aspect;
 import com.artemis.EntitySubscription;
 import com.artemis.utils.IntBag;
+import com.badlogic.gdx.math.Vector2;
+import com.badlogic.gdx.utils.IdentityMap;
 import com.badlogic.gdx.utils.IntMap;
 import com.badlogic.gdx.utils.LongMap;
 import com.badlogic.gdx.utils.Pool;
 import games.pixscape.runtime.api.ActionDefinition;
 import games.pixscape.runtime.api.ActionsAPI;
+import games.pixscape.runtime.api.ActionsAPI.FloatSetter;
+import games.pixscape.runtime.api.CoordinatesAPI;
 import games.pixscape.runtime.api.ECSAPI;
 import games.pixscape.runtime.api.EntityRef;
+import games.pixscape.runtime.api.PixscapeAPI;
 
 /** Scene-local clock. Called on the engine thread, in start order, before HUD act. */
 final class ActionExecutions implements EntitySubscription.SubscriptionListener {
     final ActionsAPI facade = new SceneActions(this);
 
     enum Channel {
-        NONE, POSITION, ROTATION, SCALE, ALPHA
+        NONE, POSITION, ROTATION, SCALE, ALPHA, REMOVE;
+
+        int mask() {
+            return this == NONE ? 0 : 1 << ordinal();
+        }
     }
 
     /** Reusable description. Elapsed time and target belong exclusively to an execution. */
@@ -24,6 +33,7 @@ final class ActionExecutions implements EntitySubscription.SubscriptionListener 
         static final double RUNNING = -1d;
         final double seconds;
         final int channels;
+        final FloatSetter[] properties;
         final Definition[] children;
 
         static Definition require(ActionDefinition action) {
@@ -38,13 +48,18 @@ final class ActionExecutions implements EntitySubscription.SubscriptionListener 
         }
 
         Definition(float seconds, Channel channel) {
-            this(seconds, channel == Channel.NONE ? 0 : 1 << channel.ordinal(), null);
+            this(seconds, channel.mask(), null);
             if (seconds < 0f || !Float.isFinite(seconds)) {
                 throw new IllegalArgumentException("Expected a finite non-negative action duration.");
             }
         }
 
         Definition(double seconds, int channels, Definition[] children) {
+            this(seconds, channels, children, null);
+        }
+
+        Definition(double seconds, int channels, Definition[] children, FloatSetter[] properties) {
+            this.properties = properties;
             this.seconds = seconds;
             this.channels = channels;
             this.children = children;
@@ -55,7 +70,7 @@ final class ActionExecutions implements EntitySubscription.SubscriptionListener 
             return (float) seconds;
         }
 
-        void validate(EntityRef target) {
+        void validate(Object target, ECSAPI owner) {
         }
 
         /** Returns RUNNING or the unused seconds. Only internal transitions may supply zero. */
@@ -84,7 +99,14 @@ final class ActionExecutions implements EntitySubscription.SubscriptionListener 
         long token;
         double elapsed;
         float startX, startY;
-        EntityRef target;
+        Object target;
+        CoordinatesAPI coordinates;
+        ActionExecutions clock;
+        double lagX, lagY;
+        final Vector2 point = new Vector2();
+        final Vector2 scratch = new Vector2();
+        float startZ, startW, endX, endY;
+        boolean attached, destinationAttached;
         Definition definition;
         Execution previous, next;
         Execution previousOnTarget, nextOnTarget;
@@ -94,12 +116,12 @@ final class ActionExecutions implements EntitySubscription.SubscriptionListener 
         boolean complete;
 
         boolean live(long expected) {
-            return token == expected && target.exists();
+            return token == expected && ActionTargets.alive(target, attached);
         }
 
         void rewind() {
-            elapsed = 0;
-            startX = startY = 0f;
+            elapsed = lagX = lagY = 0;
+            startX = startY = startZ = startW = endX = endY = 0f;
             cycles = 0;
             complete = false;
             current = child;
@@ -114,6 +136,9 @@ final class ActionExecutions implements EntitySubscription.SubscriptionListener 
             child = sibling = null;
             rewind();
             target = null;
+            coordinates = null;
+            clock = null;
+            attached = destinationAttached = false;
             definition = null;
             previous = next = previousOnTarget = nextOnTarget = null;
         }
@@ -138,14 +163,18 @@ final class ActionExecutions implements EntitySubscription.SubscriptionListener 
     private final LongMap<Execution> byToken = new LongMap<>();
     // Only targets with running actions occupy this index. Removing a target costs O(its actions).
     private final IntMap<Execution> byTarget = new IntMap<>();
+    private final IdentityMap<Object, Execution> objects = new IdentityMap<>();
+    private final IdentityMap<FloatSetter, Execution> setters = new IdentityMap<>();
+    private PixscapeAPI api;
     private ECSAPI owner;
     private EntitySubscription subscription;
     private Execution first, last, cursor;
     private boolean advancing;
     private int borrowed;
 
-    ActionExecutions(ECSAPI owner) {
-        this.owner = owner;
+    ActionExecutions(PixscapeAPI api) {
+        this.api = api;
+        this.owner = api.ecs();
         subscription = owner.world().getAspectSubscriptionManager().get(Aspect.all());
         subscription.addSubscriptionListener(this);
     }
@@ -165,26 +194,37 @@ final class ActionExecutions implements EntitySubscription.SubscriptionListener 
         if (additional > 0) {
             // LibGDX grows its maps on reaching the load threshold.
             byToken.ensureCapacity(additional + 1);
+            objects.ensureCapacity(count + 1 - objects.size);
+            setters.ensureCapacity(count + 1 - setters.size);
             byTarget.ensureCapacity(count + 1 - byTarget.size);
         }
     }
 
-    long start(EntityRef target, Definition definition) {
+    long start(Object target, Definition definition) {
         if (owner == null) {
             throw new IllegalStateException("The action context was retired.");
         }
-        if (target == null || target.ecs() != owner || !target.exists()) {
-            throw new IllegalArgumentException("Expected a live entity from this World.");
+        if (target != this) {
+            ActionTargets.requireLive(target, owner);
         }
         if (definition == null) {
             throw new IllegalArgumentException("An action definition is required.");
         }
-        definition.validate(target);
+        definition.validate(target, owner);
         long token = nextToken();
-        // Keep the four exclusive channels ahead of delays. Neither lookup nor
+        if (definition.properties != null) {
+            for (FloatSetter key : definition.properties) {
+                Execution conflict = setters.get(key);
+                if (conflict != null) {
+                    release(conflict);
+                }
+            }
+        }
+        // Keep the exclusive channels ahead of delays. Neither lookup nor
         // insertion ever walks an unbounded list of simultaneous timers.
         Execution previous = null;
-        Execution next = byTarget.get(target.entityId());
+        Execution next = target instanceof EntityRef
+                ? byTarget.get(((EntityRef) target).entityId()) : objects.get(target);
         while (next != null && next.definition.channels != 0) {
             if ((next.definition.channels & definition.channels) != 0) {
                 Execution replaced = next;
@@ -196,6 +236,11 @@ final class ActionExecutions implements EntitySubscription.SubscriptionListener 
             next = next.nextOnTarget;
         }
         Execution entry = obtain(definition, target, token);
+        if (definition.properties != null) {
+            for (FloatSetter key : definition.properties) {
+                setters.put(key, entry);
+            }
+        }
         entry.previous = last;
         if (last == null) {
             first = entry;
@@ -207,7 +252,7 @@ final class ActionExecutions implements EntitySubscription.SubscriptionListener 
         entry.previousOnTarget = previous;
         entry.nextOnTarget = next;
         if (previous == null) {
-            byTarget.put(target.entityId(), entry);
+            indexHead(target, entry);
         } else {
             previous.nextOnTarget = entry;
         }
@@ -217,11 +262,32 @@ final class ActionExecutions implements EntitySubscription.SubscriptionListener 
         return token;
     }
 
-    private Execution obtain(Definition definition, EntityRef target, long token) {
+    private void indexHead(Object target, Execution head) {
+        if (target instanceof EntityRef) {
+            int id = ((EntityRef) target).entityId();
+            if (head == null) {
+                byTarget.remove(id);
+            } else {
+                byTarget.put(id, head);
+            }
+        } else if (head == null) {
+            objects.remove(target);
+        } else {
+            objects.put(target, head);
+        }
+    }
+
+    private Execution obtain(Definition definition, Object target, long token) {
         Execution entry = pool.obtain();
         borrowed++;
         entry.token = token;
         entry.target = target;
+        entry.attached = ActionTargets.attached(target);
+        if (definition instanceof MotionAction) {
+            entry.coordinates = api.coordinates();
+            entry.clock = this;
+            entry.destinationAttached = ActionTargets.attached(((MotionAction) definition).destination);
+        }
         entry.definition = definition;
         if (definition.children != null) {
             for (int i = definition.children.length - 1; i >= 0; i--) {
@@ -239,7 +305,7 @@ final class ActionExecutions implements EntitySubscription.SubscriptionListener 
         if (entry == null) {
             return false;
         }
-        if (!entry.target.exists()) {
+        if (!entry.live(token)) {
             release(entry);
             return false;
         }
@@ -277,8 +343,8 @@ final class ActionExecutions implements EntitySubscription.SubscriptionListener 
     }
 
     private void step(Execution entry, float dt) {
-        EntityRef target = entry.target;
-        if (!target.exists()) {
+        Object target = entry.target;
+        if (!entry.live(entry.token)) {
             release(entry);
             return;
         }
@@ -298,11 +364,13 @@ final class ActionExecutions implements EntitySubscription.SubscriptionListener 
         if (entry.token != token) {
             return;
         }
-        if (!target.exists()) {
+        if (!entry.live(token)) {
             release(entry);
         } else if (unused >= 0) {
             release(entry);
-            definition.finish(target, (float) unused);
+            if (target instanceof EntityRef) {
+                definition.finish((EntityRef) target, (float) unused);
+            }
         }
     }
 
@@ -322,10 +390,13 @@ final class ActionExecutions implements EntitySubscription.SubscriptionListener 
         }
         if (entry.previousOnTarget != null) {
             entry.previousOnTarget.nextOnTarget = entry.nextOnTarget;
-        } else if (entry.nextOnTarget != null) {
-            byTarget.put(entry.target.entityId(), entry.nextOnTarget);
         } else {
-            byTarget.remove(entry.target.entityId());
+            indexHead(entry.target, entry.nextOnTarget);
+        }
+        if (entry.definition.properties != null) {
+            for (FloatSetter key : entry.definition.properties) {
+                setters.remove(key);
+            }
         }
         if (entry.nextOnTarget != null) {
             entry.nextOnTarget.previousOnTarget = entry.previousOnTarget;
@@ -367,6 +438,7 @@ final class ActionExecutions implements EntitySubscription.SubscriptionListener 
 
     void retire() {
         owner = null;
+        api = null;
         subscription.removeSubscriptionListener(this);
         subscription = null;
         while (first != null) {

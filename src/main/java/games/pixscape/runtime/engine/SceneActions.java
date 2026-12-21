@@ -1,13 +1,18 @@
 package games.pixscape.runtime.engine;
 
+import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.math.Interpolation;
+import com.badlogic.gdx.math.MathUtils;
+import com.badlogic.gdx.math.Path;
+import com.badlogic.gdx.math.Vector2;
+import com.badlogic.gdx.scenes.scene2d.Actor;
 import games.pixscape.runtime.api.ActionDefinition;
 import games.pixscape.runtime.api.ActionsAPI;
+import games.pixscape.runtime.api.ActionTarget;
+import games.pixscape.runtime.api.Arc;
+import games.pixscape.runtime.api.ECSAPI;
 import games.pixscape.runtime.api.EntityRef;
-import games.pixscape.runtime.api.PixscapeApiImpl;
-import games.pixscape.runtime.api.TransformFacade;
-import games.pixscape.runtime.component.TintComponent;
-import games.pixscape.runtime.component.TransformComponent;
+import games.pixscape.runtime.api.Motion;
 import games.pixscape.runtime.engine.ActionExecutions.Channel;
 import games.pixscape.runtime.engine.ActionExecutions.Definition;
 import games.pixscape.runtime.engine.ActionExecutions.Execution;
@@ -28,6 +33,56 @@ final class SceneActions implements ActionsAPI {
     @Override
     public long start(EntityRef target, ActionDefinition action) {
         return clock.start(target, Definition.require(action));
+    }
+
+    @Override
+    public long start(Object mobile, ActionDefinition action) {
+        return clock.start(mobile, Definition.require(action));
+    }
+
+    @Override
+    public long start(ActionDefinition action) {
+        return clock.start(clock, Definition.require(action));
+    }
+
+    @Override
+    public Motion moveTo(Object destination) {
+        return new MotionAction(MotionAction.Kind.MOVE, destination);
+    }
+
+    @Override
+    public Motion homeTo(Object destination) {
+        return new MotionAction(MotionAction.Kind.HOME, destination);
+    }
+
+    @Override
+    public Motion follow(Object destination) {
+        return new MotionAction(MotionAction.Kind.FOLLOW, destination);
+    }
+
+    @Override
+    public Motion face(Object destination) {
+        return new MotionAction(MotionAction.Kind.FACE, destination);
+    }
+
+    @Override
+    public Motion rotateTowards(Object destination, float radiansPerSecond) {
+        return new MotionAction(MotionAction.Kind.TURN, destination).speed(radiansPerSecond);
+    }
+
+    @Override
+    public Motion followPath(Path<Vector2> path, float seconds) {
+        return new MotionAction(MotionAction.Kind.PATH, path).duration(seconds);
+    }
+
+    @Override
+    public Motion arcTo(Object destination, Motion.Space space, Arc arc) {
+        return new MotionAction(MotionAction.Kind.ARC, destination).arc(space, arc);
+    }
+
+    @Override
+    public Motion orbitAround(Object center) {
+        return new MotionAction(MotionAction.Kind.ORBIT, center);
     }
 
     @Override
@@ -106,6 +161,94 @@ final class SceneActions implements ActionsAPI {
         return new Callback(task);
     }
 
+    @Override
+    public ActionDefinition remove() {
+        return new Removal();
+    }
+
+    private static final class Removal extends Definition {
+        Removal() {
+            super(0f, Channel.REMOVE);
+        }
+
+        @Override
+        void validate(Object target, ECSAPI owner) {
+            ActionTargets.require(target, Channel.REMOVE, 0, 0);
+        }
+
+        @Override
+        void apply(Execution entry, float progress, boolean firstStep, boolean done) {
+            ActionTargets.remove(entry.target);
+        }
+    }
+
+    @Override
+    public ActionDefinition tintTo(Color color, float seconds, Interpolation curve) {
+        if (color == null || !Float.isFinite(color.r) || !Float.isFinite(color.g) || !Float.isFinite(color.b)) {
+            throw new IllegalArgumentException("Expected a finite tint.");
+        }
+        return new Tween(Channel.ALPHA, false, color.a, 0, seconds, curve, new Color(color));
+    }
+
+    @Override
+    public ActionDefinition pulse(float factor, float seconds, Interpolation curve) {
+        return new Tween(Channel.SCALE, true, factor, factor, seconds, curve);
+    }
+
+    @Override
+    public ActionDefinition interpolate(float from, float to, float seconds, Interpolation curve, FloatSetter setter) {
+        if (setter == null || !Float.isFinite(from) || !Float.isFinite(to)
+                || !Float.isFinite(seconds) || seconds < 0 || curve == null) {
+            throw new IllegalArgumentException("Expected a finite tween and property setter.");
+        }
+        return new Property(from, to, seconds, curve, setter);
+    }
+
+    private static final class Property extends Definition {
+        private final float from, to;
+        private final Interpolation curve;
+
+        Property(float from, float to, float seconds, Interpolation curve, FloatSetter setter) {
+            super(seconds, 0, null, new FloatSetter[]{setter});
+            this.from = from;
+            this.to = to;
+            this.curve = curve;
+        }
+
+        @Override
+        void apply(Execution entry, float progress, boolean firstStep, boolean done) {
+            long token = entry.token;
+            float weight = weight(curve, progress, done);
+            float value = done ? to : (float) (from + ((double) to - from) * weight);
+            if (!Float.isFinite(value)) {
+                throw new IllegalArgumentException("Invalid property sample.");
+            }
+            if (entry.live(token)) {
+                try {
+                    properties[0].set(value);
+                } catch (RuntimeException failure) {
+                    throw new IllegalStateException("Action setter failed.", failure);
+                }
+            }
+        }
+    }
+
+    static float weight(Interpolation curve, float progress, boolean done) {
+        if (done) {
+            return 1f;
+        }
+        float weight;
+        try {
+            weight = curve.apply(progress);
+        } catch (RuntimeException failure) {
+            throw new IllegalArgumentException("Action interpolation failed.", failure);
+        }
+        if (!Float.isFinite(weight)) {
+            throw new IllegalArgumentException("Invalid action interpolation result.");
+        }
+        return weight;
+    }
+
     private static final class Callback extends Definition {
         private final Runnable task;
 
@@ -130,11 +273,18 @@ final class SceneActions implements ActionsAPI {
         private final float x, y;
         private final Interpolation curve;
 
+        private final Color tint;
+
         Tween(Channel channel, boolean relative, float x, float y, float seconds, Interpolation curve) {
+            this(channel, relative, x, y, seconds, curve, null);
+        }
+
+        Tween(Channel channel, boolean relative, float x, float y, float seconds, Interpolation curve, Color tint) {
             super(seconds, channel);
             if (!Float.isFinite(x) || !Float.isFinite(y) || curve == null) {
                 throw new IllegalArgumentException("Expected finite action parameters and an interpolation.");
             }
+            this.tint = tint;
             this.channel = channel;
             this.relative = relative;
             this.x = x;
@@ -143,28 +293,29 @@ final class SceneActions implements ActionsAPI {
         }
 
         @Override
-        void validate(EntityRef target) {
-            switch (channel) {
-                case POSITION:
-                    PixscapeApiImpl.requireActionPosition(target);
-                    if (relative) {
-                        endpoint(target.transform().x(), x);
-                        endpoint(target.transform().y(), y);
-                    }
-                    break;
-                case ROTATION:
-                    PixscapeApiImpl.requireActionRotation(target, endpoint(target.transform().rotationRad(), x));
-                    break;
-                case SCALE:
-                    PixscapeApiImpl.requireActionScale(target, x, y);
-                    break;
-                case ALPHA:
-                    if (!target.sprite().exists()) {
-                        throw new IllegalArgumentException("Alpha requires an existing sprite or animation.");
-                    }
-                    break;
-                default:
-                    throw new AssertionError(channel);
+        void validate(Object target, ECSAPI owner) {
+            ActionTargets.require(target, channel, x, y);
+            if (tint != null && !(target instanceof EntityRef || target instanceof Actor || target instanceof ActionTarget.Tint)) {
+                throw new IllegalArgumentException("Expected a color target.");
+            }
+            if (relative) {
+                if (channel == Channel.POSITION) {
+                    endpoint(ActionTargets.x(target), x);
+                    endpoint(ActionTargets.y(target), y);
+                } else if (channel == Channel.ROTATION) {
+                    ActionTargets.require(target, channel, endpoint(ActionTargets.rotation(target), x), 0);
+                } else {
+                    float sx = ActionTargets.scaleX(target) * x;
+                    float sy = ActionTargets.scaleY(target) * y;
+                    finite(sx, sy);
+                    ActionTargets.require(target, channel, sx, sy);
+                }
+            }
+        }
+
+        private static void finite(float x, float y) {
+            if (!Float.isFinite(x) || !Float.isFinite(y)) {
+                throw new IllegalArgumentException("Invalid tween sample.");
             }
         }
 
@@ -177,66 +328,72 @@ final class SceneActions implements ActionsAPI {
         }
 
         private void capture(Execution entry) {
-            EntityRef target = entry.target;
-            if (channel == Channel.ALPHA) {
-                TintComponent tint = target.ecs().world().getMapper(TintComponent.class).get(target.entityId());
-                entry.startX = (tint.rgba & 255) / 255f;
-                return;
-            }
-            TransformFacade pose = target.transform();
-            if (channel == Channel.POSITION) {
-                entry.startX = pose.x();
-                entry.startY = pose.y();
-            } else if (channel == Channel.ROTATION) {
-                entry.startX = pose.rotationRad();
-            } else {
-                entry.startX = pose.scaleX();
-                entry.startY = pose.scaleY();
+            Object target = entry.target;
+            switch (channel) {
+                case POSITION:
+                    entry.startX = ActionTargets.x(target);
+                    entry.startY = ActionTargets.y(target);
+                    break;
+                case ROTATION:
+                    entry.startX = ActionTargets.rotation(target);
+                    break;
+                case SCALE:
+                    entry.startX = ActionTargets.scaleX(target);
+                    entry.startY = ActionTargets.scaleY(target);
+                    break;
+                case ALPHA:
+                    ActionTargets.captureColor(entry, tint != null);
+                    break;
+                default:
+                    throw new AssertionError(channel);
             }
         }
 
         @Override
         void apply(Execution entry, float progress, boolean firstStep, boolean done) {
-            EntityRef target = entry.target;
+            Object target = entry.target;
             if (firstStep) {
-                validate(target);
+                validate(target, null);
                 capture(entry);
             }
             long token = entry.token;
-            float weight;
-            try {
-                weight = done ? 1f : curve.apply(progress);
-            } catch (RuntimeException failure) {
-                throw new IllegalArgumentException("Action interpolation failed.", failure);
-            }
-            // Custom curves can cancel or replace this execution, even reusing its slot.
-            if (entry.token != token) {
+            boolean pulse = channel == Channel.SCALE && relative;
+            float fraction = pulse ? 1f - Math.abs(2f * progress - 1f) : progress;
+            float weight = weight(curve, fraction, pulse ? fraction == 1f || done : done);
+            if (!entry.live(token)) {
                 return;
             }
-            if (!target.exists() || !Float.isFinite(weight)) {
-                throw new IllegalArgumentException("Invalid action target or interpolation result.");
-            }
             if (channel == Channel.ALPHA) {
-                if (!target.sprite().exists()) {
-                    throw new IllegalStateException("Sprite capability lost during alpha action.");
+                ActionTargets.require(target, channel, x, y);
+                float alpha = sample(entry.startX, x, weight, done);
+                if (tint == null) {
+                    ActionTargets.alpha(target, alpha);
+                } else {
+                    ActionTargets.tint(target, sample(entry.startY, tint.r, weight, done),
+                            sample(entry.startZ, tint.g, weight, done), sample(entry.startW, tint.b, weight, done), alpha);
                 }
-            } else if (!target.ecs().world().getMapper(TransformComponent.class).has(target.entityId())) {
-                throw new IllegalStateException("Transform lost during action.");
+                return;
             }
-
+            ActionTargets.checkTransform(target);
+            if (pulse) {
+                float multiplier = done ? 1f : MathUtils.lerp(1f, x, weight);
+                float sx = entry.startX * multiplier, sy = entry.startY * multiplier;
+                finite(sx, sy);
+                ActionTargets.scale(target, sx, sy);
+                return;
+            }
             float a = sample(entry.startX, x, weight, done);
+            float b = sample(entry.startY, y, weight, done);
+            finite(a, b);
             switch (channel) {
                 case POSITION:
-                    target.transform().setPosition(a, sample(entry.startY, y, weight, done));
+                    ActionTargets.position(target, a, b);
                     break;
                 case ROTATION:
-                    target.transform().setRotationRad(a);
+                    ActionTargets.rotate(target, a);
                     break;
                 case SCALE:
-                    target.transform().setScale(a, sample(entry.startY, y, weight, done));
-                    break;
-                case ALPHA:
-                    target.sprite().setAlpha(a);
+                    ActionTargets.scale(target, a, b);
                     break;
                 default:
                     throw new AssertionError(channel);

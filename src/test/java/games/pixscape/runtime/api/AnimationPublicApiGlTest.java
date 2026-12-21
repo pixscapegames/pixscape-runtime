@@ -38,6 +38,49 @@ public class AnimationPublicApiGlTest {
     private EntityRef actor;
 
     @Test
+    public void publishedAnchorsAndGuidedArrivalUseTheExistingSceneClock() {
+        scene(() -> {
+            ActionsAPI actions = api.actions();
+            actor.animation().pause();
+            actor.transform().setPose(12, 16, .37f);
+            actor.spatial().addFootprint().setFootprint(4, -2, 3);
+            tick(0);
+            Vector2 expected = new Vector2(), probe = new Vector2();
+            for (Motion.Anchor anchor : Motion.Anchor.values()) {
+                switch (anchor) {
+                    case ORIGIN: actor.transform().origin(expected); break;
+                    case CENTER: actor.transform().center(expected); break;
+                    case BOTTOM_CENTER: actor.transform().bottomCenter(expected); break;
+                    case FOOTPRINT: assertTrue(actor.spatial().center(expected)); break;
+                    default: throw new AssertionError(anchor);
+                }
+                actions.start(probe, actions.follow(actor).anchor(anchor).offset(-2, 5));
+                tick(.1f);
+                assertEquals(expected.add(-2, 5), probe);
+            }
+            actor.transform().imageToWorld(4, 7, expected);
+            actions.start(probe, actions.follow(actor).imagePoint(4, 7));
+            tick(.1f);
+            assertEquals(expected, probe);
+
+            EntityRef shot = api.animations().spawn("Reach", -20, 0).entity();
+            int[] impacts = {0};
+            long token = actions.start(shot, actions.sequence(
+                    actions.homeTo(actor).speed(600).arrivalRadius(12).faceDirection(),
+                    actions.run(() -> impacts[0]++), actions.remove()));
+            tick(.01f);
+            actor.transform().setPosition(40, 20);
+            engine.render();
+            assertEquals(0, impacts[0]);
+            tick(1);
+            tick(.2f);
+            assertEquals(1, impacts[0]);
+            assertFalse(shot.exists());
+            assertFalse(actions.isRunning(token));
+        });
+    }
+
+    @Test
     public void renderedMotionAndFadeMatchDirectFacadeWrites() {
         scene(() -> {
             actor.animation().play(1, null).pause();

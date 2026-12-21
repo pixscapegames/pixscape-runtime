@@ -1,6 +1,9 @@
 package games.pixscape.runtime.api;
 
+import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.math.Interpolation;
+import com.badlogic.gdx.math.Path;
+import com.badlogic.gdx.math.Vector2;
 
 /**
  * Scene-owned actions on the engine thread. Reacquire after scene replacement.
@@ -13,6 +16,13 @@ import com.badlogic.gdx.math.Interpolation;
  * Alpha alone is clamped. A non-finite result, an exception from the curve, a lost
  * capability or a forbidden write cancels that action without applying the sample.
  * A custom curve must be safe to share across executions.</p>
+ *
+ * <p>Destinations can be EntityRef, Actor, Vector2 or ActionTarget.Point. Visual
+ * anchors read the last published pose. An unparented origin reads current authored
+ * x/y, so it can observe an earlier action in this update. Bare points inherit the
+ * mobile's frame. Actor anchors use localToStageCoordinates, with the pivot as origin.
+ * Entity and actor destinations convert through layer and stage coordinates into
+ * the mobile's parent space. HUD transfers wait for a usable viewport.</p>
  *
  * <p>Zero duration writes on the next positive update. Position, rotation, scale and
  * alpha have independent channels. Direct writes do not cancel actions. Explicitly
@@ -36,6 +46,23 @@ public interface ActionsAPI {
      * @throws IllegalStateException for a retired scene or a Physics-owned pose
      */
     long start(EntityRef target, ActionDefinition action);
+
+    /**
+     * Also accepts Vector2, Scene2D Actor and ActionTarget capabilities by identity.
+     * Scene2D writes are parent-local (degrees converted at the boundary). Attached
+     * actors must remain attached. Detached actors may be used for layout-free work.
+     */
+    default long start(Object mobile, ActionDefinition action) {
+        if (mobile instanceof EntityRef) {
+            return start((EntityRef) mobile, action);
+        }
+        throw new UnsupportedOperationException("Non-entity targets are unavailable.");
+    }
+
+    /** Runs a composition of callbacks, timers or primitive setters without a mobile. */
+    default long start(ActionDefinition action) {
+        throw new UnsupportedOperationException("Standalone actions are unavailable.");
+    }
 
     /** False for unknown, canceled, completed or retired executions. */
     boolean isRunning(long token);
@@ -109,12 +136,91 @@ public interface ActionsAPI {
         return fadeOut(duration, Interpolation.linear);
     }
 
+    @FunctionalInterface
+    interface FloatSetter {
+        void set(float value);
+    }
+
+    /** Freeze the destination on entry. Choose duration or speed. */
+    default Motion moveTo(Object destination) {
+        throw new UnsupportedOperationException("moveTo is unavailable.");
+    }
+
+    /** Track the destination until arrival. A timed step reaches the current endpoint. */
+    default Motion homeTo(Object destination) {
+        throw new UnsupportedOperationException("homeTo is unavailable.");
+    }
+
+    /** Follow indefinitely. Direct by default. See Motion.smoothing for the time response. */
+    default Motion follow(Object destination) {
+        throw new UnsupportedOperationException("follow is unavailable.");
+    }
+
+    /** Instantly face a point, preserving rotation when coincident. */
+    default Motion face(Object destination) {
+        throw new UnsupportedOperationException("face is unavailable.");
+    }
+
+    /** Turn at most this many radians per second along the shortest arc. */
+    default Motion rotateTowards(Object destination, float radiansPerSecond) {
+        throw new UnsupportedOperationException("rotateTowards is unavailable.");
+    }
+
+    /** Prepare a path before choosing its speed or duration. */
+    default Motion followPath(Path<Vector2> path) {
+        return followPath(path, 1f);
+    }
+
+    /** Borrow a LibGDX path. Keep it unchanged during use. Rebuild the speed definition after edits. */
+    default Motion followPath(Path<Vector2> path, float seconds) {
+        throw new UnsupportedOperationException("followPath is unavailable.");
+    }
+
+    /** Live arc in the specified mobile space. Use fixedDestination() for a snapshot. */
+    default Motion arcTo(Object destination, Motion.Space space, Arc arc) {
+        throw new UnsupportedOperationException("arcTo is unavailable.");
+    }
+
+    /** One counterclockwise revolution from +X around a live center. */
+    default Motion orbitAround(Object center) {
+        throw new UnsupportedOperationException("orbitAround is unavailable.");
+    }
+
+    /** Remove the mobile through its native lifecycle. Use last in a sequence. */
+    default ActionDefinition remove() {
+        throw new UnsupportedOperationException("remove is unavailable.");
+    }
+
+    /** Snapshot RGBA. Claims alpha too. */
+    default ActionDefinition tintTo(Color color, float seconds, Interpolation curve) {
+        throw new UnsupportedOperationException("tintTo is unavailable.");
+    }
+
+    /** Scale to a relative factor then restore both original axes. */
+    default ActionDefinition pulse(float factor, float seconds, Interpolation curve) {
+        throw new UnsupportedOperationException("pulse is unavailable.");
+    }
+
+    /** Primitive property tween. Reuse the same setter instance to identify its property. */
+    default ActionDefinition interpolate(float from, float to, float seconds, Interpolation curve, FloatSetter setter) {
+        throw new UnsupportedOperationException("interpolate is unavailable.");
+    }
+
+    default ActionDefinition tintTo(Color color, float seconds) {
+        return tintTo(color, seconds, Interpolation.linear);
+    }
+
+    default ActionDefinition pulse(float factor, float seconds) {
+        return pulse(factor, seconds, Interpolation.sine);
+    }
+
     /** Waits without writing any property or replacing another action. */
     ActionDefinition delay(float duration);
 
     /**
      * Copies the ordered steps. Each receives the previous remainder, including zero
-     * for instantaneous steps on an exact boundary. An empty sequence is instantaneous.
+     * for instantaneous steps on an exact boundary. A destination snapshot always
+     * waits for positive time. An empty sequence is instantaneous.
      */
     default ActionDefinition sequence(ActionDefinition... actions) {
         throw new UnsupportedOperationException("Action sequences are unavailable.");

@@ -914,6 +914,7 @@ public final class PixscapeApiImpl implements PixscapeAPI {
         private final ECSAPI ecs;
         private final SceneLayerResolver sceneLayers;
         private final EntityHandle handle;
+        private EntityRef cachedParent;
         private TransformFacade transform;
         private SpriteFacade sprite;
         private QuadDeformFacade quadDeform;
@@ -956,11 +957,15 @@ public final class PixscapeApiImpl implements PixscapeAPI {
         public EntityRef parent() {
             World world = handle.world();
             GameObjectTopologyState topology = navigationTopology(world);
-            if (topology == null || TiledEntityRole.of(world, handle.entityId) != TiledEntityRole.NONE) {
-                return null;
+            int parent = topology == null || TiledEntityRole.of(world, handle.entityId) != TiledEntityRole.NONE
+                    ? -1 : topology.parentEntityId[handle.entityId];
+            // Topology remains authoritative. Reuse only the view, never a relationship.
+            if (parent < 0) {
+                cachedParent = null;
+            } else if (cachedParent == null || cachedParent.entityId() != parent || !cachedParent.exists()) {
+                cachedParent = engine.api().entities().ofEntityId(parent);
             }
-            int parent = topology.parentEntityId[handle.entityId];
-            return parent >= 0 ? engine.api().entities().ofEntityId(parent) : null;
+            return cachedParent;
         }
 
         @Override

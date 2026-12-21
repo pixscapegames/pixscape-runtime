@@ -1,5 +1,7 @@
 package games.pixscape.runtime.engine;
 
+import com.badlogic.gdx.math.Bezier;
+import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.math.Interpolation;
 import games.pixscape.runtime.AllocationCounter;
 import games.pixscape.runtime.api.ActionDefinition;
@@ -15,6 +17,61 @@ import static org.junit.Assert.*;
 public class ActionAllocationTest {
     private static final int RESERVED = 64;
     private static final int BURST = 256;
+
+    @Test
+    public void sharedMotionReusesBranchesPointsAndIdentityIndex() throws Exception {
+        try (Harness h = new Harness(asset())) {
+            h.ready();
+            AllocationCounter counter = new AllocationCounter();
+            Vector2[] points = new Vector2[BURST];
+            for (int i = 0; i < BURST; i++) {
+                points[i] = new Vector2();
+            }
+            long[] ids = new long[BURST];
+            long[] first = new long[4], second = new long[4];
+            ActionsAPI actions = h.engine.api().actions();
+            Vector2 end = new Vector2(10, 5);
+            var path = new Bezier<>(new Vector2(), new Vector2(3, 5), end);
+            long start = counter.bytes();
+            var plan = actions.sequence(actions.followPath(path, 1).speed(20), actions.homeTo(end).speed(30));
+            long build = counter.bytes() - start;
+            for (int i = 0; i < 400; i++) {
+                motionBurst(h.engine, actions, plan, points, ids, counter, first);
+            }
+            h.ready();
+            actions = h.engine.api().actions();
+            actions.reserve(RESERVED);
+            motionBurst(h.engine, actions, plan, points, ids, counter, first);
+            motionBurst(h.engine, actions, plan, points, ids, counter, second);
+            System.out.println("Motion bytes plan=" + build + " first=" + java.util.Arrays.toString(first)
+                    + " second=" + java.util.Arrays.toString(second));
+            assertTrue(first[0] > 0);
+            assertArrayEquals(new long[4], second);
+        }
+    }
+
+    private static void motionBurst(PixscapeEngine engine, ActionsAPI actions, ActionDefinition plan,
+                                    Vector2[] points, long[] ids, AllocationCounter counter, long[] bytes) {
+        long start = counter.bytes();
+        for (int i = 0; i < points.length; i++) {
+            ids[i] = actions.start(points[i], plan);
+        }
+        bytes[0] = counter.bytes() - start;
+        start = counter.bytes();
+        engine.update(.1f);
+        bytes[1] = counter.bytes() - start;
+        start = counter.bytes();
+        for (int i = 0; i < points.length; i += 2) {
+            actions.cancel(ids[i]);
+        }
+        bytes[2] = counter.bytes() - start;
+        start = counter.bytes();
+        engine.update(2);
+        bytes[3] = counter.bytes() - start;
+        if (actions.isRunning(ids[0]) || actions.isRunning(ids[1])) {
+            throw new AssertionError("Burst did not finish");
+        }
+    }
 
     private static final class Timer extends ActionExecutions.Definition {
         int samples, finishes;

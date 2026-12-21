@@ -1,7 +1,10 @@
 package games.pixscape.runtime.engine;
 
+import com.badlogic.gdx.math.Interpolation;
 import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.utils.Array;
+import games.pixscape.runtime.AllocationCounter;
+import games.pixscape.runtime.api.ActionsAPI;
 import games.pixscape.runtime.api.EntityRef;
 import games.pixscape.runtime.component.*;
 import games.pixscape.runtime.gameobject.GameObjectAsset;
@@ -14,6 +17,36 @@ import static games.pixscape.runtime.engine.PixscapeEngineGameObjectSpawnTest.*;
 import static org.junit.Assert.*;
 
 public class GameObjectNavigationAndCoordinatesTest {
+    @Test
+    public void followingPublishedMembersReusesParentFramesAndSetterKeys() throws Exception {
+        try (Harness h = new Harness(nestedAsset())) {
+            h.ready();
+            EntityRef mobile = h.spawn().requireMember("visualOnly");
+            EntityRef leader = h.spawn().requireMember("visualOnly");
+            h.frame(0);
+            ActionsAPI actions = h.engine.api().actions();
+            actions.reserve(8);
+            float[] intensity = {0};
+            var plan = actions.parallel(actions.follow(leader).offset(1, 2),
+                    actions.interpolate(0, 1, 1, Interpolation.sine, value -> intensity[0] = value));
+            AllocationCounter counter = new AllocationCounter();
+            for (int pass = 0; pass < 3; pass++) {
+                long before = counter.bytes();
+                for (int i = 0; i < 10000; i++) {
+                    long token = actions.start(mobile, plan);
+                    h.engine.update(.5f);
+                    actions.cancel(token);
+                }
+                long bytes = counter.bytes() - before;
+                if (pass == 2) {
+                    System.out.println("Member follow + setter, 10000 starts, updates and cancellations = " + bytes);
+                    assertEquals(0, bytes);
+                }
+            }
+            assertEquals(.5f, intensity[0], .0001f);
+        }
+    }
+
     @Test
     public void preparedHierarchyHasIndependentSnapshotsAndReusableBoundedTraversal() throws Exception {
         try (Harness h = new Harness(nestedAsset())) {
@@ -76,7 +109,10 @@ public class GameObjectNavigationAndCoordinatesTest {
             h.frame(0);
             assertTrue(parent.sprite().exists());
             var api = h.engine.api().gameObjects();
+            EntityRef originalParent = leaf.parent();
+            assertSame(originalParent, leaf.parent());
             api.reparent(leaf, parent);
+            assertNotSame(originalParent, leaf.parent());
             assertEquals(parent.entityId(), leaf.parent().entityId());
             assertIds(parent.children(), leaf.entityId());
             assertEquals(3, first.root().descendants().size);

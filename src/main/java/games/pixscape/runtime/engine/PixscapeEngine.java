@@ -1008,7 +1008,7 @@ public final class PixscapeEngine {
             throw new IllegalStateException("Actions require a READY scene.");
         }
         if (actions == null) {
-            actions = new ActionExecutions(api().ecs());
+            actions = new ActionExecutions(api());
         }
         return actions;
     }

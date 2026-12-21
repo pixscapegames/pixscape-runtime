@@ -40,7 +40,7 @@ public interface EntityRef {
 
     /**
      * Current published composition parent, or null for a root, stale reference or absent topology.
-     * O(1); creates an incarnation-bound reference when present, never an identity/component.
+     * O(1). Reuses the reference while the published parent and its incarnation are unchanged.
      * Prepared spawn hierarchies are readable immediately; published reparenting is reflected
      * immediately. Scheduled deletion remains visible until normal publication. No synchronization
      * or physics step is performed. Structural Tiled ownership (map to layers) is excluded;
