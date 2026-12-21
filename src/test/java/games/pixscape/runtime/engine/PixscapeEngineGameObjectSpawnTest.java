@@ -843,6 +843,28 @@ public class PixscapeEngineGameObjectSpawnTest {
         failureAndRetry(3);
     }
 
+    @Test
+    public void scaledFactoryRejectsPhysicalResizeAndRollsBackPartialUnitSpawn() throws Exception {
+        try (Harness h = new Harness(asset())) {
+            h.ready();
+            var factory = h.engine.api().gameObjects().prepare("declared");
+            var policy = games.pixscape.runtime.api.GameObjectFactory.Footprints.SCALE_AUTHORED;
+            GameObjectInstance existing = h.spawn();
+            Body body = h.player(existing);
+            int traversal = h.hierarchy().topology().traversalSize;
+            assertThrows(IllegalArgumentException.class, () -> factory.spawnScaled(100, 200, 0, .9f, policy));
+            SpawnPhysicsProbe probe = new SpawnPhysicsProbe(h.engine.getBox2dSyncSystem());
+            probe.failJoint = 2;
+            assertThrows(IllegalStateException.class, () -> factory.spawnScaled(100, 200, 0, 1, policy));
+            assertEquals(traversal, h.hierarchy().topology().traversalSize);
+            assertEquals(2, h.nativeWorld().getBodyCount());
+            assertEquals(2, h.nativeWorld().getJointCount());
+            assertSame(body, h.player(existing));
+            probe.failJoint = 0;
+            h.assertComplete(factory.spawnScaled(100, 200, 0, 1, policy), 4, 4);
+        }
+    }
+
     private void failureAndRetry(int kind) throws Exception {
         try (Harness h = new Harness(asset())) {
             h.ready();

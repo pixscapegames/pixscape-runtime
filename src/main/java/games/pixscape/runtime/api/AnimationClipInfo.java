@@ -20,7 +20,7 @@ public interface AnimationClipInfo {
     /**
      * Seconds for one pass at the definition's FPS, independent of entity playback settings.
      * Uses the same count divided by FPS as {@link AnimationFacade#isFinished()}.
-     * Frame sampling divides time by the rounded frame interval, so a looping animation
+     * Automatic playback divides time by the rounded frame interval, so a looping animation
      * can wrap at a slightly different time.
      */
     float duration();

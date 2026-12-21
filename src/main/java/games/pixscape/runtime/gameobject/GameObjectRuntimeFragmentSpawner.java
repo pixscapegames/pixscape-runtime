@@ -3,16 +3,19 @@ package games.pixscape.runtime.gameobject;
 import com.artemis.World;
 import com.artemis.utils.IntBag;
 import com.badlogic.gdx.files.FileHandle;
+import com.badlogic.gdx.math.Affine2;
 import com.badlogic.gdx.utils.Array;
 import com.badlogic.gdx.utils.IntArray;
 import com.badlogic.gdx.utils.IntIntMap;
 import com.badlogic.gdx.utils.IntMap;
 import com.badlogic.gdx.utils.ObjectIntMap;
+import games.pixscape.runtime.api.GameObjectFactory.Footprints;
 import games.pixscape.runtime.api.MemberPlacement;
 import games.pixscape.runtime.component.*;
 import games.pixscape.runtime.component.light.ConeLightComponent;
 import games.pixscape.runtime.component.light.PointLightComponent;
 import games.pixscape.runtime.component.physics.*;
+import games.pixscape.runtime.component.spatial.SpatialFootprintComponent;
 import games.pixscape.runtime.component.spatial.SpatialRepresentationComponent;
 import games.pixscape.runtime.loading.SceneMetaRuntime;
 import games.pixscape.runtime.physics.CompiledFixtureData;
@@ -38,6 +41,7 @@ public final class GameObjectRuntimeFragmentSpawner {
     private final SceneMetaRuntime sceneMeta;
     private final AtlasRuntimeService atlasRuntimeService;
     // Owned by the scene spawner, never by a shared immutable definition or a static pool.
+    private final Affine2 scaledFrame = new Affine2();
     private final IntIntMap sourceToStable = new IntIntMap();
     private final IntIntMap sourceToEntity = new IntIntMap();
     private final IntIntMap localJointToEntity = new IntIntMap();
@@ -113,7 +117,7 @@ public final class GameObjectRuntimeFragmentSpawner {
      */
     public SpawnResult spawnPrepared(World world, PreparedGameObject prepared,
                                      float rootWorldX, float rootWorldY) {
-        return spawnPrepared(world, prepared, rootWorldX, rootWorldY, 0, false);
+        return spawnPrepared(world, prepared, rootWorldX, rootWorldY, 0, false, 1f, Footprints.KEEP_AUTHORED);
     }
 
     /**
@@ -127,11 +131,17 @@ public final class GameObjectRuntimeFragmentSpawner {
     /** Destination is prevalidated by the Runtime API before instance allocation. */
     public SpawnResult spawnPreparedRuntime(World world, PreparedGameObject prepared,
                                             float rootWorldX, float rootWorldY, int layerIndex) {
-        return spawnPrepared(world, prepared, rootWorldX, rootWorldY, layerIndex, true);
+        return spawnPreparedRuntime(world, prepared, rootWorldX, rootWorldY, layerIndex, 1f, Footprints.KEEP_AUTHORED);
+    }
+
+    public SpawnResult spawnPreparedRuntime(World world, PreparedGameObject prepared,
+            float rootWorldX, float rootWorldY, int layerIndex, float size, Footprints footprints) {
+        return spawnPrepared(world, prepared, rootWorldX, rootWorldY, layerIndex, true, size, footprints);
     }
 
     private SpawnResult spawnPrepared(World world, PreparedGameObject prepared,
-                                      float rootWorldX, float rootWorldY, int layerIndex, boolean completeRuntime) {
+                                      float rootWorldX, float rootWorldY, int layerIndex, boolean completeRuntime,
+                                      float size, Footprints footprints) {
         if (spawning) {
             throw new IllegalStateException("Game Object spawning is not reentrant.");
         }
@@ -140,6 +150,14 @@ public final class GameObjectRuntimeFragmentSpawner {
         if (completeRuntime && (Float.isNaN(rootWorldX) || Float.isInfinite(rootWorldX)
                 || Float.isNaN(rootWorldY) || Float.isInfinite(rootWorldY))) {
             throw new IllegalArgumentException("Game Object spawn position must be finite.");
+        }
+        if (footprints == null) {
+            throw new IllegalArgumentException("Expected a footprint policy.");
+        }
+        float footprintScale = footprints == Footprints.SCALE_AUTHORED ? size : 1f;
+        if (size != 1f) {
+            prepared.requireSize(size);
+            prepared.placements.validateScale(size, footprintScale, rootWorldX, rootWorldY, scaledFrame);
         }
         if (sceneMeta != null && !sceneMeta.physicsEnabled && prepared.hasPhysics) {
             throw new IllegalStateException(
@@ -171,7 +189,8 @@ public final class GameObjectRuntimeFragmentSpawner {
                 sourceToEntity.put(data.sourceEntityId, entityId);
                 apply(world, entityId, data, asset.rootSourceEntityId,
                         prepared.sourceAssetId, sourceToStable, prepared.bindings.get(data.sourceEntityId),
-                        prepared.physics.get(data.sourceEntityId), shapeIds, rootWorldX, rootWorldY, layerIndex);
+                        prepared.physics.get(data.sourceEntityId), shapeIds, rootWorldX, rootWorldY,
+                        layerIndex, size, footprintScale);
                 identityRegistry.indexEntityImmediately(entityId);
                 if (data.sourceEntityId == asset.rootSourceEntityId) rootEntityId = entityId;
             }
@@ -451,13 +470,15 @@ public final class GameObjectRuntimeFragmentSpawner {
             int rootSourceId, String sourceAssetId, IntIntMap sourceToStable,
             PreparedAssetBinding preparedBinding, PreparedPhysics preparedPhysics,
             PhysicsShapeIdAllocator shapeIds,
-            float rootWorldX, float rootWorldY, int layerIndex) {
+            float rootWorldX, float rootWorldY, int layerIndex, float size, float footprintScale) {
         if (data.transform != null) {
             TransformComponent value = world.getMapper(TransformComponent.class).create(entityId);
             copyTransform(data.transform, value);
             if (data.sourceEntityId == rootSourceId) {
                 value.x = rootWorldX;
                 value.y = rootWorldY;
+                value.scaleX *= size;
+                value.scaleY *= size;
             }
             value.refreshCaches();
         }
@@ -588,8 +609,11 @@ public final class GameObjectRuntimeFragmentSpawner {
             light.shadowResolution = data.coneLight.shadowResolution;
         }
         if (data.spatialFootprint != null) {
-            world.getMapper(games.pixscape.runtime.component.spatial.SpatialFootprintComponent.class)
-                    .create(entityId).set(data.spatialFootprint);
+            SpatialFootprintComponent footprint = world.getMapper(SpatialFootprintComponent.class).create(entityId);
+            footprint.set(data.spatialFootprint);
+            footprint.localOffsetXPx *= footprintScale;
+            footprint.localOffsetYPx *= footprintScale;
+            footprint.radiusPx *= footprintScale;
         }
         if (data.spatialRepresentation != null) {
             SpatialRepresentationComponent height = world.getMapper(SpatialRepresentationComponent.class).create(entityId);
@@ -811,10 +835,17 @@ public final class GameObjectRuntimeFragmentSpawner {
         }
 
         public void copyPlacement(int memberIndex, float size, MemberPlacement out) {
+            requireSize(size);
+            placements.copy(memberIndex, size, out);
+        }
+
+        private void requireSize(float size) {
+            if (!Float.isFinite(size) || size <= 0f) {
+                throw new IllegalArgumentException("Expected a positive finite root multiplier.");
+            }
             if (hasPhysics && size != 1f) {
                 throw new IllegalArgumentException("Cannot resize a Game Object with authored Physics.");
             }
-            placements.copy(memberIndex, size, out);
         }
 
         public int nodeCount() {

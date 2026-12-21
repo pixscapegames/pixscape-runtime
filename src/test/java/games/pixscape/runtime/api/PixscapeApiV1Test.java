@@ -15,6 +15,7 @@ import com.badlogic.gdx.utils.ObjectIntMap;
 import static games.pixscape.runtime.system.ParticlePoolFixture.prepareParticlePool;
 import games.pixscape.runtime.animation.AnimationClipDef;
 import games.pixscape.runtime.animation.AnimationClipDefData;
+import games.pixscape.runtime.animation.AnimationDef;
 import games.pixscape.runtime.animation.AnimationDefData;
 import games.pixscape.runtime.animation.AnimationGeometry;
 import games.pixscape.runtime.component.*;
@@ -1914,6 +1915,30 @@ public class PixscapeApiV1Test {
         Assert.assertFalse(world.getMapper(AssetRefComponent.class).has(bare));
         Assert.assertFalse(world.getMapper(TextureRegionComponent.class).has(bare));
         Assert.assertFalse(world.getMapper(RenderMaterialComponent.class).has(bare));
+    }
+
+    @Test
+    public void manualSamplingUsesPublicBoundariesEvenForFractionalDescendingClips() throws Exception {
+        PixscapeEngine engine = setupEngineWithWorld();
+        AnimationDefData data = singleClipAnimation(1, "hero", 29.97f, "back");
+        data.frameCount = 8;
+        data.clips.clear();
+        data.clips.add(animationClip("back", 6, 4, true));
+        data.clips.add(animationClip("still", 3, 3, false));
+        engine.getAnimationRegistry().put(data);
+        AnimationDef def = engine.getAnimationRegistry().getByAssetId(1);
+        AnimationClipDef clip = def.clip("back");
+        for (int i = 1; i <= 3; i++) {
+            float boundary = i / data.fps;
+            Assert.assertEquals(7 - i, AnimationGeometry.sample(clip, data.fps, Math.nextDown(boundary), true));
+            for (float time : new float[]{boundary, Math.nextUp(boundary)}) {
+                Assert.assertEquals(i == 3 ? 6 : 6 - i, AnimationGeometry.sample(clip, data.fps, time, true));
+                Assert.assertEquals(Math.max(4, 6 - i), AnimationGeometry.sample(clip, data.fps, time, false));
+            }
+        }
+        Assert.assertEquals(6, AnimationGeometry.sample(clip, data.fps, 2 * clip.duration(), true));
+        Assert.assertEquals(4, AnimationGeometry.sample(clip, data.fps, Float.MAX_VALUE, false));
+        Assert.assertEquals(3, AnimationGeometry.sample(def.clip("still"), data.fps, Float.MAX_VALUE, true));
     }
 
     @Test

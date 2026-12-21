@@ -29,6 +29,9 @@ public class AnimationComponent extends PooledComponent {
      */
     public int frame = -1;
 
+    /** Explicit pose awaiting publication or held by an external clock, independent of the last published frame. */
+    public transient int manualFrame = -1;
+
     @Override
     protected void reset() {
         reference = null;
@@ -40,5 +43,6 @@ public class AnimationComponent extends PooledComponent {
         playing = true;
         loop = true;
         frame = -1;
+        manualFrame = -1;
     }
 }

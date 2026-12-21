@@ -73,8 +73,40 @@ public final class AnimationGeometry {
         return changed;
     }
 
+    /** Map a clip-local index in playback order to the global atlas group. */
+    public static int globalFrame(int start, int end, int local) {
+        return start + (end >= start ? local : -local);
+    }
+
+    /** Float timestamps expose the exact public boundaries i / fps, including duration(). */
+    public static int sample(AnimationClipDef clip, float fps, float seconds, boolean loop) {
+        int count = clip.frameCount();
+        if (count == 1) {
+            return clip.start();
+        }
+        if (seconds >= clip.duration()) {
+            if (!loop) {
+                return clip.end();
+            }
+            seconds %= clip.duration();
+        }
+        // A rounded boundary can be just below its mathematical quotient. Compare
+        // the adjacent public boundary directly, without nudging the supplied clock.
+        int local = (int) ((double) seconds * fps);
+        if (local + 1 < count && seconds >= (local + 1) / fps) {
+            local++;
+        }
+        return globalFrame(clip.start(), clip.end(), Math.min(local, count - 1));
+    }
+
     /** The caller selects the source (catalogue or standalone) before stepping the clock. */
     public static int advance(AnimationComponent a, int start, int end, float delta) {
+        if (a.manualFrame >= 0) {
+            if (!a.playing || a.fps == 0f || delta == 0f) {
+                return a.manualFrame;
+            }
+            a.manualFrame = -1;
+        }
         if (!a.playing || a.fps == 0f) {
             if (a.frame >= Math.min(start, end) && a.frame <= Math.max(start, end)) {
                 return a.frame;
@@ -90,6 +122,6 @@ public final class AnimationGeometry {
         int count = Math.abs(end - start) + 1;
         int local = Math.max(0, (int) (a.stateTime / (1f / a.fps)));
         local = a.loop ? local % count : Math.min(local, count - 1);
-        return start + (end >= start ? local : -local);
+        return globalFrame(start, end, local);
     }
 }

@@ -3,6 +3,7 @@ package games.pixscape.runtime.loading;
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.graphics.g2d.TextureAtlas.TextureAtlasData;
+import games.pixscape.runtime.api.GameObjectFactory.Footprints;
 import games.pixscape.runtime.configuration.AtlasFilter;
 import games.pixscape.runtime.loading.RuntimeSceneAtlasLoader.Descriptor;
 import com.badlogic.gdx.utils.Array;
@@ -115,8 +116,13 @@ public final class SceneAvailabilityPlan {
     /** Reuses scene-owned remapping buffers; instance results never borrow those buffers. */
     public games.pixscape.runtime.gameobject.SpawnResult spawnGameObject(com.artemis.World world,
                                                                         String logicalId, float x, float y, int layerIndex) {
+        return spawnGameObject(world, logicalId, x, y, layerIndex, 1f, Footprints.KEEP_AUTHORED);
+    }
+
+    public games.pixscape.runtime.gameobject.SpawnResult spawnGameObject(com.artemis.World world,
+            String logicalId, float x, float y, int layerIndex, float size, Footprints footprints) {
         PreparedGameObject model = requireGameObject(logicalId);
-        return gameObjectSpawner.spawnPreparedRuntime(world, model, x, y, layerIndex);
+        return gameObjectSpawner.spawnPreparedRuntime(world, model, x, y, layerIndex, size, footprints);
     }
 
     public SceneAvailabilityPlan(FileAvailabilityService availability,

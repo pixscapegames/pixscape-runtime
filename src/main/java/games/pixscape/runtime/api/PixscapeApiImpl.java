@@ -20,6 +20,7 @@ import com.badlogic.gdx.utils.ObjectMap;
 import com.badlogic.gdx.utils.Pool;
 import games.pixscape.runtime.animation.AnimationClipDef;
 import games.pixscape.runtime.animation.AnimationDef;
+import games.pixscape.runtime.animation.AnimationGeometry;
 import games.pixscape.runtime.component.*;
 import games.pixscape.runtime.component.light.ConeLightComponent;
 import games.pixscape.runtime.component.light.PointLightComponent;
@@ -605,7 +606,7 @@ public final class PixscapeApiImpl implements PixscapeAPI {
 
         AnimationClipDef clip = def.clip(def.currentClip());
         AtlasRegionMetadata first = binding.frameAt(Math.min(clip.start(), binding.regionCount() - 1));
-        animation.reference = games.pixscape.runtime.animation.AnimationGeometry.reference(
+        animation.reference = AnimationGeometry.reference(
                 first, 0, 0, clip.anchorX(), clip.anchorY(), clip.flipX());
         DimensionsComponent logical = world.getMapper(DimensionsComponent.class).get(entityId);
         logical.width = first.originalWidth;
@@ -2918,6 +2919,7 @@ public final class PixscapeApiImpl implements PixscapeAPI {
             if (a != null) {
                 a.playing = false;
                 a.stateTime = 0f;
+                a.manualFrame = -1;
                 a.frame = -1;
                 markMaterial();
             }
@@ -2929,6 +2931,7 @@ public final class PixscapeApiImpl implements PixscapeAPI {
             AnimationComponent a = anim();
             if (a != null) {
                 a.stateTime = 0f;
+                a.manualFrame = -1;
                 a.frame = -1;
                 a.playing = true;
                 markMaterial();
@@ -2994,6 +2997,10 @@ public final class PixscapeApiImpl implements PixscapeAPI {
                 throw new IllegalArgumentException(
                         "Animation fps must be finite and >= 0, got " + fps + ".");
             }
+            if (a.fps == 0f && fps > 0f && a.manualFrame >= 0 && a.stateTime == 0d) {
+                int local = Math.abs(a.manualFrame - requireClip(activeDef(), a.currentClip).start());
+                a.stateTime = frameStart(local, fps);
+            }
             a.fps = fps;
             return this;
         }
@@ -3004,6 +3011,7 @@ public final class PixscapeApiImpl implements PixscapeAPI {
             if (a != null) {
                 requireFinite("Animation state time", stateTime);
                 a.stateTime = Math.max(0f, stateTime);
+                a.manualFrame = -1;
                 a.frame = -1;
                 markMaterial();
             }
@@ -3074,8 +3082,20 @@ public final class PixscapeApiImpl implements PixscapeAPI {
             World world = animationCapabilityWorld(handle);
             if (world == null) return this;
 
-            AnimationComponent animation = world.getMapper(AnimationComponent.class)
-                    .get(handle.entityId);
+            AnimationComponent animation = world.getMapper(AnimationComponent.class).get(handle.entityId);
+            AssetRefComponent asset = world.getMapper(AssetRefComponent.class).get(handle.entityId);
+            AnimationClipDef clip = requireSelection(animation, asset, def, requestedClip);
+            asset.assetId = def.assetId();
+            animation.fps = def.fps();
+            selectClip(animation, clip.name());
+            if (startPlaying) {
+                animation.playing = true;
+            }
+            return this;
+        }
+
+        private AnimationClipDef requireSelection(AnimationComponent animation, AssetRefComponent asset,
+                                                  AnimationDef def, String requestedClip) {
             if (!animation.animationAssetIds.contains(def.assetId())) {
                 throw new IllegalArgumentException(
                         "Animation entity " + handle.entityId + " does not own Animation asset #"
@@ -3083,31 +3103,78 @@ public final class PixscapeApiImpl implements PixscapeAPI {
             }
 
             String clipName = requestedClip != null ? requestedClip : def.currentClip();
-            requireClip(def, clipName);
+            AnimationClipDef clip = requireClip(def, clipName);
+            requireSpriteBinding(engine, def.assetId(), asset.atlasTag);
+            return clip;
+        }
 
-            AssetRefComponent assetRef = world.getMapper(AssetRefComponent.class)
-                    .get(handle.entityId);
-            requireSpriteBinding(engine, def.assetId(), assetRef.atlasTag);
+        private static AnimationClipDef requireClip(AnimationDef def, String clipName) {
+            AnimationClipDef clip = def == null ? null : def.clip(clipName);
+            if (clip == null) {
+                throw new IllegalArgumentException("Unknown or blank animation clip: '" + clipName + "'.");
+            }
+            return clip;
+        }
 
-            assetRef.assetId = def.assetId();
-            animation.currentClip = clipName;
-            animation.fps = def.fps();
-            animation.stateTime = 0f;
-            animation.frame = -1;
-            if (startPlaying) animation.playing = true;
-            markMaterial();
+        private static double frameStart(int frame, float fps) {
+            // Use the automatic clock's rounded interval. Zero FPS has no time axis.
+            return frame == 0 || fps == 0f ? 0d : frame * (double) (1f / fps);
+        }
+
+        @Override
+        public AnimationFacade setLocalFrame(int frame) {
+            AnimationComponent a = anim();
+            if (a == null) {
+                return this;
+            }
+            AnimationClipDef clip = requireClip(activeDef(), a.currentClip);
+            if (frame < 0 || frame >= clip.frameCount()) {
+                throw new IllegalArgumentException("Local frame " + frame + " outside clip '" + a.currentClip + "'.");
+            }
+            a.stateTime = frameStart(frame, a.fps);
+            a.manualFrame = AnimationGeometry.globalFrame(clip.start(), clip.end(), frame);
             return this;
         }
 
-        private static void requireClip(AnimationDef def, String clipName) {
-            if (def == null || def.clip(clipName) == null) {
-                throw new IllegalArgumentException(
-                        "Unknown or blank animation clip: '" + clipName + "'.");
+        @Override
+        public AnimationFacade sampleClip(int assetId, String clipName, float elapsed, Playback playback) {
+            AnimationComponent a = anim();
+            if (a == null) {
+                return this;
             }
+            requireFinite("Clip time", elapsed);
+            if (playback == null) {
+                throw new IllegalArgumentException("Expected a clip playback mode.");
+            }
+            AnimationDef def = requireDefinition(assetId);
+            AssetRefComponent asset = handle.world().getMapper(AssetRefComponent.class).get(handle.entityId);
+            AnimationClipDef clip = requireSelection(a, asset, def, clipName);
+            boolean loop = playback == Playback.LOOP;
+            float time = Math.max(0f, elapsed);
+            if (!loop) {
+                time = Math.min(time, clip.duration());
+            }
+            int frame = AnimationGeometry.sample(clip, def.fps(), time, loop);
+            if (asset.assetId != assetId || !clip.name().equals(a.currentClip)) {
+                asset.assetId = assetId;
+                a.currentClip = clip.name();
+                a.frame = -1;
+                markMaterial();
+            } else if (a.manualFrame == frame && a.stateTime == time && !a.playing
+                    && a.loop == loop && a.fps == def.fps()) {
+                return this;
+            }
+            a.fps = def.fps();
+            a.loop = loop;
+            a.playing = false;
+            a.stateTime = time;
+            a.manualFrame = frame;
+            return this;
         }
 
         private void selectClip(AnimationComponent animation, String clipName) {
             animation.currentClip = clipName;
+            animation.manualFrame = -1;
             animation.frame = -1;
             animation.stateTime = 0f;
             markMaterial();

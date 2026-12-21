@@ -4,6 +4,7 @@ import com.badlogic.gdx.math.MathUtils;
 import com.badlogic.gdx.math.Vector2;
 import games.pixscape.runtime.AllocationCounter;
 import games.pixscape.runtime.api.GameObjectFactory;
+import games.pixscape.runtime.api.GameObjectFactory.Footprints;
 import games.pixscape.runtime.api.GameObjectMemberInfo;
 import games.pixscape.runtime.api.MemberPlacement;
 import games.pixscape.runtime.component.LayerComponent;
@@ -54,6 +55,74 @@ public class PreparedMemberInfoTest {
         asset.entities.add(entity(14, 1, "duplicate", 7, 0));
         asset.entities.add(entity(16, 1, "duplicate", 8, 0));
         return asset;
+    }
+
+    @Test
+    public void scaledSpawnKeepsLocalMirrorsAndOnlyScalesEachOwnerOnce() throws Exception {
+        GameObjectAsset asset = model();
+        asset.entities.add(entity(17, 7, "sibling", 2, 4));
+        try (Harness h = new Harness(asset)) {
+            h.ready();
+            int layer = h.engine.api().entities().requireStableId(1).entityId();
+            h.engine.getWorld().getMapper(LayerComponent.class).get(layer).spatialEnabled = true;
+            var factory = h.engine.api().gameObjects().prepare("declared");
+            var original = factory.spawn(40, -20);
+            int traversal = h.hierarchy().topology().traversalSize;
+            for (float size : new float[]{0f, -1f, Float.NaN, Float.POSITIVE_INFINITY, Float.MAX_VALUE / 8, Float.MAX_VALUE}) {
+                assertThrows(IllegalArgumentException.class,
+                        () -> factory.spawnScaled(40, -20, 0, size, Footprints.SCALE_AUTHORED));
+            }
+            assertThrows(IllegalArgumentException.class, () -> factory.spawnScaled(0, 0, 0, 1, null));
+            assertEquals(traversal, h.hierarchy().topology().traversalSize);
+            MemberPlacement p = new MemberPlacement();
+            Vector2 expected = new Vector2();
+            Vector2 actual = new Vector2();
+            for (Footprints policy : Footprints.values()) {
+                for (float size : new float[]{.9f, 1f, 1.1f}) {
+                    var instance = factory.spawnScaled(40, -20, 0, size, policy);
+                    factory.requireMemberInfo("leaf").copyPlacement(size, p);
+                    assertEquals(1.25f * size, instance.root().transform().scaleX(), 0f);
+                    var owner = instance.requireMember("branch");
+                    var leaf = instance.requireMember("leaf");
+                    int id = leaf.entityId();
+                    var poses = h.hierarchy().worldTransforms();
+                    assertEquals(40 + p.x, poses.x[id], .0001f);
+                    assertEquals(-20 + p.y, poses.y[id], .0001f);
+                    assertEquals(p.scaleX, poses.scaleX[id], .00001f);
+                    assertEquals(p.scaleY, poses.scaleY[id], .00001f);
+                    assertTrue(poses.scaleX[id] < 0);
+                    assertEquals(owner.entityId(), leaf.spatial().resolvedOwner().entityId());
+                    assertEquals(owner.entityId(), instance.requireMember("sibling").spatial().resolvedOwner().entityId());
+                    assertNull(instance.requireMember("plain").spatial().resolvedOwner());
+                    float factor = policy == Footprints.SCALE_AUTHORED ? size : 1f;
+                    assertEquals(4 * factor, owner.spatial().footprintOffsetX(), 0f);
+                    assertEquals(-2 * factor, owner.spatial().footprintOffsetY(), 0f);
+                    assertEquals(11 * factor, owner.spatial().footprintRadius(), 0f);
+                    assertTrue(p.footprintCenter(factor, expected));
+                    assertTrue(leaf.spatial().center(actual));
+                    // Spatial rotates with the LibGDX sine table, placement with the affine basis.
+                    assertEquals(40 + expected.x, actual.x, .003f);
+                    assertEquals(-20 + expected.y, actual.y, .003f);
+                    h.frame(0);
+                    if (size == 1f) {
+                        int prior = original.requireMember("leaf").entityId();
+                        assertEquals(poses.x[prior], poses.x[id], 0f);
+                        assertEquals(poses.y[prior], poses.y[id], 0f);
+                        assertEquals(poses.scaleX[prior], poses.scaleX[id], 0f);
+                        assertEquals(poses.scaleY[prior], poses.scaleY[id], 0f);
+                    }
+                    assertEquals(11f, original.requireMember("branch").spatial().footprintRadius(), 0f);
+                    instance.despawn();
+                }
+            }
+            original.despawn();
+            h.ready();
+            assertThrows(IllegalStateException.class, () -> factory.spawnScaled(0, 0, 0, 1, Footprints.KEEP_AUTHORED));
+            int nextLayer = h.engine.api().entities().requireStableId(1).entityId();
+            h.engine.getWorld().getMapper(LayerComponent.class).get(nextLayer).spatialEnabled = true;
+            var fresh = h.engine.api().gameObjects().prepare("declared").spawnScaled(0, 0, 0, 2, Footprints.SCALE_AUTHORED);
+            assertEquals(22f, fresh.requireMember("branch").spatial().footprintRadius(), 0f);
+        }
     }
 
     @Test

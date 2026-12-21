@@ -178,6 +178,74 @@ public class AnimationPublicApiGlTest {
         });
     }
 
+    private byte[] publishedPixels(float delta) {
+        engine.update(delta);
+        return actionPixels();
+    }
+
+    @Test
+    public void exactFramesAndExternalClockPublishTheSamePixelsAsOrdinaryPlayback() {
+        scene(() -> {
+            AnimationFacade a = actor.animation();
+            a.play(2, "right").setLoop(false).pause();
+            byte[] first = publishedPixels(0);
+            a.play();
+            byte[] last = publishedPixels(.16f);
+            assertFalse(java.util.Arrays.equals(first, last));
+
+            a.pause().setFps(4).setLocalFrame(0);
+            assertEquals(2, a.frame());
+            assertArrayEquals(first, publishedPixels(.5f));
+            assertEquals(1, a.frame());
+            assertFalse(a.isPlaying());
+            assertFalse(a.isLooping());
+            assertEquals(4f, a.fps(), 0f);
+            a.setLocalFrame(1);
+            assertArrayEquals(last, publishedPixels(0));
+            assertEquals(.25f, a.stateTime(), 0f);
+            a.setFps(0).setLocalFrame(1).play();
+            byte[] frozen = publishedPixels(1);
+            assertEquals(0f, a.stateTime(), 0f);
+            assertArrayEquals(last, frozen);
+            a.setFps(8).setLoop(true);
+            assertArrayEquals(first, publishedPixels(.125f));
+
+            a.play(2, "reverse").pause().setLocalFrame(0);
+            assertArrayEquals(last, publishedPixels(0));
+            a.setLocalFrame(1);
+            assertArrayEquals(first, publishedPixels(0));
+            a.play(2, "left").pause();
+            byte[] mirrored = publishedPixels(0);
+            a.setLocalFrame(1).setLocalFrame(0);
+            assertArrayEquals(mirrored, publishedPixels(0));
+
+            AnimationFacade.Playback loop = AnimationFacade.Playback.LOOP;
+            for (float time : new float[]{-1f, 0f, Math.nextDown(.125f), .125f, Math.nextUp(.125f),
+                    Math.nextDown(.25f), .25f, Math.nextUp(.25f), 0f}) {
+                a.sampleClip(2, "right", time, loop);
+                byte[] pixels = publishedPixels(.42f);
+                assertFalse(a.isPlaying());
+                assertEquals(Math.max(0f, time), a.stateTime(), 0f);
+                int expected = time >= .125f && time < .25f ? 2 : 1;
+                assertEquals(expected, a.frame());
+                assertArrayEquals(expected == 1 ? first : last, pixels);
+                a.sampleClip(2, "right", time, loop);
+                assertEquals(expected, a.frame());
+            }
+            a.sampleClip(1, null, 0f, loop);
+            tick(0);
+            assertEquals(1, actor.sprite().assetId());
+            for (float time : new float[]{Math.nextDown(.25f), .25f, Math.nextUp(.25f), 100f}) {
+                a.sampleClip(2, "right", time, AnimationFacade.Playback.HOLD_LAST);
+                assertArrayEquals(last, publishedPixels(.5f));
+                assertEquals(Math.min(time, .25f), a.stateTime(), 0f);
+                assertEquals(time >= .25f, a.isFinished());
+            }
+            a.sampleClip(2, "right", 0f, loop).play();
+            assertArrayEquals(last, publishedPixels(.125f));
+        });
+    }
+
     @Test
     public void selectionAndFailureAreAtomicOnPausedTrimmedFrame() {
         scene(() -> {
@@ -195,6 +263,16 @@ public class AnimationPublicApiGlTest {
             assertThrows(IllegalArgumentException.class, () -> api.animations().spawn(3, 0, 0));
             assertThrows(IllegalArgumentException.class, () -> api.animations().get(null));
             unchanged(a);
+            AnimationFacade.Playback loop = AnimationFacade.Playback.LOOP;
+            reject(a, () -> a.setLocalFrame(-1));
+            reject(a, () -> a.setLocalFrame(2));
+            reject(a, () -> a.sampleClip(1, "idle", 0, null));
+            reject(a, () -> a.sampleClip(3, null, 0, loop));
+            reject(a, () -> a.sampleClip(99, null, 0, loop));
+            reject(a, () -> a.sampleClip(1, "missing", 0, loop));
+            for (float badTime : new float[]{Float.NaN, Float.NEGATIVE_INFINITY, Float.POSITIVE_INFINITY}) {
+                reject(a, () -> a.sampleClip(1, "idle", badTime, loop));
+            }
             for (String bad : new String[]{null, "", " ", "Right", " right ", "missing"}) {
                 assertFalse(a.hasAnimation(bad, null));
                 assertFalse(a.hasClip(bad));

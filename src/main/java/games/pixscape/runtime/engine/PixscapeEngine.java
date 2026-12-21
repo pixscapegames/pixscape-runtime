@@ -17,6 +17,7 @@ import com.badlogic.gdx.utils.GdxRuntimeException;
 import com.badlogic.gdx.utils.IntArray;
 import com.badlogic.gdx.utils.ObjectIntMap;
 import com.badlogic.gdx.utils.Queue;
+import games.pixscape.runtime.api.GameObjectFactory.Footprints;
 import games.pixscape.runtime.api.*;
 import games.pixscape.runtime.component.*;
 import games.pixscape.runtime.configuration.PlatformTarget;
@@ -661,14 +662,20 @@ public final class PixscapeEngine {
 
     private GameObjectInstance spawnPreparedGameObject(String logicalId, float x, float y,
                                                        int layerIndex, EntityRef capturedDestination) {
-        GameObjectRuntimeFragmentSpawner.PreparedGameObject model = activeSceneAvailability.requireGameObject(logicalId);
+        return spawnPreparedGameObject(logicalId, activeSceneAvailability.requireGameObject(logicalId),
+                x, y, layerIndex, capturedDestination, 1f, Footprints.KEEP_AUTHORED);
+    }
+
+    private GameObjectInstance spawnPreparedGameObject(String logicalId,
+            GameObjectRuntimeFragmentSpawner.PreparedGameObject model, float x, float y,
+            int layerIndex, EntityRef capturedDestination, float size, Footprints footprints) {
         api(); // Initializes the shared API-owned layer resolver if needed.
         int destination = publicApi.requireGameObjectSpawnLayer(layerIndex, model.hasFootprints());
         if (capturedDestination != null
                 && (!capturedDestination.exists() || capturedDestination.entityId() != destination)) {
             throw new IllegalStateException("Deferred Game Object destination was removed or replaced: layer index " + layerIndex + ".");
         }
-        SpawnResult result = activeSceneAvailability.spawnGameObject(world, logicalId, x, y, layerIndex);
+        SpawnResult result = activeSceneAvailability.spawnGameObject(world, logicalId, x, y, layerIndex, size, footprints);
         return new SpawnedGameObjectInstance(world, result, api().entities(),
                 model.memberNames());
     }
@@ -723,8 +730,12 @@ public final class PixscapeEngine {
 
             @Override
             public GameObjectInstance spawn(float x, float y, int layerIndex) {
-                current();
-                return spawnPreparedGameObject(logicalId, x, y, layerIndex, null);
+                return spawnScaled(x, y, layerIndex, 1f, Footprints.KEEP_AUTHORED);
+            }
+
+            @Override
+            public GameObjectInstance spawnScaled(float x, float y, int layerIndex, float size, Footprints footprints) {
+                return spawnPreparedGameObject(logicalId, current(), x, y, layerIndex, null, size, footprints);
             }
 
             @Override

@@ -178,6 +178,36 @@ public interface AnimationFacade {
      */
     AnimationFacade setStateTime(float stateTime);
 
+    /** End of an externally timed clip. */
+    enum Playback {
+        LOOP, HOLD_LAST
+    }
+
+    /**
+     * Select a zero-based frame in playback order within the current clip, including
+     * descending clips. Uses frame times the automatic interval (1f / fps), preserving rate,
+     * loop, mirror and play/pause. The normal publication step applies the selection.
+     * Playing advances from that boundary by the next delta. At zero FPS the selected
+     * frame is held at time zero until a positive rate establishes its start time.
+     * Invalid indices reject before mutation. Stale or incomplete handles are inert.
+     */
+    default AnimationFacade setLocalFrame(int frame) {
+        throw new UnsupportedOperationException("Local frame selection is not supported");
+    }
+
+    /**
+     * Sample an owned animation at absolute clip seconds and leave it paused at the
+     * definition's positive FPS. Null clip selects the authored default. Negative
+     * time clamps to zero. LOOP wraps at duration() and retains absolute time,
+     * HOLD_LAST stops at duration(). One-frame clips always show their sole frame.
+     * Non-finite times, missing playback mode and invalid selections reject atomically.
+     * As with play, stale or incomplete handles are inert. Read the resulting frame
+     * after normal publication. Call play() to hand timing back to the engine.
+     */
+    default AnimationFacade sampleClip(int assetId, String clip, float elapsed, Playback playback) {
+        throw new UnsupportedOperationException("External clip sampling is not supported");
+    }
+
     boolean isPlaying();
 
     boolean isLooping();

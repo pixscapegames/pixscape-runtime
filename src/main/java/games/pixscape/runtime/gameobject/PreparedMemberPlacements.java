@@ -78,9 +78,31 @@ final class PreparedMemberPlacements {
         return id > 0 && ids != null && ids.contains(id);
     }
 
+    /** Check the whole hierarchy before allocating any identities. Flat leaves are legal. */
+    void validateScale(float size, float footprintScale, float rootX, float rootY, Affine2 frame) {
+        float sx = root.scaleX * size;
+        float sy = root.scaleY * size;
+        for (Node node : nodes) {
+            float x = sx * node.sx, y = sy * node.sy;
+            resolve(node, size, frame);
+            if (!Float.isFinite(x) || !Float.isFinite(y)
+                    || !Float.isFinite(rootX + node.positionX(frame)) || !Float.isFinite(rootY + node.positionY(frame))
+                    || (node.data.gameObject != null && (x <= 0f || y != x))) {
+                throw new IllegalArgumentException("Invalid scaled Game Object transform.");
+            }
+            SpatialFootprintComponent fp = node.data.spatialFootprint;
+            if (fp != null && footprintScale != 1f
+                    && (!Float.isFinite(fp.localOffsetXPx * footprintScale)
+                    || !Float.isFinite(fp.localOffsetYPx * footprintScale)
+                    || !Float.isFinite(fp.radiusPx * footprintScale) || fp.radiusPx * footprintScale <= 0f)) {
+                throw new IllegalArgumentException("Invalid scaled Spatial footprint.");
+            }
+        }
+    }
+
     void copy(int index, float size, MemberPlacement out) {
-        if (out == null || !Float.isFinite(size) || size <= 0f) {
-            throw new IllegalArgumentException("Expected a positive finite root multiplier and placement output.");
+        if (out == null) {
+            throw new IllegalArgumentException("Expected a placement output.");
         }
         Node node = nodes[index + 1];
         Node owner = node.owner < 0 ? null : nodes[node.owner];
