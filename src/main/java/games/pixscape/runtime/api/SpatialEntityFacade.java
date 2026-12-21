@@ -1,5 +1,7 @@
 package games.pixscape.runtime.api;
 
+import com.badlogic.gdx.math.Vector2;
+
 /** Independent footprint ownership and explicit per-visual representation settings.
  * Footprint getters/setters address this entity only. Use resolvedOwner() explicitly to edit
  * an inherited footprint. Rectangle coordinates are logical image pixels before deformation,
@@ -14,6 +16,16 @@ public interface SpatialEntityFacade {
 
     /** Cached incarnation-safe handle of the nearest footprint owner, or null. */
     EntityRef resolvedOwner();
+
+    /**
+     * Effective owner's published footprint center, in layer pixels before parallax.
+     * Uses the standalone authored pose if unpublished. Visual scale and altitude do
+     * not affect it. Returns false without writing for absent, stale or unresolved data.
+     * Read the radius on resolvedOwner().spatial().
+     */
+    default boolean center(Vector2 out) {
+        throw new UnsupportedOperationException("Spatial center is not supported");
+    }
 
     /** Adds the default footprint if absent and initializes unconfigured visuals in its subtree. */
     SpatialEntityFacade addFootprint();

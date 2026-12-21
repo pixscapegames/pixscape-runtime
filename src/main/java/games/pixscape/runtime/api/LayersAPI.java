@@ -1,5 +1,6 @@
 package games.pixscape.runtime.api;
 
+import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.math.Vector2;
 
 /**
@@ -36,4 +37,13 @@ public interface LayersAPI {
 
     /** Writes the current camera center in this layer's coordinates. */
     Vector2 cameraCenter(int layer, Vector2 out);
+
+    /**
+     * Axis-aligned extent of the bound 2D camera viewport in this layer's world pixels
+     * (bottom left, Y up). Reads current position, orientation and zoom like cameraCenter.
+     * Excludes viewport bars, culling padding and any gameplay constraints.
+     */
+    default Rectangle visibleBounds(int layer, Rectangle out) {
+        throw new UnsupportedOperationException("Visible bounds are not supported");
+    }
 }

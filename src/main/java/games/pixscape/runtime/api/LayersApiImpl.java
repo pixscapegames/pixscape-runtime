@@ -2,6 +2,7 @@ package games.pixscape.runtime.api;
 
 import com.artemis.World;
 import com.badlogic.gdx.graphics.OrthographicCamera;
+import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.math.Vector2;
 import games.pixscape.runtime.component.LayerParallaxComponent;
 import games.pixscape.runtime.component.VisibilityComponent;
@@ -92,6 +93,19 @@ final class LayersApiImpl implements LayersAPI {
         requireOutput(out);
         LayerParallaxComponent p = parallax(layer);
         return out.set(camera.position.x * factorX(p), camera.position.y * factorY(p));
+    }
+
+    @Override
+    public Rectangle visibleBounds(int layer, Rectangle out) {
+        if (out == null) {
+            throw new IllegalArgumentException("Expected an output rectangle");
+        }
+        LayerParallaxComponent p = parallax(layer);
+        float w = camera.viewportWidth * camera.zoom, h = camera.viewportHeight * camera.zoom;
+        float c = Math.abs(camera.up.y), s = Math.abs(camera.up.x);
+        float width = c * w + s * h, height = s * w + c * h;
+        return out.set(camera.position.x * factorX(p) - width * .5f,
+                camera.position.y * factorY(p) - height * .5f, width, height);
     }
 
     private LayerParallaxComponent parallax(int layer) {

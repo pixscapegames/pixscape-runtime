@@ -17,6 +17,11 @@ public interface PixscapeAPI {
     /** Read-only scene layers. Requires READY. Reacquire after scene replacement. */
     LayersAPI layers();
 
+    /** Scene coordinate conversions. Requires READY. Reacquire after scene replacement. */
+    default CoordinatesAPI coordinates() {
+        throw new UnsupportedOperationException("Scene coordinates are not supported by this implementation.");
+    }
+
     /** Scene drawing registrations. Requires a READY scene on its rendering thread. */
     RenderAPI render();
 

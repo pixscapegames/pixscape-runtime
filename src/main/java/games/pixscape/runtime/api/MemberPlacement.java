@@ -1,5 +1,6 @@
 package games.pixscape.runtime.api;
 
+import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.math.Affine2;
 
 /**
@@ -32,4 +33,22 @@ public final class MemberPlacement {
      * position and does not multiply these lengths by hierarchy scales or size.
      */
     public float footprintOffsetX, footprintOffsetY, footprintRadius;
+
+    /**
+     * Writes the OWN or INHERITED center in prepared placement pixels. The owner
+     * pose already includes placement size. Pass that size to resize local lengths
+     * once, or 1 for the original footprint. NONE leaves out unchanged.
+     */
+    public boolean footprintCenter(float size, Vector2 out) {
+        if (out == null || !Float.isFinite(size) || size <= 0f) {
+            throw new IllegalArgumentException("Expected a positive size and an output vector");
+        }
+        if (footprint == Footprint.NONE) {
+            return false;
+        }
+        float dx = footprintOffsetX * size, dy = footprintOffsetY * size;
+        float c = (float) Math.cos(ownerRotationRad), s = (float) Math.sin(ownerRotationRad);
+        out.set(ownerX + dx * c - dy * s, ownerY + dx * s + dy * c);
+        return true;
+    }
 }

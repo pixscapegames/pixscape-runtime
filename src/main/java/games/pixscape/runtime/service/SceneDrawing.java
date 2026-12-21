@@ -3,7 +3,7 @@ package games.pixscape.runtime.service;
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.graphics.OrthographicCamera;
 import com.badlogic.gdx.graphics.Pixmap;
-import com.badlogic.gdx.math.Matrix4;
+import games.pixscape.runtime.api.CoordinatesAPI;
 import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.utils.Array;
 import com.badlogic.gdx.utils.Disposable;
@@ -29,6 +29,7 @@ import java.util.function.BooleanSupplier;
 /** INTERNAL. One lifetime per READY scene. No GPU work or recording buffers while unused. */
 public final class SceneDrawing implements RenderAPI, Runnable {
     static final int WORLD = 0, BEFORE = 1, AFTER = 2;
+    private final SceneCoordinates coordinates = new SceneCoordinates(this);
     private final DrawingPlatform platform = new DrawingPlatform();
     private final Array<DrawingBatch> registrations = new Array<>(true, 0);
     private PixscapeEngine engine;
@@ -375,19 +376,31 @@ public final class SceneDrawing implements RenderAPI, Runnable {
         if (active == null) {
             throw new IllegalStateException("Projection requires a drawing callback");
         }
-        if (out == null || !Float.isFinite(x) || !Float.isFinite(y)) {
-            throw new IllegalArgumentException("Expected a point and output vector");
+        if (!coordinates.worldToScreen(layer, x, y, out)) {
+            throw new IllegalStateException("World viewport unavailable");
         }
-        layer(layer);
-        offsets.resolveLayer(layer, out);
-        x += out.x;
-        y += out.y;
-        float[] m = camera.combined.val;
-        float cx = m[Matrix4.M00] * x + m[Matrix4.M01] * y + m[Matrix4.M03];
-        float cy = m[Matrix4.M10] * x + m[Matrix4.M11] * y + m[Matrix4.M13];
-        int[] viewport = platform.viewport;
-        return out.set((viewport[0] + (cx + 1f) * .5f * viewport[2]) * width / Gdx.graphics.getBackBufferWidth(),
-                (viewport[1] + (cy + 1f) * .5f * viewport[3]) * height / Gdx.graphics.getBackBufferHeight());
+        return out;
+    }
+
+    /** INTERNAL scene-scoped coordinate facade. */
+    public CoordinatesAPI coordinates() {
+        return coordinates;
+    }
+
+    OrthographicCamera camera() {
+        return camera;
+    }
+
+    int[] worldViewport(int layer, Vector2 offset) {
+        if (active != null) {
+            layer(layer);
+            offsets.resolveLayer(layer, offset);
+        } else {
+            engine.api().layers().cameraCenter(layer, offset);
+            offset.set(camera.position.x - offset.x, camera.position.y - offset.y);
+            platform.captureViewport();
+        }
+        return platform.viewport;
     }
 
     public void finishFrame() {

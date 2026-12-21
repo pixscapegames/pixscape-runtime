@@ -8,6 +8,7 @@ import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.OrthographicCamera;
 import com.badlogic.gdx.graphics.Pixmap;
+import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.physics.box2d.Body;
 import com.badlogic.gdx.utils.IntArray;
@@ -27,8 +28,10 @@ import games.pixscape.runtime.component.physics.PhysicsCompiledFixturesComponent
 import games.pixscape.runtime.component.physics.PhysicsRuntimeBodyComponent;
 import games.pixscape.runtime.component.physics.PhysicsShapesComponent;
 import games.pixscape.runtime.component.spatial.SpatialBlocksComponent;
+import games.pixscape.runtime.component.spatial.SpatialFootprintComponent;
 import games.pixscape.runtime.component.spatial.SpatialRepresentationComponent;
 import games.pixscape.runtime.engine.PixscapeEngine;
+import games.pixscape.runtime.hierarchy.WorldTransformState;
 import games.pixscape.runtime.hierarchy.GameObjectHierarchyValidator;
 import games.pixscape.runtime.hierarchy.GameObjectTopologyState;
 import games.pixscape.runtime.loading.SceneMetaRuntime;
@@ -314,6 +317,11 @@ public final class PixscapeApiImpl implements PixscapeAPI {
             throw new IllegalStateException("Layers require a READY scene");
         }
         return layers;
+    }
+
+    @Override
+    public CoordinatesAPI coordinates() {
+        return ((SceneDrawing) render()).coordinates();
     }
 
     @Override
@@ -1382,6 +1390,17 @@ public final class PixscapeApiImpl implements PixscapeAPI {
         actionTransform(target).requireScale(sx, sy);
     }
 
+    private static WorldTransformState publishedPose(World world, int id) {
+        GameObjectHierarchySystem hierarchy = world.getSystem(GameObjectHierarchySystem.class);
+        WorldTransformState poses = hierarchy == null ? null : hierarchy.worldTransforms();
+        return poses != null && poses.isResolved(id) ? poses : null;
+    }
+
+    private static boolean needsPublishedPose(World world, int id) {
+        return world.getMapper(GameObjectMemberComponent.class).has(id)
+                || world.getMapper(PhysicsRuntimeBodyComponent.class).has(id);
+    }
+
     static final class TransformFacadeImpl implements TransformFacade {
         private final EntityHandle handle;
 
@@ -1415,18 +1434,24 @@ public final class PixscapeApiImpl implements PixscapeAPI {
             return t != null ? out.set(t.x, t.y) : out.set(0f, 0f);
         }
 
-        private Vector2 convert(float x, float y, Vector2 out, boolean inverse, boolean vector) {
-            World world = handle.world();
-            TransformComponent transform = t(false);
-            if (world == null || transform == null) {
+        private WorldTransformState pose(TransformComponent transform) {
+            if (transform == null) {
                 throw new IllegalStateException("Coordinate conversion requires a live entity with a transform.");
             }
-            GameObjectHierarchySystem hierarchy = world.getSystem(GameObjectHierarchySystem.class);
-            games.pixscape.runtime.hierarchy.WorldTransformState poses = hierarchy == null
-                    ? null : hierarchy.worldTransforms();
+            World world = handle.world();
+            WorldTransformState poses = publishedPose(world, handle.entityId);
+            if (poses == null && needsPublishedPose(world, handle.entityId)) {
+                throw new IllegalStateException("Entity pose has not been resolved yet.");
+            }
+            return poses;
+        }
+
+        private Vector2 convert(float x, float y, Vector2 out, boolean inverse, boolean vector) {
+            TransformComponent transform = t(false);
+            WorldTransformState poses = pose(transform);
             int id = handle.entityId;
             float m00, m01, m02, m10, m11, m12;
-            if (poses != null && poses.isResolved(id)) {
+            if (poses != null) {
                 m00 = poses.m00[id];
                 m01 = poses.m01[id];
                 m02 = poses.m02[id];
@@ -1434,12 +1459,8 @@ public final class PixscapeApiImpl implements PixscapeAPI {
                 m11 = poses.m11[id];
                 m12 = poses.m12[id];
             } else {
-                if (world.getMapper(GameObjectMemberComponent.class).has(id)
-                        || world.getMapper(PhysicsRuntimeBodyComponent.class).has(id)) {
-                    throw new IllegalStateException("Entity pose has not been resolved yet.");
-                }
                 // Match GameObjectTransformMath.toMemberFrame before the first published pose.
-                boolean gameObject = world.getMapper(GameObjectComponent.class).has(id);
+                boolean gameObject = handle.world().getMapper(GameObjectComponent.class).has(id);
                 float cos = (float) Math.cos(transform.rotationRad);
                 float sin = (float) Math.sin(transform.rotationRad);
                 m00 = cos * transform.scaleX;
@@ -1532,6 +1553,125 @@ public final class PixscapeApiImpl implements PixscapeAPI {
         public float scaleY() {
             TransformComponent t = t(false);
             return t != null ? t.scaleY : 1f;
+        }
+
+        private DimensionsComponent dimensions() {
+            World world = handle.world();
+            DimensionsComponent d = world == null ? null
+                    : world.getMapper(DimensionsComponent.class).getSafe(handle.entityId, null);
+            if (d == null) {
+                throw new IllegalStateException("Expected logical image dimensions.");
+            }
+            return d;
+        }
+
+        @Override
+        public Vector2 origin(Vector2 out) {
+            if (out == null) {
+                throw new IllegalArgumentException("Expected an output vector");
+            }
+            TransformComponent t = t(false);
+            WorldTransformState poses = pose(t);
+            int id = handle.entityId;
+            return poses == null ? out.set(t.x, t.y) : out.set(poses.x[id], poses.y[id]);
+        }
+
+        @Override
+        public Vector2 imageToWorld(float x, float y, Vector2 out) {
+            if (out == null) {
+                throw new IllegalArgumentException("Expected an output vector");
+            }
+            requireFinite("Image point", x, y);
+            TransformComponent t = t(false);
+            WorldTransformState poses = pose(t);
+            int id = handle.entityId;
+            float dx = x - t.originX, dy = y - t.originY;
+            if (poses != null) {
+                return out.set(poses.m00[id] * dx + poses.m01[id] * dy + poses.x[id],
+                        poses.m10[id] * dx + poses.m11[id] * dy + poses.y[id]);
+            }
+            return localVectorToWorld(dx, dy, out).add(t.x, t.y);
+        }
+
+        @Override
+        public Vector2 center(Vector2 out) {
+            DimensionsComponent d = dimensions();
+            return imageToWorld(d.width * .5f, d.height * .5f, out);
+        }
+
+        @Override
+        public Vector2 bottomCenter(Vector2 out) {
+            return imageToWorld(dimensions().width * .5f, 0f, out);
+        }
+
+        @Override
+        public Rectangle bounds(Rectangle out) {
+            if (out == null) {
+                throw new IllegalArgumentException("Expected an output rectangle");
+            }
+            DimensionsComponent d = dimensions();
+            TransformComponent t = t(false);
+            WorldTransformState poses = pose(t);
+            int id = handle.entityId;
+            float x = poses == null ? t.x : poses.x[id], y = poses == null ? t.y : poses.y[id];
+            float a, b, c, e;
+            if (poses != null) {
+                a = poses.m00[id];
+                b = poses.m01[id];
+                c = poses.m10[id];
+                e = poses.m11[id];
+            } else {
+                float cos = (float) Math.cos(t.rotationRad), sin = (float) Math.sin(t.rotationRad);
+                a = cos * t.scaleX;
+                b = -sin * t.scaleY;
+                c = sin * t.scaleX;
+                e = cos * t.scaleY;
+            }
+            // Each axis is the sum of two independent projected intervals.
+            float left = -t.originX, right = d.width - t.originX;
+            float bottom = -t.originY, top = d.height - t.originY;
+            float minX = Math.min(a * left, a * right) + Math.min(b * bottom, b * top) + x;
+            float minY = Math.min(c * left, c * right) + Math.min(e * bottom, e * top) + y;
+            float maxX = Math.max(a * left, a * right) + Math.max(b * bottom, b * top) + x;
+            float maxY = Math.max(c * left, c * right) + Math.max(e * bottom, e * top) + y;
+            return out.set(minX, minY, maxX - minX, maxY - minY);
+        }
+
+        @Override
+        public float scaledRectangleRadiusFromOrigin() {
+            DimensionsComponent d = dimensions();
+            TransformComponent t = t(false);
+            WorldTransformState poses = pose(t);
+            int id = handle.entityId;
+            float sx = poses == null ? t.scaleX : poses.scaleX[id];
+            float sy = poses == null ? t.scaleY : poses.scaleY[id];
+            float dx = Math.max(Math.abs(t.originX), Math.abs(d.width - t.originX)) * Math.abs(sx);
+            float dy = Math.max(Math.abs(t.originY), Math.abs(d.height - t.originY)) * Math.abs(sy);
+            return (float) Math.sqrt(dx * dx + dy * dy);
+        }
+
+        @Override
+        public TransformFacade setPose(float x, float y, float radians) {
+            if (handle.world() == null) {
+                return this;
+            }
+            requireFinite("Transform position", x, y);
+            requireRotation(radians);
+            TransformComponent t = t(true);
+            int changed = GeometryDirty.NONE;
+            if (t.x != x || t.y != y) {
+                t.x = x;
+                t.y = y;
+                changed = GeometryDirty.POSITION;
+            }
+            if (t.rotationRad != radians) {
+                t.rotationRad = radians;
+                changed |= GeometryDirty.ROTATION;
+            }
+            if (changed != GeometryDirty.NONE) {
+                markGeometry(changed);
+            }
+            return this;
         }
 
         @Override
@@ -1804,6 +1944,25 @@ public final class PixscapeApiImpl implements PixscapeAPI {
                 cachedOwner = engine.api().entities().ofEntityId(owner);
             }
             return cachedOwner;
+        }
+
+        @Override
+        public boolean center(Vector2 out) {
+            if (out == null) {
+                throw new IllegalArgumentException("Expected an output vector");
+            }
+            EntityRef owner = resolvedOwner();
+            if (owner == null) {
+                return false;
+            }
+            World world = handle.world();
+            int id = owner.entityId();
+            WorldTransformState poses = publishedPose(world, id);
+            if (poses == null && needsPublishedPose(world, id)) {
+                return false;
+            }
+            return SpatialActorPose.center(id, world.getMapper(TransformComponent.class).getSafe(id, null),
+                    world.getMapper(SpatialFootprintComponent.class).getSafe(id, null), poses, out);
         }
 
         @Override

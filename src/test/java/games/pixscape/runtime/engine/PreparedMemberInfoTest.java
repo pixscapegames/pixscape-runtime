@@ -1,5 +1,7 @@
 package games.pixscape.runtime.engine;
 
+import com.badlogic.gdx.math.MathUtils;
+import com.badlogic.gdx.math.Vector2;
 import games.pixscape.runtime.AllocationCounter;
 import games.pixscape.runtime.api.GameObjectFactory;
 import games.pixscape.runtime.api.GameObjectMemberInfo;
@@ -105,13 +107,46 @@ public class PreparedMemberInfoTest {
                 assertEquals(poses.m10[id], out.frame.m10, .00001f);
                 assertEquals(poses.m11[id], out.frame.m11, .00001f);
                 assertEquals(poses.m12[id], out.frame.m12, .0001f);
+                Vector2 feet = new Vector2();
+                assertTrue(out.footprintCenter(size, feet));
+                // The two parent rotations sum to -.26. Owner translation already includes size.
+                float dx = (float) (4 * Math.cos(-.26) + 2 * Math.sin(-.26));
+                float dy = (float) (4 * Math.sin(-.26) - 2 * Math.cos(-.26));
+                assertEquals(poses.x[owner] + dx * size, feet.x, .0001f);
+                assertEquals(poses.y[owner] + dy * size, feet.y, .0001f);
+                Vector2 live = new Vector2();
+                assertTrue(visual.spatial().center(live));
+                // Spatial uses the renderer's MathUtils lookup table, with unscaled lengths.
+                float cos = MathUtils.cos(poses.rotationRad[owner]);
+                float sin = MathUtils.sin(poses.rotationRad[owner]);
+                assertEquals(poses.x[owner] + 4 * cos + 2 * sin, live.x, 0f);
+                assertEquals(poses.y[owner] + 4 * sin - 2 * cos, live.y, 0f);
+                Vector2 image = visual.transform().center(new Vector2());
+                Vector2 expected = new Vector2(10, 7);
+                out.frame.applyTo(expected);
+                assertTrue(expected.epsilonEquals(image, .0001f));
+                root.moveBy(40, -10);
+                assertEquals(image, visual.transform().center(new Vector2()));
+                Vector2 pending = new Vector2();
+                assertTrue(visual.spatial().center(pending));
+                assertEquals(live, pending);
                 out.frame.idt();
                 factory.requireMemberInfo("branch").copyPlacement(size, out);
                 assertEquals(MemberPlacement.Footprint.OWN, out.footprint);
                 assertEquals(poses.m02[owner], out.frame.m02, .0001f);
                 assertEquals(poses.x[owner], out.x, .0001f);
                 assertEquals(out.x, out.ownerX, 0);
+                Vector2 own = new Vector2();
+                assertTrue(out.footprintCenter(size, own));
+                assertEquals(feet, own);
+                h.frame(0);
+                assertTrue(visual.spatial().center(pending));
+                assertTrue(pending.epsilonEquals(live.x + 40, live.y - 10, .0001f));
                 factory.requireMemberInfo("plain").copyPlacement(size, out);
+                assertFalse(out.footprintCenter(size, own));
+                assertEquals(feet, own);
+                assertFalse(instance.requireMember("plain").spatial().center(own));
+                assertEquals(feet, own);
                 assertEquals(MemberPlacement.Footprint.NONE, out.footprint);
                 assertArrayEquals(new float[10], new float[]{out.ownerX, out.ownerY, out.ownerRotationRad,
                         out.footprintOffsetX, out.footprintOffsetY, out.footprintRadius, out.width, out.height,

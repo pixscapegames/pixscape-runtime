@@ -3,6 +3,7 @@ package games.pixscape.runtime.api;
 import com.artemis.World;
 import com.artemis.WorldConfigurationBuilder;
 import com.badlogic.gdx.graphics.OrthographicCamera;
+import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.math.Vector2;
 import games.pixscape.runtime.component.EntityIndexComponent;
 import games.pixscape.runtime.component.LayerComponent;
@@ -47,6 +48,24 @@ public class LayersApiTest {
     public void dispose() {
         resolver.bind(null);
         world.dispose();
+    }
+
+    @Test
+    public void visibleAreaUsesCurrentLayerAndCameraBeforeRendering() {
+        LayerParallaxComponent p = world.getMapper(LayerParallaxComponent.class).create(target);
+        p.factorX = .5f;
+        p.factorY = .25f;
+        camera.viewportWidth = 160;
+        camera.viewportHeight = 90;
+        camera.zoom = 2;
+        Rectangle r = new Rectangle();
+        assertSame(r, layers.visibleBounds(7, r));
+        assertEquals(new Rectangle(-60, -110, 320, 180), r);
+        camera.position.set(0, 24, 0);
+        camera.up.set(1, 0, 0);
+        assertEquals(new Rectangle(-90, -154, 180, 320), layers.visibleBounds(7, r));
+        layers.retire();
+        assertThrows(IllegalStateException.class, () -> layers.visibleBounds(7, r));
     }
 
     @Test

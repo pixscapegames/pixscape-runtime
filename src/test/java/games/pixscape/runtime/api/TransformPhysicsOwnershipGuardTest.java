@@ -148,6 +148,7 @@ public class TransformPhysicsOwnershipGuardTest {
         Assert.assertThrows(IllegalArgumentException.class, () -> transform.setScale(0f));
         transform.setScale(1f);
         assertScale(transform, 1f, 1f);
+        assertRejected(() -> transform.setPose(1f, 2f, .5f));
         assertRejected(() -> transform.setPosition(1f, 2f));
         assertRejected(() -> transform.setRotationRad(1f));
         assertRejected(() -> transform.setOrigin(1f, 2f));

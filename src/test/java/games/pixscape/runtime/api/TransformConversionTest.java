@@ -2,8 +2,10 @@ package games.pixscape.runtime.api;
 
 import com.artemis.World;
 import com.badlogic.gdx.math.Affine2;
+import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.math.Vector2;
 import games.pixscape.runtime.AllocationCounter;
+import games.pixscape.runtime.component.DimensionsComponent;
 import games.pixscape.runtime.component.GameObjectComponent;
 import games.pixscape.runtime.component.GameObjectMemberComponent;
 import games.pixscape.runtime.component.TransformComponent;
@@ -12,6 +14,8 @@ import games.pixscape.runtime.engine.PixscapeEngine;
 import games.pixscape.runtime.hierarchy.GameObjectTransformMath;
 import games.pixscape.runtime.hierarchy.WorldTransformState;
 import games.pixscape.runtime.loading.SceneMetaRuntime;
+import games.pixscape.runtime.render.GeometryDirty;
+import games.pixscape.runtime.system.DirtyTrackerSystem;
 import games.pixscape.runtime.system.GameObjectHierarchySystem;
 import org.junit.After;
 import org.junit.Before;
@@ -89,6 +93,49 @@ public class TransformConversionTest {
         bits((m.m11 * dx - m.m01 * dy) / det, (m.m00 * dy - m.m10 * dx) / det, out);
         assertSame(out, f.worldVectorToLocal(x, y, out));
         bits((m.m11 * x - m.m01 * y) / det, (m.m00 * y - m.m10 * x) / det, out);
+    }
+
+    @Test
+    public void poseIsAtomicAndOnlyMarksChangedAxes() {
+        EntityRef ref = create(engine);
+        TransformFacade transform = ref.transform();
+        int id = ref.entityId();
+        DirtyTrackerSystem dirty = engine.getWorld().getSystem(DirtyTrackerSystem.class);
+        dirty.clearAllGeomSub(id);
+        assertSame(transform, transform.setPose(11, 12, 1));
+        assertEquals(GeometryDirty.POSITION | GeometryDirty.ROTATION, dirty.geomSub(id));
+        dirty.clearAllGeomSub(id);
+        transform.setPose(11, 12, 1);
+        assertThrows(IllegalArgumentException.class, () -> transform.setPose(2, 3, Float.NaN));
+        assertThrows(IllegalArgumentException.class, () -> transform.setPose(2, Float.POSITIVE_INFINITY, 4));
+        bits(11, 12, transform.xy());
+        assertEquals(1, transform.rotationRad(), 0);
+        assertEquals(0, dirty.geomSub(id));
+        transform.setPose(11, 12, 2);
+        assertEquals(GeometryDirty.ROTATION, dirty.geomSub(id));
+        dirty.clearAllGeomSub(id);
+        transform.setPose(0, 0, 2);
+        assertEquals(GeometryDirty.POSITION, dirty.geomSub(id));
+    }
+
+    @Test
+    public void logicalImageCornersUseSignedScaleAndOffCenterPivot() {
+        EntityRef ref = create(engine);
+        DimensionsComponent d = engine.getWorld().getMapper(DimensionsComponent.class).create(ref.entityId());
+        d.width = 10;
+        d.height = 8;
+        TransformFacade tr = ref.transform().setPose(30, 40, (float) Math.PI / 2).setScale(-2, 3).setOrigin(1, 2);
+        Vector2 v = new Vector2();
+        bits(30, 40, tr.origin(v));
+        // A quarter turn maps (u,v) to (30 - 3*(v-2), 40 - 2*(u-1)).
+        assertTrue(tr.center(v).epsilonEquals(24, 32, .00001f));
+        assertTrue(tr.bottomCenter(v).epsilonEquals(36, 32, .00001f));
+        Rectangle box = tr.bounds(new Rectangle());
+        assertEquals(12, box.x, .00001f);
+        assertEquals(22, box.y, .00001f);
+        assertEquals(24, box.width, .00001f);
+        assertEquals(20, box.height, .00001f);
+        assertEquals(Math.sqrt(18 * 18 + 18 * 18), tr.scaledRectangleRadiusFromOrigin(), .00001);
     }
 
     @Test

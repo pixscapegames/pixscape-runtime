@@ -12,6 +12,7 @@ import com.badlogic.gdx.graphics.Pixmap;
 import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.utils.Disposable;
 import games.pixscape.runtime.api.AssetRegionRef;
+import games.pixscape.runtime.api.CoordinatesAPI;
 import games.pixscape.runtime.api.LayersAPI;
 import games.pixscape.runtime.api.PixscapeApiImpl;
 import games.pixscape.runtime.api.Quad;
@@ -357,10 +358,19 @@ public final class DrawingGlCheck extends ApplicationAdapter {
         Gdx.gl.glViewport(7, 9, 112, 78);
         com.badlogic.gdx.math.Vector3 expected = camera.project(
                 new com.badlogic.gdx.math.Vector3(134, 219, 0), 7, 9, 112, 78);
+        CoordinatesAPI coordinates = engine.api().coordinates();
+        Vector2 result = new Vector2();
+        Assert.assertTrue(coordinates.worldToScreen(0, 134, 219, result));
+        Assert.assertEquals(expected.x, result.x, .001f);
+        Assert.assertEquals(expected.y, result.y, .001f);
         Disposable h = api.world(0, batch -> {
             Vector2 point = api.worldToScreen(0, 134, 219, new Vector2());
             Assert.assertEquals(expected.x, point.x, .001f);
             Assert.assertEquals(expected.y, point.y, .001f);
+            Assert.assertEquals(result, point);
+            Assert.assertTrue(coordinates.screenToWorld(0, point.x, point.y, point));
+            Assert.assertEquals(134, point.x, .001f);
+            Assert.assertEquals(219, point.y, .001f);
             batch.draw(image, 100, 200, 160, 120);
             batch.draw(image, 100, 200, 80, 60, 160, 120, -1, 1, 90);
             batch.draw(image, new Quad().setBounds(-1000, -1000, 2000, 2000));
