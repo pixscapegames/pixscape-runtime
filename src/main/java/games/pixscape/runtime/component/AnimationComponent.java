@@ -8,6 +8,20 @@ import com.badlogic.gdx.utils.IntArray;
 public class AnimationComponent extends PooledComponent {
 
     public final transient AnimationGeometry visual = new AnimationGeometry();
+    private transient AnimationReference reusableReference;
+
+    /** Keep a private buffer per pooled component, including during deferred removal. */
+    public void usePreparedReference(AnimationReference template) {
+        if (reusableReference == null) {
+            reusableReference = new AnimationReference();
+        }
+        reusableReference.width = template.width;
+        reusableReference.height = template.height;
+        reusableReference.x = template.x;
+        reusableReference.y = template.y;
+        reference = reusableReference;
+    }
+
     public AnimationReference reference;
     public IntArray animationAssetIds = new IntArray();
     public String currentClip = "";

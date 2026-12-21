@@ -14,6 +14,8 @@ import games.pixscape.runtime.api.ActionsAPI.FloatSetter;
 import games.pixscape.runtime.api.CoordinatesAPI;
 import games.pixscape.runtime.api.ECSAPI;
 import games.pixscape.runtime.api.EntityRef;
+import games.pixscape.runtime.api.LayersAPI;
+import games.pixscape.runtime.api.PixscapeApiImpl;
 import games.pixscape.runtime.api.PixscapeAPI;
 
 /** Scene-local clock. Called on the engine thread, in start order, before HUD act. */
@@ -113,7 +115,7 @@ final class ActionExecutions implements EntitySubscription.SubscriptionListener 
         // Only roots enter the scheduler. Children belong exclusively to this execution.
         Execution child, sibling, current;
         int cycles;
-        boolean complete;
+        boolean complete, synced;
 
         boolean live(long expected) {
             return token == expected && ActionTargets.alive(target, attached);
@@ -123,7 +125,7 @@ final class ActionExecutions implements EntitySubscription.SubscriptionListener 
             elapsed = lagX = lagY = 0;
             startX = startY = startZ = startW = endX = endY = 0f;
             cycles = 0;
-            complete = false;
+            complete = synced = false;
             current = child;
             for (Execution part = child; part != null; part = part.sibling) {
                 part.rewind();
@@ -259,6 +261,9 @@ final class ActionExecutions implements EntitySubscription.SubscriptionListener 
         if (next != null) {
             next.previousOnTarget = entry;
         }
+        if (target instanceof PixscapeApiImpl.Emission) {
+            ((PixscapeApiImpl.Emission) target).detachOnStop(detach);
+        }
         if (target instanceof SceneCamera) {
             ((SceneCamera) target).started(this, definition.channels);
         }
@@ -303,6 +308,23 @@ final class ActionExecutions implements EntitySubscription.SubscriptionListener 
         return entry;
     }
 
+    boolean sync(long token) {
+        if (!isRunning(token)) {
+            return false;
+        }
+        Execution entry = byToken.get(token);
+        if (!(entry.definition instanceof MotionAction) || !((MotionAction) entry.definition).directFollow()) {
+            throw new IllegalArgumentException("Only a direct follow can be synchronized.");
+        }
+        entry.synced = true;
+        step(entry, 0);
+        return isRunning(token);
+    }
+
+    LayersAPI layers() {
+        return api.layers();
+    }
+
     boolean isRunning(long token) {
         Execution entry = byToken.get(token);
         if (entry == null) {
@@ -322,15 +344,24 @@ final class ActionExecutions implements EntitySubscription.SubscriptionListener 
         }
     }
 
-    void cancelCamera(SceneCamera camera) {
+    private final java.util.function.Consumer<Object> detach = this::cancelTarget;
+
+    void cancelTarget(Object target) {
         Execution head;
-        while ((head = objects.get(camera)) != null) {
+        while ((head = objects.get(target)) != null) {
             release(head);
         }
     }
 
     void advance(float dt) {
-        if (first == null || !(dt > 0f) || !Float.isFinite(dt)) {
+        if (first == null) {
+            return;
+        }
+        if (!(dt > 0f) || !Float.isFinite(dt)) {
+            // A paused update consumes this frame's sample too.
+            for (Execution entry = first; entry != null; entry = entry.next) {
+                entry.synced = false;
+            }
             return;
         }
         if (advancing) {
@@ -344,7 +375,11 @@ final class ActionExecutions implements EntitySubscription.SubscriptionListener 
             while (cursor != null && cursor.token <= boundary) {
                 Execution entry = cursor;
                 cursor = entry.next;
-                step(entry, dt);
+                if (entry.synced) {
+                    entry.synced = false;
+                } else {
+                    step(entry, dt);
+                }
             }
         } finally {
             cursor = null;

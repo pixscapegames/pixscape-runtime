@@ -16,6 +16,7 @@
 
 package games.pixscape.runtime.particle;
 
+import games.pixscape.runtime.api.ParticleSource.Parameter;
 import com.badlogic.gdx.utils.Array;
 import com.badlogic.gdx.utils.Pool;
 import com.badlogic.gdx.graphics.g2d.TextureAtlas;
@@ -130,6 +131,12 @@ public class ParticleEffectPool extends Pool<ParticleEffectPool.PooledEffect> {
                 return;
             }
         }
+        if (effect.controlled) {
+            for (int i = 0; i < templates.size; i++) {
+                effect.getEmitters().get(i).resetControls(templates.get(i));
+            }
+            effect.controlled = false;
+        }
         restoreImages(effect);
         super.free(effect);
 
@@ -151,6 +158,60 @@ public class ParticleEffectPool extends Pool<ParticleEffectPool.PooledEffect> {
     }
 
     public class PooledEffect extends ParticleEffect {
+        private boolean controlled;
+
+        /** INTERNAL. Each change starts from this pool's untouched template. */
+        public void direction(float degrees, boolean mirror) {
+            controlled = true;
+            for (int i = 0; i < getEmitters().size; i++) {
+                getEmitters().get(i).direction(effect.getEmitters().get(i), degrees, mirror);
+            }
+        }
+
+        public void moveWhole(float x, float y) {
+            for (int i = 0; i < getEmitters().size; i++) {
+                getEmitters().get(i).setPosition(x, y, true);
+            }
+        }
+
+        public void size(float x, float y) {
+            controlled = true;
+            for (int i = 0; i < getEmitters().size; i++) {
+                getEmitters().get(i).size(x, y);
+            }
+        }
+
+        /** INTERNAL. Null parameter selects the packed RGBA tint. */
+        public void control(int index, Parameter parameter, float multiplier, int tint) {
+            int count = getEmitters().size;
+            if (index < -1 || index >= count) {
+                throw new IllegalArgumentException("Invalid emitter index " + index);
+            }
+            controlled = true;
+            int end = index < 0 ? count : index + 1;
+            for (int i = Math.max(0, index); i < end; i++) {
+                ParticleEmitter emitter = getEmitters().get(i);
+                if (parameter == null) {
+                    emitter.tint(tint);
+                    continue;
+                }
+                switch (parameter) {
+                    case SIZE:
+                        emitter.size(multiplier, multiplier);
+                        break;
+                    case SPEED:
+                        emitter.speed(multiplier);
+                        break;
+                    case RATE:
+                        emitter.rate(multiplier);
+                        break;
+                    case ALPHA:
+                        emitter.opacity(multiplier);
+                        break;
+                }
+            }
+        }
+
         boolean pendingStart;
         PooledEffect(ParticleEffect effect) {
             super(effect);

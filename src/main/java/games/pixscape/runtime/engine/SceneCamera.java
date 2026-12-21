@@ -331,7 +331,7 @@ final class SceneCamera implements CameraAPI {
     public void reset() {
         stopFollowing();
         if (actions != null) {
-            actions.cancelCamera(this);
+            actions.cancelTarget(this);
         }
         bounded = false;
         view.zoom = initialZoom;

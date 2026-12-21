@@ -43,6 +43,20 @@ public interface AnimationsAPI {
      */
     AnimationRef spawn(String name, float x, float y);
 
+    /** A single looping visual driven by a gameplay clock. Idle effects own no entity. */
+    interface Effect {
+        /** Replace the previous instance and return its new attachment action token. */
+        long start(ActionDefinition attachment);
+        void time(float seconds);
+        int entityId();
+        void stop();
+    }
+
+    /** Prepare once per visit. Each start still creates a fresh, independently observable entity. */
+    default Effect prepareEffect(String name, int layer, int order, float originX, float originY, float scale) {
+        throw new UnsupportedOperationException("Prepared effects are unavailable.");
+    }
+
     /**
      * Returns animation controls for an existing entity.
      *

@@ -43,6 +43,11 @@ public interface Motion extends ActionDefinition {
 
     Motion faceDirection(float offsetRad);
 
+    /** Follow a pose or entity with its orientation and/or visual scale, independently of position. */
+    default Motion inherit(boolean rotation, boolean scale) {
+        throw new UnsupportedOperationException("Pose inheritance is unavailable.");
+    }
+
     /** Angular bias for face and rotateTowards. */
     Motion angleOffsetRad(float radians);
 

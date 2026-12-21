@@ -4,6 +4,8 @@ import com.badlogic.gdx.math.Interpolation;
 import com.badlogic.gdx.math.MathUtils;
 import com.badlogic.gdx.math.Path;
 import com.badlogic.gdx.math.Vector2;
+import games.pixscape.runtime.api.ActionTarget;
+import games.pixscape.runtime.api.EntityRef;
 import games.pixscape.runtime.api.ActionDefinition;
 import games.pixscape.runtime.api.Arc;
 import games.pixscape.runtime.api.ECSAPI;
@@ -26,7 +28,7 @@ final class MotionAction extends Definition implements Motion {
     private float offsetX, offsetY, imageX, imageY;
     private float speed, arrival, smoothing, angle, bias;
     private float radiusX = 1, radiusY = 1;
-    private boolean clockwise, fixed;
+    private boolean clockwise, fixed, inheritRotation, inheritScale;
 
     MotionAction(Kind kind, Object destination) {
         super(kind == Kind.FOLLOW || kind == Kind.TURN ? Double.POSITIVE_INFINITY : kind == Kind.FACE ? 0 : 1,
@@ -59,6 +61,8 @@ final class MotionAction extends Definition implements Motion {
         bias = source.bias;
         radiusX = source.radiusX;
         radiusY = source.radiusY;
+        inheritRotation = source.inheritRotation;
+        inheritScale = source.inheritScale;
         clockwise = source.clockwise;
         fixed = source.fixed;
     }
@@ -145,9 +149,25 @@ final class MotionAction extends Definition implements Motion {
 
     @Override
     public Motion faceDirection(float radians) {
-        require((channels & Channel.POSITION.mask()) != 0 && Float.isFinite(radians));
+        require(!inheritRotation && (channels & Channel.POSITION.mask()) != 0 && Float.isFinite(radians));
         MotionAction plan = new MotionAction(this, seconds, channels | Channel.ROTATION.mask());
         plan.bias = radians;
+        return plan;
+    }
+
+    boolean directFollow() {
+        return kind == Kind.FOLLOW && smoothing == 0;
+    }
+
+    @Override
+    public Motion inherit(boolean rotation, boolean scale) {
+        require(kind == Kind.FOLLOW && (rotation || scale)
+                && (destination instanceof EntityRef || destination instanceof ActionTarget.Pose)
+                && (!rotation || (channels & Channel.ROTATION.mask()) == 0));
+        MotionAction plan = new MotionAction(this, seconds, channels
+                | (rotation ? Channel.ROTATION.mask() : 0) | (scale ? Channel.SCALE.mask() : 0));
+        plan.inheritRotation |= rotation;
+        plan.inheritScale |= scale;
         return plan;
     }
 
@@ -222,6 +242,9 @@ final class MotionAction extends Definition implements Motion {
         } else {
             ActionTargets.requirePoint(target);
         }
+        if (inheritScale) {
+            ActionTargets.require(target, Channel.SCALE, 1, 1);
+        }
         if ((channels & Channel.ROTATION.mask()) != 0) {
             ActionTargets.require(target, Channel.ROTATION, 0, 0);
         }
@@ -229,7 +252,7 @@ final class MotionAction extends Definition implements Motion {
 
     @Override
     double advance(Execution entry, double dt) {
-        if (dt == 0 && (seconds > 0 || kind == Kind.MOVE)) {
+        if (dt == 0 && !entry.synced && (seconds > 0 || kind == Kind.MOVE)) {
             return RUNNING;
         }
         long token = entry.token;
@@ -285,7 +308,7 @@ final class MotionAction extends Definition implements Motion {
         checkPoint(point);
         if (point.x != x || point.y != y) {
             ActionTargets.position(target, point.x, point.y);
-            if ((channels & Channel.ROTATION.mask()) != 0 && entry.live(token)) {
+            if (!inheritRotation && (channels & Channel.ROTATION.mask()) != 0 && entry.live(token)) {
                 // A custom mobile may constrain or reject a displacement.
                 float dx = ActionTargets.x(target) - x, dy = ActionTargets.y(target) - y;
                 if (dx != 0 || dy != 0) {
@@ -293,7 +316,32 @@ final class MotionAction extends Definition implements Motion {
                 }
             }
         }
+        if ((inheritRotation || inheritScale) && entry.live(token)) {
+            inheritPose(entry, token);
+        }
         return remaining;
+    }
+
+    private void inheritPose(Execution entry, long token) {
+        float angle, sx, sy;
+        if (destination instanceof EntityRef) {
+            EntityRef entity = (EntityRef) destination;
+            Vector2 axis = entity.transform().localVectorToWorld(1, 0, entry.scratch);
+            angle = axis.angleRad();
+            sx = axis.len();
+            sy = entity.transform().localVectorToWorld(0, 1, axis).len();
+        } else {
+            ActionTarget.Pose pose = (ActionTarget.Pose) destination;
+            angle = pose.rotationRad();
+            sx = pose.scaleX();
+            sy = pose.scaleY();
+        }
+        if (inheritRotation && entry.live(token)) {
+            ActionTargets.rotate(entry.target, angle + bias);
+        }
+        if (inheritScale && entry.live(token)) {
+            ActionTargets.scale(entry.target, sx, sy);
+        }
     }
 
     private static void checkPoint(Vector2 point) {

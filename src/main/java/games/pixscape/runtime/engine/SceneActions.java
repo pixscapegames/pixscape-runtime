@@ -12,6 +12,8 @@ import games.pixscape.runtime.api.ActionTarget;
 import games.pixscape.runtime.api.Arc;
 import games.pixscape.runtime.api.ECSAPI;
 import games.pixscape.runtime.api.EntityRef;
+import games.pixscape.runtime.api.ParticleSource;
+import games.pixscape.runtime.api.PixscapeApiImpl;
 import games.pixscape.runtime.api.Motion;
 import games.pixscape.runtime.engine.ActionExecutions.Channel;
 import games.pixscape.runtime.engine.ActionExecutions.Definition;
@@ -43,6 +45,16 @@ final class SceneActions implements ActionsAPI {
     @Override
     public long start(ActionDefinition action) {
         return clock.start(clock, Definition.require(action));
+    }
+
+    @Override
+    public long start(ParticleSource source, long emission, ActionDefinition action) {
+        return PixscapeApiImpl.startEmission(this, source, emission, action);
+    }
+
+    @Override
+    public boolean sync(long action) {
+        return clock.sync(action);
     }
 
     @Override

@@ -96,6 +96,69 @@ public class ParticleEmitter {
     private float x, y;
     private String name;
     private Array<String> imagePaths;
+    // Runtime multipliers belong to this borrowed simulation, never to its template.
+    private float velocityFactor = 1, rateFactor = 1;
+    private float sizeX = 1, sizeY = 1, opacity = 1;
+    private int tint = -1;
+
+    public float sizeX() {
+        return sizeX;
+    }
+    public float sizeY() {
+        return sizeY;
+    }
+    public float opacity() {
+        return opacity;
+    }
+    public int tint() {
+        return tint;
+    }
+
+    void resetControls(ParticleEmitter template) {
+        velocityFactor = rateFactor = sizeX = sizeY = opacity = 1;
+        tint = -1;
+        angleValue.set(template.angleValue);
+        angleValue.setActive(template.angleValue.isActive());
+    }
+
+    void direction(ParticleEmitter template, float degrees, boolean mirror) {
+        ScaledNumericValue base = template.angleValue;
+        angleValue.set(base);
+        angleValue.setActive(base.isActive());
+        if (mirror) {
+            angleValue.setLow(180 - base.getLowMax(), 180 - base.getLowMin());
+            float high = base.isRelative() ? 0 : 180;
+            angleValue.setHigh(high - base.getHighMax(), high - base.getHighMin());
+        }
+        if (degrees != 0) {
+            angleValue.setLow(angleValue.getLowMin() + degrees, angleValue.getLowMax() + degrees);
+            if (!base.isRelative()) {
+                angleValue.setHigh(angleValue.getHighMin() + degrees, angleValue.getHighMax() + degrees);
+            }
+        }
+    }
+
+    void size(float x, float y) {
+        sizeX = x;
+        sizeY = y;
+    }
+
+    void speed(float factor) {
+        velocityFactor = factor;
+    }
+
+    void rate(float factor) {
+        rateFactor = factor;
+    }
+
+    void opacity(float factor) {
+        opacity = factor;
+    }
+
+    void tint(int rgba) {
+        tint = rgba;
+    }
+
     private int activeCount;
     private boolean[] active;
     private boolean firstUpdate;
@@ -262,8 +325,8 @@ public class ParticleEmitter {
             }
 
             if (!done) {
-                emissionDelta += deltaMillis;
-                float emissionTime = emission + emissionDiff * emissionValue.getScale(durationTimer / (float) duration);
+                emissionDelta += rateFactor == 0 ? 0 : deltaMillis;
+                float emissionTime = rateFactor * (emission + emissionDiff * emissionValue.getScale(durationTimer / (float) duration));
                 if (emissionTime > 0) {
                     emissionTime = 1000 / emissionTime;
                     if (emissionDelta >= emissionTime) {
@@ -374,8 +437,8 @@ public class ParticleEmitter {
             restart();
         }
 
-        emissionDelta += deltaMillis;
-        float emissionTime = emission + emissionDiff * emissionValue.getScale(durationTimer / (float) duration);
+        emissionDelta += rateFactor == 0 ? 0 : deltaMillis;
+        float emissionTime = rateFactor * (emission + emissionDiff * emissionValue.getScale(durationTimer / (float) duration));
         if (emissionTime > 0) {
             emissionTime = 1000 / emissionTime;
             if (emissionDelta >= emissionTime) {
@@ -668,7 +731,7 @@ public class ParticleEmitter {
         }
 
         if ((updateFlags & UPDATE_VELOCITY) != 0) {
-            float velocity = (particle.velocity + particle.velocityDiff * velocityValue.getScale(percent)) * delta;
+            float velocity = (particle.velocity + particle.velocityDiff * velocityValue.getScale(percent)) * delta * velocityFactor;
 
             float velocityX, velocityY;
             if ((updateFlags & UPDATE_ANGLE) != 0) {
@@ -753,12 +816,19 @@ public class ParticleEmitter {
     }
 
     public void setPosition(float x, float y) {
-        if (attached) {
+        setPosition(x, y, false);
+    }
+
+    void setPosition(float x, float y, boolean whole) {
+        if (attached || whole) {
             float xAmount = x - this.x;
             float yAmount = y - this.y;
             boolean[] active = this.active;
-            for (int i = 0, n = active.length; i < n; i++)
-                if (active[i]) particles[i].translate(xAmount, yAmount);
+            for (int i = 0, n = active.length; i < n; i++) {
+                if (active[i]) {
+                    particles[i].translate(xAmount, yAmount);
+                }
+            }
         }
         this.x = x;
         this.y = y;

@@ -64,6 +64,22 @@ public interface ActionsAPI {
         throw new UnsupportedOperationException("Standalone actions are unavailable.");
     }
 
+    /**
+     * Animate one active emission. The returned action token is independent of the source token.
+     * Completing or removing the emission cancels its actions. Canceling an action leaves it alive.
+     */
+    default long start(ParticleSource source, long emission, ActionDefinition action) {
+        throw new UnsupportedOperationException("Particle actions are unavailable.");
+    }
+
+    /**
+     * Sample a standalone direct follow now, including while paused. Skips its next clock sample.
+     * No callbacks, simulation or time advancement. False for expired actions.
+     */
+    default boolean sync(long action) {
+        throw new UnsupportedOperationException("Immediate follow is unavailable.");
+    }
+
     /** False for unknown, canceled, completed or retired executions. */
     boolean isRunning(long token);
 

@@ -17,6 +17,20 @@ public interface ActionTarget {
         float y();
     }
 
+    /** A point in a known world layer. Conversion precedes motion offsets. */
+    interface LayerPoint extends Point {
+        int layer();
+    }
+
+    /** Current simulation pose for attachments that must precede hierarchy publication. */
+    interface Pose extends LayerPoint {
+        float originX();
+        float originY();
+        float rotationRad();
+        float scaleX();
+        float scaleY();
+    }
+
     interface Position extends Point {
         void setPosition(float x, float y);
     }

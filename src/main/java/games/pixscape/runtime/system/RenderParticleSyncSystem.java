@@ -512,7 +512,7 @@ public final class RenderParticleSyncSystem extends BaseSystem implements Profil
                 Particle p = particles[pi];
                 if (p == null) continue;
 
-                pushParticle(p, blendId, layerIndex, zIndex, sourceEmitter, ov, ignoreAmbientLighting);
+                pushParticle(p, blendId, layerIndex, zIndex, sourceEmitter, ov, emitter, ignoreAmbientLighting);
             }
         }
     }
@@ -523,6 +523,7 @@ public final class RenderParticleSyncSystem extends BaseSystem implements Profil
                               int zIndex,
                               int sourceEmitter,
                               ParticleOverridesComponent ov,
+                              ParticleEmitter emitter,
                               boolean ignoreAmbientLighting) {
         float[] v = sprite.getVertices();
 
@@ -541,19 +542,24 @@ public final class RenderParticleSyncSystem extends BaseSystem implements Profil
             tintRgba = ov.tintRgba;
         }
 
-        // positions (+ sizeMul around the center)
-        if (sizeMul != 1f) {
+        float sx = sizeMul * emitter.sizeX(), sy = sizeMul * emitter.sizeY();
+        alphaMul *= emitter.opacity();
+        if (emitter.tint() != -1) {
+            tintRgba = emitter.tint();
+        }
+
+        if (sx != 1f || sy != 1f) {
             float cx = (x1 + x2 + x3 + x4) * 0.25f;
             float cy = (y1 + y2 + y3 + y4) * 0.25f;
 
-            x1 = cx + (x1 - cx) * sizeMul;
-            y1 = cy + (y1 - cy) * sizeMul;
-            x2 = cx + (x2 - cx) * sizeMul;
-            y2 = cy + (y2 - cy) * sizeMul;
-            x3 = cx + (x3 - cx) * sizeMul;
-            y3 = cy + (y3 - cy) * sizeMul;
-            x4 = cx + (x4 - cx) * sizeMul;
-            y4 = cy + (y4 - cy) * sizeMul;
+            x1 = cx + (x1 - cx) * sx;
+            y1 = cy + (y1 - cy) * sy;
+            x2 = cx + (x2 - cx) * sx;
+            y2 = cy + (y2 - cy) * sy;
+            x3 = cx + (x3 - cx) * sx;
+            y3 = cy + (y3 - cy) * sy;
+            x4 = cx + (x4 - cx) * sx;
+            y4 = cy + (y4 - cy) * sy;
         }
 
         int texHandle = sprite.renderHandle();

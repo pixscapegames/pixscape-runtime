@@ -55,10 +55,54 @@ public interface ParticleSource {
     /** Current Artemis index for observation, or -1 if inactive. Never use the index as identity. */
     int entityId(long token);
 
-    /** Move a live emission in its scene layer. */
+    /** Move an emitting source in its scene layer. Completion freezes the last position. */
     void setPosition(long token, float x, float y);
 
-    /** Stop emitting and let the last particles expire. */
+    /** Live multipliers. SIZE and ALPHA affect all rendered particles. SPEED scales native
+     * velocity, not gravity, travel speed or simulation time. RATE scales future periodic births.
+     * The native first burst and minimum count are independent of periodic emission. */
+    enum Parameter { SIZE, SPEED, RATE, ALPHA }
+
+    /** Apply to every emitter. SIZE multiplies the launch size. */
+    default void set(long token, Parameter parameter, float multiplier) {
+        set(token, -1, parameter, multiplier);
+    }
+
+    /** Zero-based emitter in file order, or -1 for all. Multipliers replace previous values. */
+    default void set(long token, int emitter, Parameter parameter, float multiplier) {
+        throw new UnsupportedOperationException("Live particle parameters are unavailable.");
+    }
+
+    /** RGBA8888 tint multiplier for live and future particles. Use -1 to restore white. */
+    default void tint(long token, int rgba) {
+        tint(token, -1, rgba);
+    }
+
+    default void tint(long token, int emitter, int rgba) {
+        throw new UnsupportedOperationException("Live particle tint is unavailable.");
+    }
+
+    /** Select whole-effect translation for future position writes, including action samples.
+     * By default only native attached emitters transport living particles. */
+    default void moveWholeEffect(long token, boolean enabled) {
+        throw new UnsupportedOperationException("Particle translation is unavailable.");
+    }
+
+    /** Rotate the original angular ranges for future births. Zero points along authored +X. */
+    default void directionDeg(long token, float degrees) {
+        directionDeg(token, degrees, false);
+    }
+
+    default void directionRad(long token, float radians) {
+        directionDeg(token, radians * com.badlogic.gdx.math.MathUtils.radiansToDegrees);
+    }
+
+    /** Reflect the original angular distribution about Y before applying the rotation. */
+    default void directionDeg(long token, float degrees, boolean mirrorX) {
+        throw new UnsupportedOperationException("Particle direction is unavailable.");
+    }
+
+    /** Detach all actions and stop emitting. Live particles expire normally, with controls frozen. */
     void complete(long token);
 
     /** Schedule normal deferred removal. */
