@@ -4,13 +4,9 @@ import com.artemis.Aspect;
 import com.artemis.BaseSystem;
 import com.artemis.World;
 import com.artemis.WorldConfigurationBuilder;
-import com.badlogic.gdx.Gdx;
-import com.badlogic.gdx.Graphics;
-import com.badlogic.gdx.graphics.GL20;
 import com.badlogic.gdx.graphics.OrthographicCamera;
 import com.badlogic.gdx.graphics.g2d.TextureAtlas;
 import com.badlogic.gdx.math.Vector2;
-import com.badlogic.gdx.utils.GdxNativesLoader;
 import com.badlogic.gdx.utils.ObjectIntMap;
 import static games.pixscape.runtime.system.ParticlePoolFixture.prepareParticlePool;
 import games.pixscape.runtime.animation.AnimationClipDef;
@@ -18,6 +14,7 @@ import games.pixscape.runtime.animation.AnimationClipDefData;
 import games.pixscape.runtime.animation.AnimationDef;
 import games.pixscape.runtime.animation.AnimationDefData;
 import games.pixscape.runtime.animation.AnimationGeometry;
+import games.pixscape.runtime.HeadlessGl;
 import games.pixscape.runtime.component.*;
 import games.pixscape.runtime.component.light.ConeLightComponent;
 import games.pixscape.runtime.component.light.PointLightComponent;
@@ -39,36 +36,10 @@ import org.junit.*;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
-import java.lang.reflect.Proxy;
 
 public class PixscapeApiV1Test {
-    private GL20 previousGl;
-    private Graphics previousGraphics;
-
-    @BeforeClass
-    public static void loadGdxNatives() {
-        GdxNativesLoader.load();
-    }
-
-    @Before
-    public void installGlProxy() {
-        previousGl = Gdx.gl;
-        previousGraphics = Gdx.graphics;
-        Gdx.gl = (GL20) Proxy.newProxyInstance(
-                GL20.class.getClassLoader(),
-                new Class[]{GL20.class},
-                (proxy, method, args) -> defaultValue(method.getReturnType()));
-        Gdx.graphics = (Graphics) Proxy.newProxyInstance(
-                Graphics.class.getClassLoader(),
-                new Class[]{Graphics.class},
-                (proxy, method, args) -> defaultValue(method.getReturnType()));
-    }
-
-    @After
-    public void restoreGlProxy() {
-        Gdx.gl = previousGl;
-        Gdx.graphics = previousGraphics;
-    }
+    @Rule
+    public final HeadlessGl gl = new HeadlessGl();
 
     @Test
     public void engineApiReturnsFacadeAndDirectMethodsStillWork() throws Exception {
@@ -2406,6 +2377,24 @@ public class PixscapeApiV1Test {
     }
 
     @Test
+    public void samplingRechecksUnversionedBindingsAndChangedServices() throws Exception {
+        PixscapeEngine engine = setupEngineWithWorld();
+        TwoAssetAtlasRuntimeService atlas = new TwoAssetAtlasRuntimeService();
+        setField(engine, "atlasRuntimeService", atlas);
+        int entity = createMultiAnimationEntity(engine, engine.getWorld());
+        AnimationFacade a = engine.api().entities().ofEntityId(entity).animation();
+        AnimationFacade.Playback loop = AnimationFacade.Playback.LOOP;
+        Assert.assertEquals(0, atlas.publicationReadStamp());
+        a.sampleClip(42, "idle", .1f, loop);
+        atlas.available = false;
+        Assert.assertThrows(IllegalArgumentException.class, () -> a.sampleClip(42, "idle", 0, loop));
+        Assert.assertEquals(.1f, a.stateTime(), 0);
+        setField(engine, "atlasRuntimeService", new TwoAssetAtlasRuntimeService());
+        a.sampleClip(42, "idle", .2f, loop);
+        Assert.assertEquals(.2f, a.stateTime(), 0);
+    }
+
+    @Test
     public void hasAnimationRequiresBindingInTheEntityAtlasWithoutLoadingIt() throws Exception {
         PixscapeEngine engine = setupEngineWithWorld();
         TwoAssetAtlasRuntimeService atlas = new TwoAssetAtlasRuntimeService();
@@ -2477,6 +2466,8 @@ public class PixscapeApiV1Test {
         world.process();
         AnimationFacade stale = engine.api().entities().ofEntityId(entity).animation();
         assertAnimationProbe(stale, 43, "attack-animation", null, true);
+        AnimationFacade.Playback loop = AnimationFacade.Playback.LOOP;
+        stale.sampleClip(43, "attack", .1f, loop);
         world.delete(entity);
         world.process();
         assertAnimationProbe(stale, 43, "attack-animation", null, false);
@@ -2487,6 +2478,9 @@ public class PixscapeApiV1Test {
         assertAnimationProbe(stale, 43, "attack-animation", null, false);
         AnimationFacade fresh = engine.api().entities().ofEntityId(replacement).animation();
         assertAnimationProbe(fresh, 43, "attack-animation", null, true);
+        stale.sampleClip(43, "attack", .2f, loop);
+        Assert.assertEquals("idle", fresh.clip());
+        Assert.assertEquals(0, fresh.stateTime(), 0);
         setField(engine, "world", new World());
         assertAnimationProbe(fresh, 43, "attack-animation", null, false);
     }
@@ -3031,6 +3025,7 @@ public class PixscapeApiV1Test {
     }
 
     private static final class TwoAssetAtlasRuntimeService extends AtlasRuntimeService {
+        boolean available = true;
         private final AtlasAssetBinding bindingA = AtlasBindingTestFactory.single(
                 42, "crate__a42", 0f, 0f, 0.5f, 0.5f, 7, 16, 24);
         private final AtlasAssetBinding bindingB = AtlasBindingTestFactory.single(
@@ -3038,7 +3033,7 @@ public class PixscapeApiV1Test {
 
         @Override
         public AtlasAssetBinding resolveBinding(int assetId, String tag) {
-            if (!"main".equals(tag)) return null;
+            if (!available || !"main".equals(tag)) return null;
             if (assetId == 42) return bindingA;
             if (assetId == 43) return bindingB;
             return null;
@@ -3057,19 +3052,6 @@ public class PixscapeApiV1Test {
         public AtlasAssetBinding resolveBinding(int assetId, String tag) {
             return assetId == 1 ? binding : null;
         }
-    }
-
-    private static Object defaultValue(Class<?> type) {
-        if (!type.isPrimitive()) return null;
-        if (type == boolean.class) return false;
-        if (type == byte.class) return (byte) 0;
-        if (type == short.class) return (short) 0;
-        if (type == int.class) return 0;
-        if (type == long.class) return 0L;
-        if (type == float.class) return 0f;
-        if (type == double.class) return 0d;
-        if (type == char.class) return (char) 0;
-        return null;
     }
 
     private static final class ProcessCounterSystem extends BaseSystem {

@@ -34,8 +34,22 @@ dependencies {
   testRuntimeOnly "com.badlogicgames.gdx:gdx-box2d-platform:${gdxVersion}:natives-desktop"
 }
 
-tasks.named('test', Test).configure {
+// This byte counter is sensitive to the compilation history of unrelated tests.
+// Keep the original assertion and warmup in a dedicated worker, still required by test.
+def placementMeasurement = 'games.pixscape.runtime.engine.PixscapeEngineGameObjectSpawnTest.reservedPlacementHasNoTemporaryJavaAllocationAfterWarmup'
+def reservedPlacementTest = tasks.register('reservedPlacementTest', Test) {
+  description = 'Checks the allocation budget for reserved placement in a fresh JVM.'
+  group = 'verification'
+  testClassesDirs = sourceSets.test.output.classesDirs
+  classpath = sourceSets.test.runtimeClasspath
   useJUnit()
+  filter { includeTestsMatching placementMeasurement }
+}
+
+tasks.named('test', Test).configure {
+  dependsOn reservedPlacementTest
+  useJUnit()
+  filter { excludeTestsMatching placementMeasurement }
   exclude '**/HudMaterializerGlSmokeTest.class'
   exclude '**/TextraHudBatchGlPrototypeTest.class'
   exclude '**/ShaderParameterBatchGlSmokeTest.class'

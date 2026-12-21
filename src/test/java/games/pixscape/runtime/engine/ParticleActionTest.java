@@ -73,6 +73,54 @@ public class ParticleActionTest {
     }
 
     @Test
+    public void directSampleCanLoseItsFollowOrEmissionDuringARead() throws Exception {
+        try (Harness h = new Harness(asset())) {
+            ParticleSource source = prepare(h, new Loans());
+            ActionsAPI actions = h.engine.api().actions();
+            class Point implements ActionTarget.Point {
+                long token;
+                int reads;
+                boolean cancel, remove;
+
+                public float x() {
+                    reads++;
+                    if (cancel) {
+                        source.cancelFollow(token);
+                    }
+                    if (remove) {
+                        source.remove(token);
+                    }
+                    return reads;
+                }
+
+                public float y() {
+                    return 2;
+                }
+            }
+            Point point = new Point();
+            point.token = source.playFollowing(actions.follow(point));
+            h.frame(0);
+            assertTrue(source.sync(point.token));
+            int samples = point.reads;
+            h.frame(.1f);
+            assertEquals(samples, point.reads);
+            point.cancel = true;
+            assertFalse(source.sync(point.token));
+            assertTrue(source.isActive(point.token));
+            source.remove(point.token);
+            point.cancel = false;
+            point.token = source.playFollowing(actions.follow(point));
+            point.remove = true;
+            assertFalse(source.sync(point.token));
+            h.frame(0);
+            assertFalse(source.isActive(point.token));
+            long next = source.playFollowing(actions.follow(new Vector2(1, 2)));
+            assertFalse(source.sync(point.token));
+            assertTrue(source.sync(next));
+        }
+    }
+
+    @Test
     public void failedFirstSampleDiscardsOnlyThePartialEmission() throws Exception {
         try (Harness h = new Harness(asset())) {
             ParticleSource source = prepare(h, new Loans());

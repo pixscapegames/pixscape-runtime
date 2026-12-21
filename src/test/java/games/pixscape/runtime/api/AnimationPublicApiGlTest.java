@@ -17,6 +17,8 @@ import games.pixscape.runtime.component.RenderMaterialComponent;
 import games.pixscape.runtime.component.TextureRegionComponent;
 import games.pixscape.runtime.engine.ActionExecutionIsolationTest;
 import games.pixscape.runtime.engine.PixscapeEngine;
+import games.pixscape.runtime.render.InternalTextures;
+import games.pixscape.runtime.service.TextureRegistry;
 import games.pixscape.runtime.system.GameObjectHierarchySystem;
 import org.junit.Rule;
 import org.junit.Test;
@@ -26,7 +28,7 @@ import static org.junit.Assert.*;
 import static org.junit.Assume.assumeTrue;
 
 /**
- * Run separately from headless tests with PIXSCAPE_ANIMATION_GL_TEST=1.
+ * Enable with PIXSCAPE_ANIMATION_GL_TEST=1.
  * LWJGL initializes process-wide GL state. Drive a READY scene only through game facades.
  */
 public class AnimationPublicApiGlTest {
@@ -324,6 +326,50 @@ public class AnimationPublicApiGlTest {
             }
             a.sampleClip(2, "right", 0f, loop).play();
             assertArrayEquals(last, publishedPixels(.125f));
+        });
+    }
+
+    @Test
+    public void samplingRequiresTheCurrentPublicationAndCurrentWorld() {
+        scene(() -> {
+            AnimationFacade a = actor.animation();
+            AnimationFacade.Playback loop = AnimationFacade.Playback.LOOP;
+            a.sampleClip(2, "right", .125f, loop);
+            byte[] expected = publishedPixels(0);
+            var asset = engine.getWorld().getMapper(games.pixscape.runtime.component.AssetRefComponent.class)
+                    .get(actor.entityId());
+            String tag = asset.atlasTag;
+            var atlas = engine.getAtlasRuntimeService();
+            int revision = atlas.publicationRevision(tag);
+            asset.atlasTag = "missing";
+            assertThrows(IllegalArgumentException.class, () -> a.sampleClip(2, "left", 0, loop));
+            asset.atlasTag = tag;
+            assertThrows(IllegalArgumentException.class, () -> a.sampleClip(2, "unknown", 0, loop));
+            atlas.unload(tag);
+            assertEquals(revision, atlas.publicationRevision(tag));
+            assertThrows(IllegalArgumentException.class, () -> a.sampleClip(2, "left", 0, loop));
+
+            FileHandle dir = new FileHandle(temp.getRoot()).child("pixscape-project/atlases");
+            FileHandle original = dir.child("scene1.atlas");
+            FileHandle partial = dir.child("partial.atlas");
+            String data = original.readString();
+            partial.writeString(data.substring(0, data.indexOf("reach__a2")), false);
+            atlas.load(tag, partial);
+            assertThrows(IllegalArgumentException.class, () -> a.sampleClip(2, "left", 0, loop));
+            assertEquals("right", a.clip());
+            assertEquals(.125f, a.stateTime(), 0);
+            atlas.load(tag, original);
+            a.sampleClip(2, "left", 0, loop);
+            assertEquals("left", a.clip());
+            assertEquals(0, a.stateTime(), 0);
+
+            // The render queue owns its bundle until the next scene load.
+
+            ready();
+            a.sampleClip(2, "left", 0, loop);
+            assertEquals(1, actor.sprite().assetId());
+            actor.animation().sampleClip(2, "right", .125f, loop);
+            assertArrayEquals(expected, publishedPixels(0));
         });
     }
 
@@ -1131,7 +1177,7 @@ public class AnimationPublicApiGlTest {
         cfg.setWindowedMode(160, 120);
         cfg.setPreferencesConfig(root.path(), Files.FileType.Absolute);
         cfg.setOpenGLEmulation(Lwjgl3ApplicationConfiguration.GLEmulation.GL30, 3, 3);
-        new Lwjgl3Application(new ApplicationAdapter() {
+        runIsolated(new ApplicationAdapter() {
             @Override
             public void create() {
                 try {
@@ -1149,13 +1195,66 @@ public class AnimationPublicApiGlTest {
 
             @Override
             public void dispose() {
-                if (engine != null) {
-                    engine.dispose();
+                // Let LWJGL finish destroying the window even if engine cleanup fails.
+                try {
+                    disposeScene();
+                } catch (Throwable ex) {
+                    if (failure[0] == null) {
+                        failure[0] = ex;
+                    } else {
+                        failure[0].addSuppressed(ex);
+                    }
+                } finally {
+                    actor = null;
+                    api = null;
+                    engine = null;
                 }
             }
         }, cfg);
         if (failure[0] != null) {
             throw new AssertionError(failure[0]);
+        }
+    }
+
+    private void disposeScene() {
+        try {
+            if (engine != null) {
+                engine.dispose();
+            }
+        } finally {
+            // The white pixel belongs to this context and outlives the engine.
+            InternalTextures.dispose();
+            TextureRegistry.clear();
+        }
+    }
+
+    // LWJGL closes the context before returning, but leaves its Gdx bindings installed.
+    private static void runIsolated(ApplicationAdapter listener, Lwjgl3ApplicationConfiguration cfg) {
+        var app = Gdx.app;
+        var graphics = Gdx.graphics;
+        var audio = Gdx.audio;
+        var input = Gdx.input;
+        var files = Gdx.files;
+        var net = Gdx.net;
+        var gl = Gdx.gl;
+        var gl20 = Gdx.gl20;
+        var gl30 = Gdx.gl30;
+        var gl31 = Gdx.gl31;
+        var gl32 = Gdx.gl32;
+        try {
+            new Lwjgl3Application(listener, cfg);
+        } finally {
+            Gdx.app = app;
+            Gdx.graphics = graphics;
+            Gdx.audio = audio;
+            Gdx.input = input;
+            Gdx.files = files;
+            Gdx.net = net;
+            Gdx.gl = gl;
+            Gdx.gl20 = gl20;
+            Gdx.gl30 = gl30;
+            Gdx.gl31 = gl31;
+            Gdx.gl32 = gl32;
         }
     }
 

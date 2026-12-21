@@ -261,10 +261,11 @@ public final class ForwardLightingGlCheck {
         for (int x = 4; x < 60; x += 4)
             Assert.assertTrue("No clipped-factor light leaking onto the dark side", red(x, 16) < 5);
         assertUnmappedNormalBatching(world, q, submit, texture, shader, normalA, normalB, bundle);
-        assertCompactCapacityUpload(world, q, submit, texture, shader, stats, 32);
+        assertCompactCapacityUpload(world, q, submit, texture, shader, stats, 32, 2049);
         submit.setUseNormalMaps(false);
         submit.prepareComposition();
-        assertCompactCapacityUpload(world, q, submit, texture, shader, stats, 25);
+        assertCompactCapacityUpload(world, q, submit, texture, shader, stats, 25, 2049);
+        assertCompactCapacityUpload(world, q, submit, texture, shader, stats, 25, 10000);
         submit.setUseNormalMaps(true);
         submit.prepareComposition();
         // GLSL ES is compiled by this desktop driver; this is not a GLES/WebGL execution.
@@ -279,6 +280,22 @@ public final class ForwardLightingGlCheck {
         games.pixscape.runtime.service.NormalMapResourcesGlCheck.verify();
         world.dispose();
         batch.close();
+        // Rebuild with a user shader first so that the old standard index is no longer reliable.
+        ShaderRegistry.disposeAll();
+        ShaderProgram custom = new ShaderProgram(ForwardLightingRenderer.vertexSource(es),
+                ForwardLightingRenderer.fragmentSource(es));
+        Assert.assertTrue(custom.getLog(), custom.isCompiled());
+        int user = ShaderRegistry.register("custom", custom, ShaderMode.TEXTURE_ARRAY);
+        ShaderRegistry.initDefaults();
+        int replacement = ShaderRegistry.indexOf(ShaderMode.TEXTURE_ARRAY.defaultShaderName());
+        Assert.assertNotEquals(shader, replacement);
+        q.size = 1;
+        q.shader[0] = user;
+        Assert.assertThrows(LightingAdmissionException.class, () -> ForwardAdmission.validateQueue(q, bundle));
+        q.shader[0] = -1;
+        Assert.assertThrows(LightingAdmissionException.class, () -> ForwardAdmission.validateQueue(q, bundle));
+        q.shader[0] = replacement;
+        ForwardAdmission.validateQueue(q, bundle);
         bundle.textureArray.dispose();
         p.dispose();
         low.dispose();
@@ -377,8 +394,8 @@ public final class ForwardLightingGlCheck {
         }
     }
 
-    private static void assertCompactCapacityUpload(World world, FrameRenderQueue q, RenderSubmitSystem submit, Texture texture, int shader, RenderStats stats, int stride) {
-        int quads = 2049, uploadsBefore = stats.bufferUploads, verticesBefore = stats.flushedVertices;
+    private static void assertCompactCapacityUpload(World world, FrameRenderQueue q, RenderSubmitSystem submit, Texture texture, int shader, RenderStats stats, int stride, int quads) {
+        int uploadsBefore = stats.bufferUploads, verticesBefore = stats.flushedVertices;
         q.size = 0;
         q.lighting.lights.clear();
         q.lighting.tiles.clear();
@@ -391,10 +408,11 @@ public final class ForwardLightingGlCheck {
         long vertices = 6L * quads, bytes = vertices * stride * 4;
         Assert.assertEquals("Packed color does not change the vertex count", vertices, stats.flushedVertices - verticesBefore);
         Assert.assertEquals(bytes, submit.forwardRenderer().uploadedBytes);
-        Assert.assertEquals(2, submit.forwardRenderer().worldDraws);
-        Assert.assertEquals(1, submit.forwardRenderer().capacityFlushes);
+        int draws = (quads + 2047) / 2048;
+        Assert.assertEquals(draws, submit.forwardRenderer().worldDraws);
+        Assert.assertEquals(draws - 1, submit.forwardRenderer().capacityFlushes);
         Assert.assertEquals(1, submit.forwardRenderer().endFlushes);
-        Assert.assertEquals(uploadsBefore + 2, stats.bufferUploads);
+        Assert.assertEquals(uploadsBefore + draws, stats.bufferUploads);
         q.size = 0;
     }
 

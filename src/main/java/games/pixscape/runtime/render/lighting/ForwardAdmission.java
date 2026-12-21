@@ -54,6 +54,9 @@ public final class ForwardAdmission {
             throw new LightingAdmissionException("Forward lighting requires normal rendering; select the reference for historical diagnostics");
         if (q.lighting.lights.size > 1)
             throw new LightingAdmissionException("Forward lighting refuses " + q.lighting.lights.size + " active lights; maximum is one");
+        int array = ShaderRegistry.indexOf(ShaderMode.TEXTURE_ARRAY.defaultShaderName());
+        int multi = ShaderRegistry.indexOf(ShaderMode.MULTI_TEXTURE.defaultShaderName());
+        int texture = ShaderRegistry.indexOf(ShaderMode.TEXTURE_2D.defaultShaderName());
         for (int i = 0; i < q.size; i++) {
             int e = q.sourceEntity[i];
             if (q.light[i] != 0) {
@@ -62,7 +65,9 @@ public final class ForwardAdmission {
                 continue;
             }
             if (q.repeatFlags[i] != 0) throw refused(e, "repeat");
-            validateMaterial(e, q.shader[i], q.blend[i], q.sourceDomain[i] == FrameRenderQueue.SOURCE_VFX);
+            int shader = q.shader[i];
+            validateMaterial(e, shader, q.blend[i], q.sourceDomain[i] == FrameRenderQueue.SOURCE_VFX,
+                    shader == array || shader == multi || shader == texture);
             validateTexture(e, q.textureHandle[i], bundle);
             LightingSurface s = q.sourceDomain[i] == FrameRenderQueue.SOURCE_TILED ? q.lighting.tiles.get(q.sourceSlot[i]) : q.lighting.entities.get(e);
             validateSurface(e, s, false);
@@ -123,8 +128,14 @@ public final class ForwardAdmission {
         boolean standard = shader == ShaderRegistry.indexOf(ShaderMode.TEXTURE_ARRAY.defaultShaderName())
                 || shader == ShaderRegistry.indexOf(ShaderMode.MULTI_TEXTURE.defaultShaderName())
                 || shader == ShaderRegistry.indexOf(ShaderMode.TEXTURE_2D.defaultShaderName());
-        if (ShaderRegistry.getSurface(shader) == null && (!standard || ShaderRegistry.getOrigin(shader) != ShaderOrigin.CORE || ShaderRegistry.getParameterLayout(shader).size() != 0))
+        validateMaterial(e, shader, blend, vfx, standard);
+    }
+
+    private static void validateMaterial(int e, int shader, int blend, boolean vfx, boolean standard) {
+        if (ShaderRegistry.getSurface(shader) == null && (!standard || ShaderRegistry.getOrigin(shader) != ShaderOrigin.CORE
+                || ShaderRegistry.getParameterLayout(shader).size() != 0)) {
             throw refused(e, "unsupported material shader " + shader);
+        }
         validateBlend(e, blend, vfx);
     }
 

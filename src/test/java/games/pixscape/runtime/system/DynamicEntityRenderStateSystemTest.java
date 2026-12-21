@@ -2,12 +2,9 @@ package games.pixscape.runtime.system;
 
 import com.artemis.World;
 import com.artemis.WorldConfigurationBuilder;
-import com.badlogic.gdx.Gdx;
-import com.badlogic.gdx.Graphics;
-import com.badlogic.gdx.graphics.GL20;
 import com.badlogic.gdx.graphics.OrthographicCamera;
 import com.badlogic.gdx.math.Vector2;
-import com.badlogic.gdx.utils.GdxNativesLoader;
+import games.pixscape.runtime.HeadlessGl;
 import games.pixscape.runtime.component.*;
 import games.pixscape.runtime.animation.AnimationClipDefData;
 import games.pixscape.runtime.animation.AnimationDefData;
@@ -32,38 +29,9 @@ import games.pixscape.runtime.service.IdentityRegistry;
 import games.pixscape.runtime.service.PhysicsService;
 import org.junit.*;
 
-import java.lang.reflect.Proxy;
-
 public class DynamicEntityRenderStateSystemTest {
-    private GL20 previousGl;
-    private Graphics previousGraphics;
-
-    @BeforeClass
-    public static void loadGdxNatives() {
-        GdxNativesLoader.load();
-    }
-
-    @Before
-    public void installGlProxy() {
-        previousGl = Gdx.gl;
-        previousGraphics = Gdx.graphics;
-        Gdx.gl = (GL20) Proxy.newProxyInstance(
-                GL20.class.getClassLoader(),
-                new Class[]{GL20.class},
-                (proxy, method, args) -> defaultValue(method.getReturnType())
-        );
-        Gdx.graphics = (Graphics) Proxy.newProxyInstance(
-                Graphics.class.getClassLoader(),
-                new Class[]{Graphics.class},
-                (proxy, method, args) -> defaultValue(method.getReturnType())
-        );
-    }
-
-    @After
-    public void restoreGlProxy() {
-        Gdx.gl = previousGl;
-        Gdx.graphics = previousGraphics;
-    }
+    @Rule
+    public final HeadlessGl gl = new HeadlessGl();
 
     @Test
     public void classicTakeoffKeepsPhysicalXYAndGroundPoseFixed() {
@@ -892,18 +860,5 @@ public class DynamicEntityRenderStateSystemTest {
         Assert.assertTrue(state.visible[renderSlot]);
         Assert.assertEquals(1, drawList.size);
         Assert.assertEquals(renderSlot, drawList.get(0));
-    }
-
-    private static Object defaultValue(Class<?> type) {
-        if (!type.isPrimitive()) return null;
-        if (type == boolean.class) return false;
-        if (type == byte.class) return (byte) 0;
-        if (type == short.class) return (short) 0;
-        if (type == int.class) return 0;
-        if (type == long.class) return 0L;
-        if (type == float.class) return 0f;
-        if (type == double.class) return 0d;
-        if (type == char.class) return (char) 0;
-        return null;
     }
 }

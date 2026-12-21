@@ -4,6 +4,7 @@ import com.artemis.World;
 import com.artemis.WorldConfigurationBuilder;
 import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.utils.IntArray;
+import games.pixscape.runtime.HeadlessGl;
 import games.pixscape.runtime.component.*;
 import games.pixscape.runtime.component.light.ConeLightComponent;
 import games.pixscape.runtime.component.light.PointLightComponent;
@@ -14,7 +15,8 @@ import java.lang.reflect.Field;
 import java.util.Arrays;
 
 public class RenderSpriteDirtyUnionTest {
-    private final DynamicEntityRenderStateSystemTest gl = new DynamicEntityRenderStateSystemTest();
+    @Rule
+    public final HeadlessGl gl = new HeadlessGl();
     private World world;
     private DirtyTrackerSystem dirty;
     private RenderSpriteSyncSystem sync;
@@ -24,14 +26,8 @@ public class RenderSpriteDirtyUnionTest {
     private static final int ALL = DirtyBits.GEOMETRY | DirtyBits.MATERIAL | DirtyBits.COLOR
             | DirtyBits.ORDER | DirtyBits.LAYER;
 
-    @BeforeClass
-    public static void natives() {
-        DynamicEntityRenderStateSystemTest.loadGdxNatives();
-    }
-
     @Before
     public void setup() throws Exception {
-        gl.installGlProxy();
         state = new DynamicEntityRenderState(4);
         dirty = new DirtyTrackerSystem(16);
         geometry = new UpdateWorldGeometrySystem();
@@ -45,7 +41,6 @@ public class RenderSpriteDirtyUnionTest {
     @After
     public void teardown() {
         if (world != null) world.dispose();
-        gl.restoreGlProxy();
     }
 
     @Test

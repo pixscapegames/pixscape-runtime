@@ -374,6 +374,13 @@ public class ForwardLightingRenderer {
         float[] physical = s == null ? null : s.receiverVertices == null ? s.vertices : s.receiverVertices;
         float[] curve = s != null && roundedLightingEnabled ? s.curveNormals : null;
         float[] immutable = piece != null ? piece.forwardAttributes : s == null ? null : s.forwardAttributes;
+        float minU = Math.min(q.u1[i], q.u2[i]);
+        float minV = Math.min(q.atlasTopV(i), q.atlasBottomV(i));
+        float maxU = Math.max(q.u1[i], q.u2[i]);
+        float maxV = Math.max(q.atlasTopV(i), q.atlasBottomV(i));
+        boolean cornerUvs = q.hasVfxUvs(i) || q.rotated[i] != 0;
+        boolean vertexColors = q.hasVertexColors(i);
+        float materialMode = mode + (games.pixscape.runtime.render.AmbientContributionRenderer.ignoresAmbient(q, i) ? 16 : 0);
         for (int k = 0; k < topology.vertexCount; k++) {
             if (vertices == CAPACITY) {
                 capacityFlushes++;
@@ -388,7 +395,7 @@ public class ForwardLightingRenderer {
             data[out + SCREEN_OFFSET + 1] = ca * quad[c0 * 2 + 1] + cb * quad[c1 * 2 + 1] + cc * quad[c2 * 2 + 1];
             float u = ca * (c0 >= 2 ? 1 : 0) + cb * (c1 >= 2 ? 1 : 0) + cc * (c2 >= 2 ? 1 : 0), v = ca * (c0 == 1 || c0 == 2 ? 1 : 0) + cb * (c1 == 1 || c1 == 2 ? 1 : 0) + cc * (c2 == 1 || c2 == 2 ? 1 : 0);
             int cached = k * 11;
-            if (q.hasVfxUvs(i) || q.rotated[i] != 0) {
+            if (cornerUvs) {
                 // Use the same triangle and barycentric weights as the screen position.
                 data[out + UV_OFFSET] = ca * q.drawU(i, c0) + cb * q.drawU(i, c1) + cc * q.drawU(i, c2);
                 data[out + UV_OFFSET + 1] = ca * q.drawV(i, c0) + cb * q.drawV(i, c1) + cc * q.drawV(i, c2);
@@ -401,16 +408,16 @@ public class ForwardLightingRenderer {
                 data[out + NORMAL_OFFSET + c] = source < 0 ? 0 : immutable != null ? immutable[cached + 3 + c] : pa * physical[source + 5 + c] + pb * physical[source + 13 + c] + pc * physical[source + 21 + c];
             }
             data[out + PHYSICAL_OFFSET + 3] = s == null ? 0 : s.receiverShadowGroup(source);
-            data[out + COLOR_OFFSET] = q.hasVertexColors(i)
+            data[out + COLOR_OFFSET] = vertexColors
                     ? vertexColor(q, i, c0, c1, c2, ca, cb, cc) : q.colorPacked[i];
             data[out + vertexStride - 6] = material;
             data[out + vertexStride - 5] = parameterRows.currentId();
-            data[out + vertexStride - 4] = Math.min(q.u1[i], q.u2[i]);
-            data[out + vertexStride - 3] = Math.min(q.atlasTopV(i), q.atlasBottomV(i));
-            data[out + vertexStride - 2] = Math.max(q.u1[i], q.u2[i]);
-            data[out + vertexStride - 1] = Math.max(q.atlasTopV(i), q.atlasBottomV(i));
+            data[out + vertexStride - 4] = minU;
+            data[out + vertexStride - 3] = minV;
+            data[out + vertexStride - 2] = maxU;
+            data[out + vertexStride - 1] = maxV;
             data[out + MATERIAL_OFFSET] = layer;
-            data[out + MATERIAL_OFFSET + 1] = mode + (games.pixscape.runtime.render.AmbientContributionRenderer.ignoresAmbient(q, i) ? 16 : 0);
+            data[out + MATERIAL_OFFSET + 1] = materialMode;
             data[out + MATERIAL_OFFSET + 2] = s != null && s.receiveLight && !ShaderRegistry.isUnlit(q.shader[i]) && source >= 0 && mode != 3 && mode != 4 ? 1 : -1;
             data[out + MATERIAL_OFFSET + 3] = s == null ? 0 : s.receiverLightingMode(source);
             if (preparedNormalMaps) {

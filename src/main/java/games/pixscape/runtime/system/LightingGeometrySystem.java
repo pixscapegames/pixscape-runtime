@@ -392,7 +392,12 @@ public final class LightingGeometrySystem extends BaseSystem {
             if (surface.groundReceiver) {
                 SpriteSurfaceSupport.ground(surface.vertices, corners, authored.altitude);
             } else if (surface.imageQuad) {
-                sheet(surface.vertices, corners, authored, dynamic.referenceQuad[slot]);
+                if (owner < 0) {
+                    sheet(surface.vertices, corners, authored, dynamic.referenceQuad[slot]);
+                } else if (authored != null && Math.abs(authored.directionX - authored.directionY) < .000001f) {
+                    // Spatial actors use the foot anchor below, but an invalid authored sheet still fails first.
+                    throw new IllegalArgumentException("Sheet direction projects to zero width");
+                }
             } else {
                 local(surface, corners, authored, dimensions.getSafe(e, null));
             }

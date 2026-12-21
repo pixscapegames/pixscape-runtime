@@ -5,6 +5,7 @@ import com.artemis.WorldConfigurationBuilder;
 import com.badlogic.gdx.Application;
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.files.FileHandle;
+import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.OrthographicCamera;
 import com.badlogic.gdx.graphics.g2d.Batch;
 import com.badlogic.gdx.graphics.g2d.Sprite;
@@ -18,6 +19,7 @@ import games.pixscape.runtime.render.FrameRenderQueue;
 import games.pixscape.runtime.render.VfxAdmission;
 import games.pixscape.runtime.api.ParticleFacade;
 import games.pixscape.runtime.api.ParticleRef;
+import games.pixscape.runtime.api.ParticleSource.Parameter;
 import games.pixscape.runtime.api.EntityRef;
 import games.pixscape.runtime.component.*;
 import games.pixscape.runtime.engine.PixscapeEngine;
@@ -283,6 +285,63 @@ public class RenderParticleSyncSystemTest {
         world.process();
 
         Assert.assertFalse(system.isLayerVisible(actorEntity));
+    }
+
+    @Test
+    public void particleControlsAreSampledPerEmitterAndPerPass() throws Exception {
+        VfxRenderState state = new VfxRenderState(4);
+        RenderParticleSyncSystem system = new RenderParticleSyncSystem(state, new OrthographicCamera(), 0, null, null);
+        ParticleOverridesComponent overrides = new ParticleOverridesComponent();
+        overrides.sizeMul = 2f;
+        overrides.alphaMul = .5f;
+        overrides.tintRgba = 0xff0000ff;
+        ParticleEffect template = new ParticleEffect();
+        for (int i = 0; i < 3; i++) {
+            template.getEmitters().add(new ParticleEmitter());
+        }
+        ParticleEffectPool pool = new ParticleEffectPool(template, 0, 1);
+        ParticleEffectPool.PooledEffect effect = pool.obtain();
+        for (int count = 0; count <= 2; count++) {
+            ParticleEmitter emitter = effect.getEmitters().get(count);
+            emitter.setMaxParticleCount(3);
+            for (int i = 0; i < count; i++) {
+                Sprite sprite = new Sprite();
+                sprite.setBounds(i * 10, 0, 4, 8);
+                emitter.getParticles()[i] = new ParticleEmitter.Particle(sprite);
+                emitter.getActiveArray()[i] = true;
+            }
+        }
+        effect.control(2, Parameter.SIZE, .5f, -1);
+        effect.control(2, Parameter.ALPHA, .5f, -1);
+        effect.control(2, null, 1, 0x00ff00ff);
+        Method collect = collectionMethod();
+        collect.invoke(system, effect, 0, 0, 17, overrides, false);
+        Assert.assertEquals(3, state.activeCount);
+        Assert.assertArrayEquals(new float[]{-2, 0, 10}, java.util.Arrays.copyOf(state.x1, 3), 0);
+        Assert.assertEquals(-4, state.y1[0], 0);
+        Assert.assertEquals(0, state.y1[2], 0);
+        Assert.assertEquals(Color.toFloatBits(1f, 0f, 0f, .5f), state.colorPacked[0], 0);
+        Assert.assertEquals(Color.toFloatBits(0f, 1f, 0f, .25f), state.colorPacked[1], 0);
+        Assert.assertEquals(state.colorPacked[1], state.colorPacked[2], 0);
+
+        state.clearFrame();
+        effect.control(2, null, 1, -1);
+        overrides.sizeMul = 1;
+        overrides.tintRgba = 0x0000ffff;
+        collect.invoke(system, effect, 0, 0, 17, overrides, false);
+        Assert.assertEquals(11, state.x1[2], 0);
+        Assert.assertEquals(Color.toFloatBits(0f, 0f, 1f, .25f), state.colorPacked[2], 0);
+
+        effect.control(2, null, 1, 0x00ff00ff);
+        effect.free();
+        ParticleEffectPool.PooledEffect reused = pool.obtain();
+        Assert.assertSame(effect, reused);
+        ParticleEmitter last = reused.getEmitters().peek();
+        Assert.assertEquals(-1, last.tint());
+        Assert.assertEquals(1, last.opacity(), 0);
+        Assert.assertEquals(1, last.sizeX(), 0);
+        Assert.assertEquals(1, last.sizeY(), 0);
+        reused.free();
     }
 
     @Test
@@ -1005,6 +1064,19 @@ public class RenderParticleSyncSystemTest {
         field.set(target, value);
     }
 
+    private static Method collectionMethod() throws NoSuchMethodException {
+        Method collectEffect = RenderParticleSyncSystem.class.getDeclaredMethod(
+                "collectEffect",
+                ParticleEffect.class,
+                int.class,
+                int.class,
+                int.class,
+                games.pixscape.runtime.component.ParticleOverridesComponent.class,
+                boolean.class);
+        collectEffect.setAccessible(true);
+        return collectEffect;
+    }
+
     private static void assertExtractedBlend(RenderParticleSyncSystem system,
                                              VfxRenderState vfxState,
                                              boolean additive,
@@ -1036,16 +1108,7 @@ public class RenderParticleSyncSystemTest {
         ParticleEffect effect = new ParticleEffect();
         effect.getEmitters().add(emitter);
 
-        Method collectEffect = RenderParticleSyncSystem.class.getDeclaredMethod(
-                "collectEffect",
-                ParticleEffect.class,
-                int.class,
-                int.class,
-                int.class,
-                games.pixscape.runtime.component.ParticleOverridesComponent.class,
-                boolean.class);
-        collectEffect.setAccessible(true);
-
+        Method collectEffect = collectionMethod();
         vfxState.clearFrame();
         collectEffect.invoke(system, effect, 0, 0, 17, null, true);
 

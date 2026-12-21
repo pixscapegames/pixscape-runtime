@@ -55,6 +55,33 @@ public class ActionExecutionIsolationTest {
     }
 
     @Test
+    public void livenessCallbackCannotReleaseTheReplacementExecution() throws Exception {
+        try (Harness h = new Harness(asset())) {
+            h.ready();
+            var actions = h.engine.api().actions();
+            class Target implements games.pixscape.runtime.api.ActionTarget {
+                long first, replacement;
+
+                @Override
+                public boolean alive() {
+                    if (first == 0) {
+                        return true;
+                    }
+                    actions.cancel(first);
+                    replacement = actions.start(new com.badlogic.gdx.math.Vector2(), actions.delay(1));
+                    return false;
+                }
+            }
+            Target target = new Target();
+            target.first = actions.start(target, actions.delay(1));
+            assertFalse(actions.isRunning(target.first));
+            assertTrue(actions.isRunning(target.replacement));
+            h.engine.update(1);
+            assertFalse(actions.isRunning(target.replacement));
+        }
+    }
+
+    @Test
     public void cancellationAndNestedStartsCanReuseCurrentAndPendingSlots() throws Exception {
         try (Harness h = new Harness(asset())) {
             h.ready();

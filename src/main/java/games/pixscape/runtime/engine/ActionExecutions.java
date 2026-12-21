@@ -309,15 +309,15 @@ final class ActionExecutions implements EntitySubscription.SubscriptionListener 
     }
 
     boolean sync(long token) {
-        if (!isRunning(token)) {
+        Execution entry = running(token);
+        if (entry == null) {
             return false;
         }
-        Execution entry = byToken.get(token);
         if (!(entry.definition instanceof MotionAction) || !((MotionAction) entry.definition).directFollow()) {
             throw new IllegalArgumentException("Only a direct follow can be synchronized.");
         }
         entry.synced = true;
-        step(entry, 0);
+        stepLive(entry, 0);
         return isRunning(token) && entry.synced;
     }
 
@@ -326,15 +326,24 @@ final class ActionExecutions implements EntitySubscription.SubscriptionListener 
     }
 
     boolean isRunning(long token) {
+        return running(token) != null;
+    }
+
+    private Execution running(long token) {
         Execution entry = byToken.get(token);
-        if (entry == null) {
+        return entry != null && validate(entry, token) ? entry : null;
+    }
+
+    private boolean validate(Execution entry, long token) {
+        boolean live = entry.live(token);
+        // A custom target can cancel and recycle the execution from alive().
+        if (entry.token != token) {
             return false;
         }
-        if (!entry.live(token)) {
+        if (!live) {
             release(entry);
-            return false;
         }
-        return true;
+        return live;
     }
 
     void cancel(long token) {
@@ -377,8 +386,8 @@ final class ActionExecutions implements EntitySubscription.SubscriptionListener 
                 cursor = entry.next;
                 if (entry.synced) {
                     entry.synced = false;
-                } else {
-                    step(entry, dt);
+                } else if (validate(entry, entry.token)) {
+                    stepLive(entry, dt);
                 }
             }
         } finally {
@@ -387,12 +396,8 @@ final class ActionExecutions implements EntitySubscription.SubscriptionListener 
         }
     }
 
-    private void step(Execution entry, float dt) {
+    private void stepLive(Execution entry, float dt) {
         Object target = entry.target;
-        if (!entry.live(entry.token)) {
-            release(entry);
-            return;
-        }
         long token = entry.token;
         Definition definition = entry.definition;
         double unused;
@@ -406,12 +411,7 @@ final class ActionExecutions implements EntitySubscription.SubscriptionListener 
             cancel(token);
             throw failure;
         }
-        if (entry.token != token) {
-            return;
-        }
-        if (!entry.live(token)) {
-            release(entry);
-        } else if (unused >= 0) {
+        if (entry.token == token && validate(entry, token) && unused >= 0) {
             release(entry);
             if (target instanceof EntityRef) {
                 definition.finish((EntityRef) target, (float) unused);

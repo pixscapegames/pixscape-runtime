@@ -348,6 +348,12 @@ public class ActorShadowRectangleCasterTest {
             assertEquals(1, q.lighting.casters.size);
             assertEquals(identity, s.casterShadowGroup());
             assertEquals(identity, s.receiverShadowGroup(24));
+            SurfaceLightingComponent authored = world.getMapper(SurfaceLightingComponent.class).get(e);
+            authored.directionX = authored.directionY = 1;
+            IllegalArgumentException invalid = assertThrows(IllegalArgumentException.class, world::process);
+            assertEquals("Sheet direction projects to zero width", invalid.getMessage());
+            authored.directionY = -1;
+            world.process();
             world.getMapper(SpatialRepresentationComponent.class).remove(e);
             assertThrows(LightingAdmissionException.class, world::process);
             assertNull("Missing settings must not synthesize an actor caster", s.shadowVertices);

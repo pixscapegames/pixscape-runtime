@@ -2844,6 +2844,10 @@ public final class PixscapeApiImpl implements PixscapeAPI {
         private final PixscapeEngine engine;
         private final EntityHandle handle;
 
+        // A frame is a texture-free publication witness. The facade already owns the entity handle.
+        private AtlasRegionMetadata validatedFrame;
+        private int validatedAssetId;
+
         AnimationFacadeImpl(PixscapeEngine engine, EntityHandle handle) {
             this.engine = engine;
             this.handle = handle;
@@ -3134,7 +3138,17 @@ public final class PixscapeApiImpl implements PixscapeAPI {
 
             String clipName = requestedClip != null ? requestedClip : def.currentClip();
             AnimationClipDef clip = requireClip(def, clipName);
-            requireSpriteBinding(engine, def.assetId(), asset.atlasTag);
+            int assetId = def.assetId();
+            AtlasRuntimeService atlas = engine.getAtlasRuntimeService();
+            // Unloading can retire a publication without advancing its revision.
+            if (atlas == null || atlas.publicationReadStamp() == 0) {
+                validatedFrame = null;
+                requireSpriteBinding(engine, assetId, asset.atlasTag);
+            } else if (validatedAssetId != assetId || validatedFrame == null
+                    || !atlas.isCurrent(asset.atlasTag, validatedFrame)) {
+                validatedFrame = requireSpriteBinding(engine, assetId, asset.atlasTag).metadata();
+                validatedAssetId = assetId;
+            }
             return clip;
         }
 
@@ -4660,7 +4674,10 @@ public final class PixscapeApiImpl implements PixscapeAPI {
 
         @Override
         public int entityId(long token) {
-            Emission entry = scope.byToken.get(token);
+            return entityId(scope.byToken.get(token));
+        }
+
+        private int entityId(Emission entry) {
             if (entry == null || entry.source != this || scope.api == null) {
                 return -1;
             }
@@ -4678,7 +4695,7 @@ public final class PixscapeApiImpl implements PixscapeAPI {
 
         private Emission active(long token) {
             Emission entry = scope.byToken.get(token);
-            return entry != null && entry.source == this && entry.alive() ? entry : null;
+            return entry != null && !entry.stopped && entityId(entry) >= 0 ? entry : null;
         }
 
         @Override

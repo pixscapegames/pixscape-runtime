@@ -506,13 +506,22 @@ public final class RenderParticleSyncSystem extends BaseSystem implements Profil
             boolean[] active = emitter.getActiveArray();
             if (particles == null || active == null) continue;
 
+            float size = ov == null ? 1f : ov.sizeMul;
+            float sx = size * emitter.sizeX();
+            float sy = size * emitter.sizeY();
+            float alpha = (ov == null ? 1f : ov.alphaMul) * emitter.opacity();
+            int tint = emitter.tint();
+            if (tint == -1 && ov != null) {
+                tint = ov.tintRgba;
+            }
+
             int cap = emitter.getCapacity();
             for (int pi = 0; pi < cap; pi++) {
                 if (!active[pi]) continue;
                 Particle p = particles[pi];
                 if (p == null) continue;
 
-                pushParticle(p, blendId, layerIndex, zIndex, sourceEmitter, ov, emitter, ignoreAmbientLighting);
+                pushParticle(p, blendId, layerIndex, zIndex, sourceEmitter, sx, sy, alpha, tint, ignoreAmbientLighting);
             }
         }
     }
@@ -522,8 +531,8 @@ public final class RenderParticleSyncSystem extends BaseSystem implements Profil
                               int layerIndex,
                               int zIndex,
                               int sourceEmitter,
-                              ParticleOverridesComponent ov,
-                              ParticleEmitter emitter,
+                              float sx, float sy,
+                              float alphaMul, int tintRgba,
                               boolean ignoreAmbientLighting) {
         float[] v = sprite.getVertices();
 
@@ -531,22 +540,6 @@ public final class RenderParticleSyncSystem extends BaseSystem implements Profil
         float x2 = v[Batch.X2], y2 = v[Batch.Y2], u2 = v[Batch.U2], vv2 = v[Batch.V2];
         float x3 = v[Batch.X3], y3 = v[Batch.Y3], u3 = v[Batch.U3], vv3 = v[Batch.V3];
         float x4 = v[Batch.X4], y4 = v[Batch.Y4], u4 = v[Batch.U4], vv4 = v[Batch.V4];
-
-        float sizeMul = 1f;
-        float alphaMul = 1f;
-        int tintRgba = -1;
-
-        if (ov != null) {
-            sizeMul = ov.sizeMul;
-            alphaMul = ov.alphaMul;
-            tintRgba = ov.tintRgba;
-        }
-
-        float sx = sizeMul * emitter.sizeX(), sy = sizeMul * emitter.sizeY();
-        alphaMul *= emitter.opacity();
-        if (emitter.tint() != -1) {
-            tintRgba = emitter.tint();
-        }
 
         if (sx != 1f || sy != 1f) {
             float cx = (x1 + x2 + x3 + x4) * 0.25f;
