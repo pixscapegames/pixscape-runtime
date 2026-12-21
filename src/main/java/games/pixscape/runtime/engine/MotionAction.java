@@ -273,6 +273,8 @@ final class MotionAction extends Definition implements Motion {
                 point.set(entry.endX, entry.endY);
             } else {
                 if (!MotionDestination.read(entry, destination, anchor, imageX, imageY, space)) {
+                    // A missing projection is not a successful initial placement. Retry on the clock.
+                    entry.synced = false;
                     return RUNNING;
                 }
                 point.add(offsetX, offsetY);

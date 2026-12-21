@@ -43,6 +43,26 @@ public interface ParticleSource {
     /** Play with synchronous initialization. Failure schedules removal before propagating. */
     long play(float x, float y, Initializer initializer);
 
+    /**
+     * Start a direct {@link ActionsAPI#follow(Object)} and sample its current position before returning.
+     * Returns the emission token. A failed attachment discards only this launch.
+     * The scene clock takes over on subsequent frames. Use sync after moving the anchor this frame.
+     * For smoothing or compositions use play and ActionsAPI.start separately.
+     */
+    default long playFollowing(ActionDefinition follow) {
+        throw new UnsupportedOperationException("Particle follow is unavailable.");
+    }
+
+    /** Sample this emission's own follow without advancing time. False if detached or expired. */
+    default boolean sync(long emission) {
+        return false;
+    }
+
+    /** Leave particles, playback and independently started actions running. */
+    default void cancelFollow(long emission) {
+        // A source without playFollowing has no attachment to cancel.
+    }
+
     /** Play once without changing the configured loop mode. */
     long oneshot(float x, float y);
 
@@ -73,6 +93,11 @@ public interface ParticleSource {
         throw new UnsupportedOperationException("Live particle parameters are unavailable.");
     }
 
+    /** Multiply native particle velocity for one zero-based emitter, independently of action speed. */
+    default void speed(long emission, int emitterIndex, float factor) {
+        set(emission, emitterIndex, Parameter.SPEED, factor);
+    }
+
     /** RGBA8888 tint multiplier for live and future particles. Use -1 to restore white. */
     default void tint(long token, int rgba) {
         tint(token, -1, rgba);
@@ -95,6 +120,11 @@ public interface ParticleSource {
 
     default void directionRad(long token, float radians) {
         directionDeg(token, radians * com.badlogic.gdx.math.MathUtils.radiansToDegrees);
+    }
+
+    /** Use the authored direction or its horizontal reflection, clearing any previous rotation. */
+    default void mirroredX(long emission, boolean mirrored) {
+        directionDeg(emission, 0, mirrored);
     }
 
     /** Reflect the original angular distribution about Y before applying the rotation. */

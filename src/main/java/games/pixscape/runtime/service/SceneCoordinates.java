@@ -75,8 +75,19 @@ final class SceneCoordinates implements CoordinatesAPI {
         if (v == null || !project(layer, x, y, false)) {
             return false;
         }
+        return screenToHud(v, point.x, point.y, out);
+    }
+
+    @Override
+    public boolean screenToHud(float x, float y, Vector2 out) {
+        check(x, y, out);
+        Viewport v = hud();
+        return v != null && screenToHud(v, x, y, out);
+    }
+
+    private boolean screenToHud(Viewport v, float x, float y, Vector2 out) {
         // LibGDX unproject alone expects top-left input coordinates.
-        v.unproject(point.set(point.x, Gdx.graphics.getHeight() - point.y));
+        v.unproject(point.set(x, Gdx.graphics.getHeight() - y));
         return write(out);
     }
 

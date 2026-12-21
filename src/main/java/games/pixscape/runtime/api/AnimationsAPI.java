@@ -47,6 +47,11 @@ public interface AnimationsAPI {
     interface Effect {
         /** Replace the previous instance and return its new attachment action token. */
         long start(ActionDefinition attachment);
+        /** Sample a direct follow without advancing the clip. False when no attachment is active. */
+        default boolean sync() {
+            return false;
+        }
+
         void time(float seconds);
         int entityId();
         void stop();

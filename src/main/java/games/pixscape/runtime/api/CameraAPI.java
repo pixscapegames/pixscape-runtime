@@ -10,6 +10,11 @@ import com.badlogic.gdx.math.Interpolation;
  * follow configuration resumes on the next sync or update. Zoom and shake can coexist.
  */
 public interface CameraAPI extends ActionTarget.Position {
+    /** Follow a Java point such as a current gameplay pose. */
+    default CameraAPI follow(ActionTarget.Point target) {
+        return follow((Object) target);
+    }
+
     /** Follow a world-space Point, Vector2 or EntityRef. Snap on activation unless a tour owns position. */
     default CameraAPI follow(Object target) {
         return follow(target, Motion.Anchor.ORIGIN);

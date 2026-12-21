@@ -35,6 +35,15 @@ public interface CoordinatesAPI {
     /** Stage units to logical screen pixels for ScreenBatch. */
     boolean hudToScreen(float x, float y, Vector2 out);
 
+    /**
+     * Logical screen pixels (bottom left) to HUD stage units. For top-left touch input use
+     * {@code Gdx.graphics.getHeight() - inputY} as y. Viewport bars are not clipped.
+     * Returns false without changing out if the HUD projection is unavailable.
+     */
+    default boolean screenToHud(float x, float y, Vector2 out) {
+        return false;
+    }
+
     /** True when the current HUD is attached and its stage viewport is usable. */
     boolean hudAvailable();
 }

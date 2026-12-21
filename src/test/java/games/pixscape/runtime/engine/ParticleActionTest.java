@@ -1,6 +1,7 @@
 package games.pixscape.runtime.engine;
 
 import com.badlogic.gdx.math.Vector2;
+import games.pixscape.runtime.api.ActionTarget;
 import games.pixscape.runtime.api.ActionsAPI;
 import games.pixscape.runtime.api.EntityRef;
 import games.pixscape.runtime.api.ParticleSource;
@@ -36,6 +37,115 @@ public class ParticleActionTest {
         world.getMapper(LayerComponent.class).create(world.create()).layerIndex = 42;
         h.barrier();
         return h.engine.api().particles().createSource("test.p").layer(42).loop(true);
+    }
+
+    @Test
+    public void shortcutSamplesBeforePublicationAndOwnsOnlyItsFollow() throws Exception {
+        try (Harness h = new Harness(asset())) {
+            ParticleSource source = prepare(h, new Loans());
+            ActionsAPI a = h.engine.api().actions();
+            Vector2 point = new Vector2(11, 12);
+            long first = source.playFollowing(a.follow(point).offset(1, 0));
+            long second = source.playFollowing(a.follow(point).offset(5, 0));
+            EntityRef left = h.engine.api().entities().requireEntityId(source.entityId(first));
+            EntityRef right = h.engine.api().entities().requireEntityId(source.entityId(second));
+            assertEquals(12, left.transform().x(), 0);
+            assertEquals(16, right.transform().x(), 0);
+            h.frame(0);
+            long timer = a.start(source, first, a.delay(2));
+            source.cancelFollow(first);
+            point.x = 20;
+            assertFalse(source.sync(first));
+            assertTrue(source.sync(second));
+            assertTrue(a.isRunning(timer));
+            assertEquals(12, left.transform().x(), 0);
+            assertEquals(25, right.transform().x(), 0);
+            long replacement = a.start(source, second, a.moveTo(50, 0, 1));
+            source.cancelFollow(second);
+            assertFalse(source.sync(second));
+            assertTrue(a.isRunning(replacement));
+            source.complete(first);
+            assertFalse(a.isRunning(timer));
+            assertTrue(source.isActive(first));
+            h.engine.update(1);
+            assertEquals(50, right.transform().x(), 0);
+        }
+    }
+
+    @Test
+    public void failedFirstSampleDiscardsOnlyThePartialEmission() throws Exception {
+        try (Harness h = new Harness(asset())) {
+            ParticleSource source = prepare(h, new Loans());
+            ActionsAPI a = h.engine.api().actions();
+            Vector2 point = new Vector2(4, 9);
+            long current = source.playFollowing(a.follow(point));
+            h.frame(0);
+            var ids = h.engine.getWorld().getAspectSubscriptionManager()
+                    .get(com.artemis.Aspect.all(games.pixscape.runtime.component.ParticleEmitterComponent.class));
+            int count = ids.getEntities().size();
+            assertThrows(IllegalArgumentException.class, () -> source.playFollowing(a.moveTo(point)));
+            assertThrows(IllegalArgumentException.class, () -> source.playFollowing(
+                    a.follow(point).smoothing(com.badlogic.gdx.math.Interpolation.linear, 1)));
+            assertThrows(IllegalStateException.class, () -> source.playFollowing(a.follow(new Vector2(Float.NaN, 1))));
+            assertThrows(IllegalArgumentException.class, () -> source.playFollowing(null));
+            h.frame(.1f);
+            assertEquals(count, ids.getEntities().size());
+            assertTrue(source.sync(current));
+        }
+    }
+
+    @Test
+    public void recyclingAnEntityIndexDoesNotReviveTheOldFollow() throws Exception {
+        try (Harness h = new Harness(asset())) {
+            ParticleSource source = prepare(h, new Loans());
+            ActionsAPI a = h.engine.api().actions();
+            Vector2 point = new Vector2(1, 2);
+            long current = source.playFollowing(a.follow(point));
+            h.frame(0);
+            int id = source.entityId(current);
+            source.remove(current);
+            h.frame(.01f);
+            long next = source.playFollowing(a.follow(point));
+            assertNotEquals(current, next);
+            assertFalse(source.sync(current));
+            source.cancelFollow(current);
+            source.complete(current);
+            source.remove(current);
+            assertTrue(source.sync(next));
+            assertEquals(id, source.entityId(next));
+        }
+    }
+
+    @Test
+    public void typedAndLegacyCallsShareValidationAndDispatch() throws Exception {
+        class Target implements ActionTarget.Position, ActionTarget.Rotation {
+            public float x() { return 7; }
+            public float y() { return 5; }
+            public void setPosition(float x, float y) {}
+            public float rotationRad() { return 0; }
+            public void setRotationRad(float angle) {}
+        }
+        try (Harness h = new Harness(asset())) {
+            ParticleSource source = prepare(h, new Loans());
+            ActionsAPI a = h.engine.api().actions();
+            var camera = h.engine.api().camera();
+            Target point = new Target();
+            assertThrows(IllegalArgumentException.class, () -> camera.follow(null));
+            assertThrows(IllegalArgumentException.class, () -> a.follow(null));
+            assertThrows(IllegalArgumentException.class, () -> a.follow((Object) null));
+            camera.follow(point);
+            assertEquals(7, camera.x(), 0);
+            camera.follow((Object) point);
+            assertEquals(5, camera.y(), 0);
+            long first = source.playFollowing(a.follow(point));
+            long second = source.playFollowing(a.follow((Object) point));
+            assertTrue(source.sync(first));
+            assertTrue(source.sync(second));
+            a.start(source, first, a.run(() -> source.cancelFollow(first)));
+            h.engine.update(.1f);
+            assertFalse(source.sync(first));
+            assertTrue(source.sync(second));
+        }
     }
 
     @Test
@@ -109,10 +219,17 @@ public class ParticleActionTest {
             assertThrows(IllegalArgumentException.class, () -> a.start(sibling, shot, a.delay(1)));
             assertThrows(IllegalArgumentException.class, () -> remote.engine.api().actions().start(shots, shot, a.delay(1)));
             long follow = a.start(shots, shot, a.follow(new Vector2()));
+            long tracked = shots.playFollowing(a.follow(new Vector2(4, 5)));
+            assertFalse(sibling.sync(tracked));
+            sibling.cancelFollow(tracked);
+            assertTrue(shots.sync(tracked));
             // The fixture's original B deliberately contains duplicate stable IDs.
             h.fixture.projectDir.child("scenes/a.json").copyTo(h.fixture.projectDir.child("scenes/b.json"));
             h.engine.loadScene("B");
             assertFalse(a.isRunning(follow));
+            assertFalse(shots.sync(tracked));
+            shots.cancelFollow(tracked);
+            assertThrows(IllegalStateException.class, () -> shots.playFollowing(a.follow(new Vector2())));
             assertFalse(shots.isActive(shot));
             assertThrows(IllegalArgumentException.class, () -> h.engine.api().actions().start(shots, shot, a.delay(1)));
         }

@@ -74,7 +74,7 @@ public interface ActionsAPI {
 
     /**
      * Sample a standalone direct follow now, including while paused. Skips its next clock sample.
-     * No callbacks, simulation or time advancement. False for expired actions.
+     * No callbacks, simulation or time advancement. False for expired actions or an unavailable projection.
      */
     default boolean sync(long action) {
         throw new UnsupportedOperationException("Immediate follow is unavailable.");
@@ -179,6 +179,11 @@ public interface ActionsAPI {
     /** Track the destination until arrival. A timed step reaches the current endpoint. */
     default Motion homeTo(Object destination) {
         throw new UnsupportedOperationException("homeTo is unavailable.");
+    }
+
+    /** Follow a Java point such as a current gameplay pose. */
+    default Motion follow(ActionTarget.Point destination) {
+        return follow((Object) destination);
     }
 
     /** Follow indefinitely. Direct by default. See Motion.smoothing for the time response. */

@@ -318,7 +318,7 @@ final class ActionExecutions implements EntitySubscription.SubscriptionListener 
         }
         entry.synced = true;
         step(entry, 0);
-        return isRunning(token);
+        return isRunning(token) && entry.synced;
     }
 
     LayersAPI layers() {

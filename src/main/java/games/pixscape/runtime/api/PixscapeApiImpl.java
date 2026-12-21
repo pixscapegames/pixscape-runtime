@@ -4120,6 +4120,11 @@ public final class PixscapeApiImpl implements PixscapeAPI {
                 }
 
                 @Override
+                public boolean sync() {
+                    return tracking != 0 && clock.sync(tracking);
+                }
+
+                @Override
                 public void time(float seconds) {
                     if (slot.exists()) {
                         actor.animation().setStateTime(seconds);
@@ -4378,6 +4383,7 @@ public final class PixscapeApiImpl implements PixscapeAPI {
             ActionTarget.Rotation, ActionTarget.Scale, ActionTarget.Removable {
         private Source source;
         private long token;
+        private long follow;
         private int id, generation, layer;
         private boolean stopped, whole;
         private float rotation, sx, sy;
@@ -4391,6 +4397,7 @@ public final class PixscapeApiImpl implements PixscapeAPI {
         }
 
         private void detach() {
+            follow = 0;
             stopped = true;
             if (cancel != null) {
                 cancel.accept(this);
@@ -4564,6 +4571,41 @@ public final class PixscapeApiImpl implements PixscapeAPI {
         @Override
         public long play(float x, float y, Initializer initializer) {
             return start(x, y, loop, initializer);
+        }
+
+        @Override
+        public long playFollowing(ActionDefinition follow) {
+            if (!(follow instanceof Motion)) {
+                throw new IllegalArgumentException("Expected a direct follow motion.");
+            }
+            ActionsAPI clock = owner().actions();
+            long token = play(0, 0);
+            try {
+                Emission entry = scope.byToken.get(token);
+                entry.follow = clock.start(this, token, follow);
+                if (!clock.sync(entry.follow)) {
+                    throw new IllegalStateException("Could not place the new particle emission.");
+                }
+                return token;
+            } catch (RuntimeException | Error failure) {
+                remove(token);
+                throw failure;
+            }
+        }
+
+        @Override
+        public boolean sync(long token) {
+            Emission entry = active(token);
+            return entry != null && entry.follow != 0 && scope.api.actions().sync(entry.follow);
+        }
+
+        @Override
+        public void cancelFollow(long token) {
+            Emission entry = active(token);
+            if (entry != null && entry.follow != 0) {
+                scope.api.actions().cancel(entry.follow);
+                entry.follow = 0;
+            }
         }
 
         @Override
