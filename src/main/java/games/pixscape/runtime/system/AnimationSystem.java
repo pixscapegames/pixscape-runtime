@@ -124,7 +124,7 @@ public final class AnimationSystem extends IteratingSystem implements ProfiledSy
             return;
         }
         int revision = revisionFor(src.atlasTag);
-        AtlasAssetBinding binding = resolveBinding(e);
+        AtlasAssetBinding binding = resolveBinding(e, src);
         if (binding == null || binding.regionCount() == 0) {
             return;
         }
@@ -143,10 +143,7 @@ public final class AnimationSystem extends IteratingSystem implements ProfiledSy
         tr.animationRevision = revision;
     }
 
-    private AtlasAssetBinding resolveBinding(int e) {
-
-        AssetRefComponent src = mSrc.get(e);
-
+    private AtlasAssetBinding resolveBinding(int e, AssetRefComponent src) {
         if (src.assetId <= 0) {
             throw new IllegalStateException(
                     "AssetRefComponent.assetId must be > 0 for entity " + e

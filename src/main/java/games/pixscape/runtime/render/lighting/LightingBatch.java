@@ -284,6 +284,16 @@ final class LightingBatch {
             return;
         }
         shader.bind();
+        replayBound(shader, stats);
+    }
+
+    /** Only for immediate replay after binding the face program and its uniforms. */
+    void replayBound(ShaderProgram shader, RenderStats stats) {
+        if (!retainReplay) {
+            return;
+        }
+        this.shader = shader;
+        this.stats = stats;
         for (int i = 0; i < replayCount; i++) {
             ReplayBatch b = replayBatches.get(i);
             bindTextures(b.handles, b.textures);

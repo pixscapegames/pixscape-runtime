@@ -66,7 +66,11 @@ public final class LightingRenderer {
     private final int[] savedViewport = new int[4];
     private final int[] savedScissorBounds = new int[4];
     private final LightingInfluenceBounds influenceBounds = new LightingInfluenceBounds();
-    private final Matrix4 projection = new Matrix4(), view = new Matrix4(), matrix = new Matrix4();
+    private final Matrix4 projection = new Matrix4(), view = new Matrix4();
+    private final Matrix4[] shadowMatrices = {
+            new Matrix4(), new Matrix4(), new Matrix4(), new Matrix4(), new Matrix4(), new Matrix4()
+    };
+    private float shadowRadius;
     private final Vector3 eye = new Vector3(), target = new Vector3(), up = new Vector3();
     private static final float[] DIRECTIONS = {1, 0, 0, -1, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 1, 0, 0, -1};
     private static final float[] UPS = {0, -1, 0, 0, -1, 0, 0, 0, 1, 0, 0, -1, 0, -1, 0, 0, -1, 0};
@@ -835,13 +839,12 @@ public final class LightingRenderer {
         program.setUniformf("u_time", surfaceTime);
         program.setUniformf("u_light", l.x, l.y, l.z);
         program.setUniformf("u_range", l.radius);
-        projection.setToProjection(.05f, l.radius + 256, 90, 1);
-        eye.set(l.x, l.y, l.z);
+        setShadowCamera(l);
         for (int face = 0; face < 6; face++) {
             currentPublication();
-            shadowView(l, program, face);
+            shadowView(l, program, face, true);
             if (face > 0) {
-                batch.replay();
+                batch.replayBound(program, stats);
                 continue;
             }
             batch.beginShadows(program, stats, array);
@@ -886,12 +889,21 @@ public final class LightingRenderer {
         zero.put(0, 0);
     }
 
-    private void shadowView(LightingFrame.Light l, ShaderProgram program, int face) {
+    private void setShadowCamera(LightingFrame.Light l) {
+        shadowRadius = l.radius;
+        projection.setToProjection(.05f, l.radius + 256, 90, 1);
+        eye.set(l.x, l.y, l.z);
+    }
+
+    private void shadowView(LightingFrame.Light l, ShaderProgram program, int face, boolean rebuild) {
         Gdx.gl.glViewport((face % 3) * l.resolution, (face / 3) * l.resolution, l.resolution, l.resolution);
-        target.set(eye).add(DIRECTIONS[face * 3], DIRECTIONS[face * 3 + 1], DIRECTIONS[face * 3 + 2]);
-        up.set(UPS[face * 3], UPS[face * 3 + 1], UPS[face * 3 + 2]);
-        view.setToLookAt(eye, target, up);
-        matrix.set(projection).mul(view);
+        Matrix4 matrix = shadowMatrices[face];
+        if (rebuild) {
+            target.set(eye).add(DIRECTIONS[face * 3], DIRECTIONS[face * 3 + 1], DIRECTIONS[face * 3 + 2]);
+            up.set(UPS[face * 3], UPS[face * 3 + 1], UPS[face * 3 + 2]);
+            view.setToLookAt(eye, target, up);
+            matrix.set(projection).mul(view);
+        }
         program.bind();
         program.setUniformMatrix("u_matrix", matrix);
     }
@@ -907,12 +919,16 @@ public final class LightingRenderer {
         secondShadow.setUniformf("u_time", surfaceTime);
         secondShadow.setUniformf("u_light", l.x, l.y, l.z);
         secondShadow.setUniformf("u_range", l.radius);
-        projection.setToProjection(.05f, l.radius + 256, 90, 1);
-        eye.set(l.x, l.y, l.z);
+        // A publication callback may have changed the light between depths.
+        boolean rebuild = Float.compare(eye.x, l.x) != 0 || Float.compare(eye.y, l.y) != 0
+                || Float.compare(eye.z, l.z) != 0 || shadowRadius != l.radius;
+        if (rebuild) {
+            setShadowCamera(l);
+        }
         for (int face = 0; face < 6; face++) {
             currentPublication();
-            shadowView(l, secondShadow, face);
-            batch.replay(secondShadow, stats);
+            shadowView(l, secondShadow, face, rebuild);
+            batch.replayBound(secondShadow, stats);
         }
         Gdx.gl.glDisable(GL20.GL_DEPTH_TEST);
     }

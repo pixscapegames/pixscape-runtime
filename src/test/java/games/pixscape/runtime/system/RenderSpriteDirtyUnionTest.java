@@ -9,6 +9,7 @@ import games.pixscape.runtime.component.*;
 import games.pixscape.runtime.component.light.ConeLightComponent;
 import games.pixscape.runtime.component.light.PointLightComponent;
 import games.pixscape.runtime.render.*;
+import games.pixscape.runtime.render.lighting.SpriteSurfaceSupport;
 import org.junit.*;
 
 import java.lang.reflect.Field;
@@ -347,5 +348,109 @@ public class RenderSpriteDirtyUnionTest {
         result[18] = state.z[s];
         result[19] = state.repeatFlags[s];
         return result;
+    }
+
+    @Test
+    public void defaultSheetsFollowCornerPublicationEvenAcrossDisabledLightingAndSlotReuse() {
+        for (int visit = 0; visit < 2; visit++) {
+            world.dispose();
+            FrameRenderQueue queue = new FrameRenderQueue(4);
+            queue.setLightingEnabled(true);
+            state = new DynamicEntityRenderState(4);
+            dirty = new DirtyTrackerSystem(16);
+            sync = new RenderSpriteSyncSystem(state);
+            LightingGeometrySystem lights = new LightingGeometrySystem(state, new TiledRenderState(4), queue,
+                    new LayerStateSOA(1));
+            world = new World(new WorldConfigurationBuilder().with(dirty, new UpdateWorldGeometrySystem(),
+                    sync, lights).build());
+            int peer = sprite(), e = sprite();
+            assertSheet(queue, e);
+            assertSheet(queue, e);
+            world.delete(peer);
+            assertSheet(queue, e);
+            Assert.assertEquals(0, state.renderSlotForEntity(e));
+
+            queue.setLightingEnabled(false);
+            TransformComponent transform = world.getMapper(TransformComponent.class).get(e);
+            transform.x += 121;
+            transform.scaleX = -1;
+            world.getMapper(DimensionsComponent.class).get(e).height = 23;
+            world.getMapper(QuadDeformComponent.class).create(e).blY = 3;
+            dirty.geometry(e, GeometryDirty.ALL);
+            world.process();
+            dirty.clearFrame();
+            queue.setLightingEnabled(true);
+            assertSheet(queue, e);
+
+            SurfaceLightingComponent surface = world.getMapper(SurfaceLightingComponent.class).create(e);
+            surface.anchorU = .25f;
+            surface.altitude = 2;
+            assertSheet(queue, e);
+            surface.anchorV = .5f;
+            surface.directionX = 2;
+            assertSheet(queue, e);
+            world.edit(e).remove(SurfaceLightingComponent.class);
+            assertSheet(queue, e);
+            queue.lighting.entities.remove(e);
+            assertSheet(queue, e);
+
+            world.delete(e);
+            world.process();
+            dirty.clearFrame();
+            int first = sprite(), second = sprite();
+            Assert.assertTrue(e == first || e == second);
+            assertSheet(queue, e);
+        }
+    }
+
+    @Test
+    public void defaultSheetFollowsItsParentWithoutASeparateChildEdit() {
+        world.dispose();
+        FrameRenderQueue queue = new FrameRenderQueue(4);
+        queue.setLightingEnabled(true);
+        dirty = new DirtyTrackerSystem(16);
+        state = new DynamicEntityRenderState(4);
+        world = new World(new WorldConfigurationBuilder().with(dirty, new GameObjectHierarchySystem(16),
+                new UpdateWorldGeometrySystem(), new RenderSpriteSyncSystem(state),
+                new LightingGeometrySystem(state, new TiledRenderState(4), queue, new LayerStateSOA(1))).build());
+        games.pixscape.runtime.service.IdentityRegistry ids = new games.pixscape.runtime.service.IdentityRegistry();
+        games.pixscape.runtime.loading.SceneMetaRuntime meta = new games.pixscape.runtime.loading.SceneMetaRuntime();
+        meta.nextEntityStableId = 3;
+        ids.bind(world, meta);
+        try {
+            int root = world.create();
+            world.getMapper(PixscapeIdentityComponent.class).create(root).stableId = 1;
+            world.getMapper(GameObjectComponent.class).create(root);
+            world.getMapper(EntityIndexComponent.class).create(root);
+            TransformComponent transform = world.getMapper(TransformComponent.class).create(root);
+            int child = sprite();
+            world.getMapper(PixscapeIdentityComponent.class).create(child).stableId = 2;
+            world.getMapper(GameObjectMemberComponent.class).create(child).parentStableId = 1;
+            assertSheet(queue, child);
+            float original = queue.lighting.entities.get(child).vertices[0];
+            transform.x = 33;
+            transform.rotationRad = .61f;
+            dirty.geometry(root, GeometryDirty.ALL);
+            assertSheet(queue, child);
+            Assert.assertNotEquals(original, queue.lighting.entities.get(child).vertices[0], 0);
+        } finally {
+            ids.bind(null, null);
+        }
+    }
+
+    private void assertSheet(FrameRenderQueue queue, int e) {
+        world.process();
+        dirty.clearFrame();
+        int slot = state.renderSlotForEntity(e);
+        float[] corners = {state.x1[slot], state.y1[slot], state.x2[slot], state.y2[slot],
+                state.x3[slot], state.y3[slot], state.x4[slot], state.y4[slot]};
+        SurfaceLightingComponent a = world.getMapper(SurfaceLightingComponent.class).getSafe(e, null);
+        float[] expected = new float[48];
+        SpriteSurfaceSupport.sheet(expected, corners, a == null ? .5f : a.anchorU, a == null ? 0 : a.anchorV,
+                a == null ? 0 : a.altitude, a == null ? 1 : a.directionX, a == null ? -1 : a.directionY);
+        float[] actual = queue.lighting.entities.get(e).vertices;
+        for (int i = 0; i < expected.length; i++) {
+            Assert.assertEquals("float " + i, Float.floatToRawIntBits(expected[i]), Float.floatToRawIntBits(actual[i]));
+        }
     }
 }

@@ -293,9 +293,12 @@ public final class LightingBatchBackendCheck {
         Assert.assertTrue(first.getLog(), first.isCompiled());
         Assert.assertTrue(second.getLog(), second.isCompiled());
         com.badlogic.gdx.graphics.GL20 original = Gdx.gl;
-        int[] uploads = {0}, draws = {0}, creates = {0};
+        int[] bindings = {0}, uploads = {0}, draws = {0}, creates = {0};
         com.badlogic.gdx.graphics.GL20 proxy = (com.badlogic.gdx.graphics.GL20) Proxy.newProxyInstance(
                 com.badlogic.gdx.graphics.GL20.class.getClassLoader(), new Class[]{com.badlogic.gdx.graphics.GL20.class}, (p, m, a) -> {
+                    if (m.getName().equals("glUseProgram")) {
+                        bindings[0]++;
+                    }
                     if (m.getName().equals("glBufferData") || m.getName().equals("glBufferSubData")) uploads[0]++;
                     if (m.getName().equals("glDrawArrays")) draws[0]++;
                     if (m.getName().equals("glGenBuffer")) creates[0]++;
@@ -312,8 +315,18 @@ public final class LightingBatchBackendCheck {
             for (LightingFrame.Caster c : frame.casters)
                 batch.draw(c.surface, c.texture, 0, 0, 1, 1, Color.WHITE.toFloatBits(), 0, null, 0, 0, true, true, null, -1);
             batch.flush();
-            for (int i = 1; i < 6; i++) batch.replay();
-            for (int i = 0; i < 6; i++) batch.replay(second, stats);
+            second.bind();
+            int beforeReplay = bindings[0];
+            batch.replay();
+            Assert.assertEquals(beforeReplay + 1, bindings[0]);
+            for (int i = 2; i < 6; i++) {
+                batch.replayBound(first, stats);
+            }
+            batch.replay(second, stats);
+            for (int i = 1; i < 6; i++) {
+                batch.replayBound(second, stats);
+            }
+            Assert.assertEquals(beforeReplay + 2, bindings[0]);
             Assert.assertEquals("Upload once per GPU batch across d1 and d2", count, uploads[0]);
             Assert.assertEquals(count * 12, draws[0]);
             Assert.assertEquals(0, creates[0]);
