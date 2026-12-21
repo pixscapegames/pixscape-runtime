@@ -141,6 +141,20 @@ public interface ActionsAPI {
         void set(float value);
     }
 
+    /** Animate positive orthographic zoom. Does not suspend follow. */
+    default ActionDefinition zoomTo(float zoom, float seconds, Interpolation curve) {
+        throw new UnsupportedOperationException("Camera zoom is unavailable.");
+    }
+
+    default ActionDefinition zoomTo(float zoom, float seconds) {
+        return zoomTo(zoom, seconds, Interpolation.linear);
+    }
+
+    /** Deterministic decaying camera displacement, in world units. Independent of logical position. */
+    default ActionDefinition shake(float amplitude, float seconds) {
+        throw new UnsupportedOperationException("Camera shake is unavailable.");
+    }
+
     /** Freeze the destination on entry. Choose duration or speed. */
     default Motion moveTo(Object destination) {
         throw new UnsupportedOperationException("moveTo is unavailable.");

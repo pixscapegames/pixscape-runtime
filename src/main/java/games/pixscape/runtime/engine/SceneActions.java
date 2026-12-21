@@ -126,6 +126,49 @@ final class SceneActions implements ActionsAPI {
     }
 
     @Override
+    public ActionDefinition zoomTo(float zoom, float seconds, Interpolation curve) {
+        if (!(zoom > 0) || !Float.isFinite(zoom)) {
+            throw new IllegalArgumentException("Expected a finite positive zoom.");
+        }
+        return new Tween(Channel.ZOOM, false, zoom, 0, seconds, curve);
+    }
+
+    @Override
+    public ActionDefinition shake(float amplitude, float seconds) {
+        if (!Float.isFinite(amplitude) || amplitude < 0) {
+            throw new IllegalArgumentException("Expected a finite non-negative amplitude.");
+        }
+        return new Shake(amplitude, seconds);
+    }
+
+    private static final class Shake extends Definition {
+        private final float amplitude;
+
+        Shake(float amplitude, float seconds) {
+            super(seconds, Channel.SHAKE);
+            this.amplitude = amplitude;
+        }
+
+        @Override
+        void validate(Object target, ECSAPI owner) {
+            requireCamera(target);
+        }
+
+        @Override
+        void apply(Execution entry, float progress, boolean firstStep, boolean done) {
+            float radius = amplitude * (1f - progress);
+            float phase = (float) entry.elapsed * MathUtils.PI2 * 17f;
+            ((SceneCamera) entry.target).shake(radius * MathUtils.cos(phase), radius * MathUtils.sin(phase));
+        }
+    }
+
+    private static void requireCamera(Object target) {
+        if (!(target instanceof SceneCamera)) {
+            throw new IllegalArgumentException("Expected the scene camera.");
+        }
+    }
+
+    @Override
     public ActionDefinition delay(float duration) {
         return new Definition(duration);
     }
@@ -294,6 +337,10 @@ final class SceneActions implements ActionsAPI {
 
         @Override
         void validate(Object target, ECSAPI owner) {
+            if (channel == Channel.ZOOM) {
+                requireCamera(target);
+                return;
+            }
             ActionTargets.require(target, channel, x, y);
             if (tint != null && !(target instanceof EntityRef || target instanceof Actor || target instanceof ActionTarget.Tint)) {
                 throw new IllegalArgumentException("Expected a color target.");
@@ -330,6 +377,9 @@ final class SceneActions implements ActionsAPI {
         private void capture(Execution entry) {
             Object target = entry.target;
             switch (channel) {
+                case ZOOM:
+                    entry.startX = ((SceneCamera) target).zoom();
+                    break;
                 case POSITION:
                     entry.startX = ActionTargets.x(target);
                     entry.startY = ActionTargets.y(target);
@@ -386,6 +436,9 @@ final class SceneActions implements ActionsAPI {
             float b = sample(entry.startY, y, weight, done);
             finite(a, b);
             switch (channel) {
+                case ZOOM:
+                    ((SceneCamera) target).zoom(a);
+                    break;
                 case POSITION:
                     ActionTargets.position(target, a, b);
                     break;

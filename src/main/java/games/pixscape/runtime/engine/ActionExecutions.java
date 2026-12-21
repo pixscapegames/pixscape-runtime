@@ -21,7 +21,7 @@ final class ActionExecutions implements EntitySubscription.SubscriptionListener 
     final ActionsAPI facade = new SceneActions(this);
 
     enum Channel {
-        NONE, POSITION, ROTATION, SCALE, ALPHA, REMOVE;
+        NONE, POSITION, ROTATION, SCALE, ALPHA, REMOVE, ZOOM, SHAKE;
 
         int mask() {
             return this == NONE ? 0 : 1 << ordinal();
@@ -259,6 +259,9 @@ final class ActionExecutions implements EntitySubscription.SubscriptionListener 
         if (next != null) {
             next.previousOnTarget = entry;
         }
+        if (target instanceof SceneCamera) {
+            ((SceneCamera) target).started(this, definition.channels);
+        }
         return token;
     }
 
@@ -316,6 +319,13 @@ final class ActionExecutions implements EntitySubscription.SubscriptionListener 
         Execution entry = byToken.get(token);
         if (entry != null) {
             release(entry);
+        }
+    }
+
+    void cancelCamera(SceneCamera camera) {
+        Execution head;
+        while ((head = objects.get(camera)) != null) {
+            release(head);
         }
     }
 
@@ -400,6 +410,9 @@ final class ActionExecutions implements EntitySubscription.SubscriptionListener 
         }
         if (entry.nextOnTarget != null) {
             entry.nextOnTarget.previousOnTarget = entry.previousOnTarget;
+        }
+        if (entry.target instanceof SceneCamera) {
+            ((SceneCamera) entry.target).ended(entry.definition.channels);
         }
         byToken.remove(entry.token);
         recycle(entry);

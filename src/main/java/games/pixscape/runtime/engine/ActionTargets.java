@@ -33,6 +33,7 @@ final class ActionTargets {
     static void requireLive(Object target, ECSAPI owner) {
         if (!(target instanceof EntityRef || target instanceof Vector2 || target instanceof Actor
                 || target instanceof ActionTarget) || !alive(target, false)
+                || (target instanceof SceneCamera && !((SceneCamera) target).belongsTo(owner))
                 || (target instanceof EntityRef && ((EntityRef) target).ecs() != owner)) {
             throw new IllegalArgumentException("Expected a live action target from this scene.");
         }

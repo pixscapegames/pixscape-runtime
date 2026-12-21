@@ -285,6 +285,7 @@ public final class PixscapeApiImpl implements PixscapeAPI {
     private final EntityReferenceTracker entityReferences;
     private final SceneLayerResolver sceneLayers;
     private final java.util.function.Supplier<ActionsAPI> sceneActions;
+    private final java.util.function.Supplier<CameraAPI> sceneCamera;
     private RenderAPI drawing;
     private LayersApiImpl layers;
 
@@ -348,6 +349,13 @@ public final class PixscapeApiImpl implements PixscapeAPI {
 
     /** INTERNAL. Lazy binding keeps unused scenes free of action storage and listeners. */
     public PixscapeApiImpl(PixscapeEngine engine, java.util.function.Supplier<ActionsAPI> sceneActions) {
+        this(engine, sceneActions, () -> engine.api().camera());
+    }
+
+    /** INTERNAL. Lazy camera access must bind the camera of the active World. */
+    public PixscapeApiImpl(PixscapeEngine engine, java.util.function.Supplier<ActionsAPI> sceneActions,
+                           java.util.function.Supplier<CameraAPI> sceneCamera) {
+        this.sceneCamera = sceneCamera;
         this.engine = engine;
         this.sceneActions = sceneActions;
         this.entityReferences = new EntityReferenceTracker(engine);
@@ -384,6 +392,11 @@ public final class PixscapeApiImpl implements PixscapeAPI {
             SpatialScenePolicy.requireActorLayer(world, layer);
         }
         return layer;
+    }
+
+    @Override
+    public CameraAPI camera() {
+        return sceneCamera.get();
     }
 
     @Override

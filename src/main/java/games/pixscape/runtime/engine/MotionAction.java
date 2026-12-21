@@ -271,7 +271,7 @@ final class MotionAction extends Definition implements Motion {
         double remaining;
         if (kind == Kind.FOLLOW) {
             if (smoothing > 0) {
-                smooth(entry, dt);
+                smooth(entry, dt, smoothing, curve);
             }
             remaining = RUNNING;
         } else if (kind == Kind.PATH || kind == Kind.ARC || kind == Kind.ORBIT) {
@@ -376,7 +376,7 @@ final class MotionAction extends Definition implements Motion {
 
     // Ease the initial gap on absolute time. Filter subsequent target motion by
     // integrating a linear segment exactly, instead of lerping by a per-frame factor.
-    private void smooth(Execution entry, double dt) {
+    static void smooth(Execution entry, double dt, float smoothing, Interpolation curve) {
         Vector2 point = entry.point;
         float x = point.x, y = point.y;
         double step = dt / smoothing;
@@ -385,8 +385,8 @@ final class MotionAction extends Definition implements Motion {
         entry.lagX = entry.lagX * decay + (x - entry.endX) * slope;
         entry.lagY = entry.lagY * decay + (y - entry.endY) * slope;
         if (entry.elapsed == 0) {
-            entry.startX -= x;
-            entry.startY -= y;
+            entry.startX -= entry.endX;
+            entry.startY -= entry.endY;
         }
         entry.endX = x;
         entry.endY = y;

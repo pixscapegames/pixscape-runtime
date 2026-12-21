@@ -38,6 +38,44 @@ public class AnimationPublicApiGlTest {
     private EntityRef actor;
 
     @Test
+    public void cameraUsesPublishedAnchorsAndRenderNeverAdvancesTheTour() {
+        scene(() -> {
+            actor.animation().pause();
+            actor.transform().setPose(12, 16, .37f);
+            actor.spatial().addFootprint().setFootprint(4, -2, 3);
+            tick(0);
+            var view = engine.getCamera();
+            CameraAPI camera = api.camera().follow(actor, Motion.Anchor.FOOTPRINT);
+            Vector2 expected = new Vector2();
+            assertTrue(actor.spatial().center(expected));
+            assertEquals(expected.x, view.position.x, 0);
+            assertEquals(expected.y, view.position.y, 0);
+            camera.follow(actor, Motion.Anchor.BOTTOM_CENTER);
+            actor.transform().bottomCenter(expected);
+            assertEquals(expected.x, view.position.x, 0);
+            assertEquals(expected.y, view.position.y, 0);
+            var a = api.actions();
+            float startZoom = view.zoom;
+            long token = a.start(camera, a.parallel(a.moveTo(80, 60, 1), a.zoomTo(.5f, 1), a.shake(2, 1)));
+            tick(.5f);
+            assertEquals((expected.x + 80) * .5f, camera.x(), .00001f);
+            assertEquals((startZoom + .5f) * .5f, view.zoom, 0);
+            float x = view.position.x, y = view.position.y;
+            engine.render();
+            tick(0);
+            assertEquals(x, view.position.x, 0);
+            assertEquals(y, view.position.y, 0);
+            tick(.5f);
+            assertFalse(a.isRunning(token));
+            assertEquals(expected.x, view.position.x, 0);
+            assertEquals(expected.y, view.position.y, 0);
+            actor.remove();
+            tick(0);
+            assertFalse(camera.isFollowing());
+        });
+    }
+
+    @Test
     public void publishedAnchorsAndGuidedArrivalUseTheExistingSceneClock() {
         scene(() -> {
             ActionsAPI actions = api.actions();

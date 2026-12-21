@@ -172,6 +172,7 @@ public final class PixscapeEngine {
     private final TileAnimationRegistry animatedTileRegistry = new TileAnimationRegistry();
     private RuntimeTilesetProfiles tilesetProfiles = RuntimeTilesetProfiles.empty();
     private PixscapeApiImpl publicApi;
+    private SceneCamera cameraControl;
     private ActionExecutions actions;
     // Captured at scene construction, which can precede READY by several load steps.
     private OrthographicCamera sceneCamera;
@@ -1002,6 +1003,16 @@ public final class PixscapeEngine {
 
     }
 
+    private SceneCamera cameraControl() {
+        if (!sceneLoaded || sceneCamera == null) {
+            throw new IllegalStateException("Camera control requires a READY scene.");
+        }
+        if (cameraControl == null) {
+            cameraControl = new SceneCamera(sceneCamera, api().ecs());
+        }
+        return cameraControl;
+    }
+
     /** The scene owns its pooled executions. Unused scenes need no action storage or listener. */
     ActionExecutions actions() {
         if (!sceneLoaded || world == null) {
@@ -1028,6 +1039,9 @@ public final class PixscapeEngine {
         }
         if (actions != null && sceneLoaded) {
             actions.advance(dt);
+        }
+        if (cameraControl != null && sceneLoaded) {
+            cameraControl.advance(dt);
         }
         if (hudScreenRuntime != null) {
             hudScreenRuntime.act(dt);
@@ -1135,7 +1149,11 @@ public final class PixscapeEngine {
         if (worldCamera != null) {
             worldCamera.viewportWidth = w;
             worldCamera.viewportHeight = h;
-            worldCamera.update();
+            if (cameraControl != null && worldCamera == sceneCamera) {
+                cameraControl.refresh();
+            } else {
+                worldCamera.update();
+            }
         }
         if (hudScreenRuntime != null) hudScreenRuntime.resize(w, h);
     }
@@ -1308,7 +1326,7 @@ public final class PixscapeEngine {
      */
     public PixscapeAPI api() {
         if (publicApi == null) {
-            publicApi = new PixscapeApiImpl(this, () -> actions().facade);
+            publicApi = new PixscapeApiImpl(this, () -> actions().facade, this::cameraControl);
         }
         return publicApi;
     }
@@ -1587,6 +1605,10 @@ public final class PixscapeEngine {
         if (actions != null) {
             actions.retire();
             actions = null;
+        }
+        if (cameraControl != null) {
+            cameraControl.retire();
+            cameraControl = null;
         }
         sceneCamera = null;
         if (drawing != null) {

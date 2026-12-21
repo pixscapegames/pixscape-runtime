@@ -9,6 +9,11 @@ public interface PixscapeAPI {
      */
     EntitiesAPI entities();
 
+    /** Orthographic scene camera. Requires READY. Reacquire on scene replacement. */
+    default CameraAPI camera() {
+        throw new UnsupportedOperationException("Camera control is not supported by this implementation.");
+    }
+
     /** Scene actions. Requires READY. Third-party implementations may omit this capability. */
     default ActionsAPI actions() {
         throw new UnsupportedOperationException("Scene actions are not supported by this implementation.");

@@ -97,7 +97,7 @@ final class MotionDestination {
         return true;
     }
 
-    private static void readEntity(EntityRef entity, Anchor anchor, float imageX, float imageY, Vector2 out) {
+    static void readEntity(EntityRef entity, Anchor anchor, float imageX, float imageY, Vector2 out) {
         TransformFacade pose = entity.transform();
         if (anchor == null) {
             pose.imageToWorld(imageX, imageY, out);
