@@ -34,3 +34,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "pixscape-runtime"
+include 'pixscape-runtime-teavm'

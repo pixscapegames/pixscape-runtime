@@ -25,8 +25,8 @@ public final class WorldLightComposition implements Disposable {
     private ShaderProgram shader;
     private Mesh quad;
     private int framebuffer, width, height;
-    private boolean scissor, active, hasAmbientContribution, blend;
-    private int blendSrc, blendDst, blendSrcAlpha, blendDstAlpha, blendEquation, blendEquationAlpha;
+    private boolean scissor, active, hasAmbientContribution;
+    private final DirectWorldPass worldState = new DirectWorldPass();
 
     public void prepare() {
         if (Gdx.gl30 == null)
@@ -61,8 +61,7 @@ public final class WorldLightComposition implements Disposable {
             dispose();
             throw failure;
         } finally {
-            restoreTarget();
-            restoreBlend();
+            restoreState();
         }
     }
 
@@ -199,7 +198,7 @@ public final class WorldLightComposition implements Disposable {
         Gdx.gl.glBlendFunc(GL20.GL_ONE, GL20.GL_ONE_MINUS_SRC_ALPHA);
         draw();
         Gdx.gl.glActiveTexture(GL20.GL_TEXTURE0);
-        restoreBlend();
+        worldState.end();
         active = false;
         if (stats != null) {
             stats.drawCalls++;
@@ -235,13 +234,8 @@ public final class WorldLightComposition implements Disposable {
         for (int i = 0; i < 4; i++) viewport[i] = integers.get(i);
         scissor = Gdx.gl.glIsEnabled(GL20.GL_SCISSOR_TEST);
         // Lighting restores the scissor box before returning; this scope owns its enable state.
-        blend = Gdx.gl.glIsEnabled(GL20.GL_BLEND);
-        blendSrc = readInteger(GL20.GL_BLEND_SRC_RGB);
-        blendDst = readInteger(GL20.GL_BLEND_DST_RGB);
-        blendSrcAlpha = readInteger(GL20.GL_BLEND_SRC_ALPHA);
-        blendDstAlpha = readInteger(GL20.GL_BLEND_DST_ALPHA);
-        blendEquation = readInteger(GL20.GL_BLEND_EQUATION_RGB);
-        blendEquationAlpha = readInteger(GL20.GL_BLEND_EQUATION_ALPHA);
+        // Normalize before the original draw. The light field starts too late to protect it.
+        worldState.begin();
     }
 
     private void restoreTarget() {
@@ -251,23 +245,17 @@ public final class WorldLightComposition implements Disposable {
         else Gdx.gl.glDisable(GL20.GL_SCISSOR_TEST);
     }
 
-    private int readInteger(int name) {
-        integers.clear();
-        Gdx.gl.glGetIntegerv(name, integers);
-        return integers.get(0);
-    }
-
-    private void restoreBlend() {
-        Gdx.gl.glBlendEquationSeparate(blendEquation, blendEquationAlpha);
-        Gdx.gl.glBlendFuncSeparate(blendSrc, blendDst, blendSrcAlpha, blendDstAlpha);
-        if (blend) Gdx.gl.glEnable(GL20.GL_BLEND);
-        else Gdx.gl.glDisable(GL20.GL_BLEND);
+    private void restoreState() {
+        try {
+            restoreTarget();
+        } finally {
+            worldState.end();
+        }
     }
 
     public void end() {
         if (active) {
-            restoreTarget();
-            restoreBlend();
+            restoreState();
             active = false;
         }
     }

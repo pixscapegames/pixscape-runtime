@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+* Add an optional TeaVM integration for WebGL2 JavaScript and WasmGC builds.
+  The bundled Gradle convention discovers Artemis components, injection
+  fields and nested JSON models in game projects and dependency JARs.
+  Include a targeted WasmGC workaround for annotated fields on TeaVM 0.17.1.
+  See [the integration notes](pixscape-runtime-teavm/INTEGRATION.md).
+* Protect the original multipass world draw from inherited blend equations,
+  depth testing and face culling. Restore those states and the depth write mask
+  when the pass finishes or aborts.
+
 * Schedule movement, rotation, scale, alpha and delays through `PixscapeAPI.actions()`.
   Definitions are reusable. Each execution captures its own start on the next positive
   update. Compose actions with `sequence`, `parallel`, `repeat`, `forever` and `run`.
