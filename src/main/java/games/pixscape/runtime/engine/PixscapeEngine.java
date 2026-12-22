@@ -28,6 +28,7 @@ import games.pixscape.runtime.gameobject.GameObjectRuntimeFragmentSpawner;
 import games.pixscape.runtime.gameobject.SpawnResult;
 import games.pixscape.runtime.helper.RuntimeFs;
 import games.pixscape.runtime.hud.ActiveHudScreen;
+import games.pixscape.runtime.hud.HudScreenAssetId;
 import games.pixscape.runtime.hud.HudScreenRuntime;
 import games.pixscape.runtime.hud.MaterializedHud;
 import games.pixscape.runtime.loading.*;
@@ -528,7 +529,8 @@ public final class PixscapeEngine {
      * <p>This is a blocking convenience where the platform can block. HTML cannot
      * synchronously wait for outstanding lazy network downloads; use
      * {@link #beginLoadScene(String)} there. On return, the scene is active and all
-     * known heavyweight Runtime preparation is complete.</p>
+     * known heavyweight Runtime preparation is complete. Any declared default HUD
+     * is already attached and accessible via {@link #getActiveHud()}.</p>
      *
      * <p>Loading uses the same pipeline as {@link #beginLoadScene(String)}. If failure occurs
      * after scene construction starts, the failed candidate is discarded and no scene remains
@@ -570,9 +572,10 @@ public final class PixscapeEngine {
      * <p>Only one non-terminal handle may exist at a time. The handle advances synchronously on
      * the thread calling {@link SceneLoadHandle#update()}, normally the LibGDX render thread.
      * Reaching {@link SceneLoadPhase#READY} means the requested scene has already been published
-     * as the active scene.</p>
+     * as the active scene. A declared default HUD must be usable at that point.
+     * Failure to install it fails the load in RUNTIME with the original exception.</p>
      *
-     * <p>Before the SCENE phase starts, a failure leaves any active scene untouched. Once scene
+     * <p>Before construction starts, a failure leaves any active scene untouched. Once scene
      * construction starts, the old Runtime World is retired; a later failure discards the failed
      * World and leaves the engine project-loaded with no active scene.</p>
      *
@@ -597,6 +600,7 @@ public final class PixscapeEngine {
         if (meta == null) {
             throw new IllegalArgumentException("Unknown scene: " + resolved);
         }
+        lastSceneDefaultHudFailure = null;
         releasePendingSceneAvailability();
         // Pair the plan with its input, even if metadata changes during progressive loading.
         String atlasFile = meta.getClass() == SceneMetaRuntime.class ? meta.file : null;
@@ -1179,7 +1183,8 @@ public final class PixscapeEngine {
      * engine is disposed. A retained Java reference does not extend the lifetime of its resources;
      * reacquire the HUD and reattach application listeners after each activation.</p>
      *
-     * <p>This method also returns {@code null} after {@link #dispose()}.</p>
+     * <p>At READY a declared default HUD is attached to its Stage. A scene without a default
+     * starts with no HUD. This method also returns {@code null} after {@link #dispose()}.</p>
      */
     public MaterializedHud getActiveHud() {
         if (hudScreenRuntime == null) return null;
@@ -1191,9 +1196,10 @@ public final class PixscapeEngine {
     /**
      * Returns the cause of the most recent default HUD activation failure, or {@code null}.
      *
-     * <p>A Scene may be ready even when its default HUD could not be activated. This diagnostic
-     * remains available in that case and is cleared by a successful HUD activation or effective
-     * HUD/Scene removal. It also returns {@code null} after {@link #dispose()}.</p>
+     * <p>Secondary diagnostic only. Default activation failure fails the load. Consult
+     * {@link SceneLoadHandle#failure()} or the exception from {@link #loadScene(String)}.
+     * Cleanup preserves this cause until another scene load starts or the engine is disposed.
+     * File preparation failures do not set it.</p>
      */
     public Throwable getLastHudFailure() {
         return lastSceneDefaultHudFailure;
@@ -1686,7 +1692,7 @@ public final class PixscapeEngine {
         ShaderRegistry.disposeAll();
     }
 
-    private void discardFailedSceneLoad() {
+    private void discardFailedSceneLoad(Throwable failure) {
         sceneLoaded = false;
         activeSceneMeta = null;
         identityRegistry.bind(null, null);
@@ -1698,13 +1704,11 @@ public final class PixscapeEngine {
         }
         box2dSyncSystem = null;
 
-        disposeWorld();
-
+        cleanupAfterFailure(failure, this::disposeWorld);
         if (box2dWorldService != null) {
-            box2dWorldService.dispose();
+            cleanupAfterFailure(failure, box2dWorldService::dispose);
             box2dWorldService = null;
         }
-
         tagRegistry.bind(null);
 
         if (layerState != null) {
@@ -1969,9 +1973,12 @@ public final class PixscapeEngine {
         SceneMetaRuntime meta = cfg.getSceneMeta(candidate.sceneName());
         sceneLoaded = false;
         activeSceneMeta = null;
-        if (hudScreenRuntime != null) hudScreenRuntime.hide();
-        lastSceneDefaultHudFailure = null;
-        if (activeSceneAvailability != null) activeSceneAvailability.releaseHudResources();
+        if (hudScreenRuntime != null) {
+            hudScreenRuntime.hide();
+        }
+        if (activeSceneAvailability != null) {
+            activeSceneAvailability.releaseHudResources();
+        }
         rebuildWorld(cfg, runtimeProjectDir, meta, initialVfxQuads);
         retireActiveSceneAvailability();
 
@@ -2055,6 +2062,13 @@ public final class PixscapeEngine {
             setPhysicsPoseAuthority(PhysicsPoseAuthority.Mode.RUNTIME_PHYSICS);
             box2dSyncSystem.setStepEnabled(true);
         }
+        // Keep the candidate pending through every fallible step, including HUD installation.
+        applySceneDefaultHud(meta, candidate);
+        drawing = new SceneDrawing(this, sceneCamera, () -> activeSceneLoad == null
+                || activeSceneLoad.isReady() || activeSceneLoad.isFailed());
+        api();
+        publicApi.onSceneReady(drawing, sceneCamera);
+
         activeSceneAvailability = candidate;
         pendingSceneAvailability = null;
         activeSceneMeta = meta;
@@ -2064,76 +2078,65 @@ public final class PixscapeEngine {
             sceneAtlasTag = atlasTagOrMain(candidate.sceneTag());
         }
         sceneLoaded = true;
-        applySceneDefaultHud(meta);
-        drawing = new SceneDrawing(this, sceneCamera, () -> activeSceneLoad == null
-                || activeSceneLoad.isReady() || activeSceneLoad.isFailed());
-        api();
-        publicApi.onSceneReady(drawing, sceneCamera);
     }
 
-    private void applySceneDefaultHud(SceneMetaRuntime meta) {
-        lastSceneDefaultHudFailure = null;
-        if (hudScreenRuntime == null) return;
-        if (meta == null || meta.defaultHudScreenId == null) {
-            try {
+    private void applySceneDefaultHud(SceneMetaRuntime meta, SceneAvailabilityPlan candidate) {
+        String id = HudScreenAssetId.normalizeOptional(meta.defaultHudScreenId);
+        if (id == null) {
+            if (hudScreenRuntime != null) {
                 hudScreenRuntime.hide();
-            } catch (RuntimeException failure) {
-                lastSceneDefaultHudFailure = failure;
-                logHudFailure("Unable to clear the previous Scene HUD. The new Scene remains "
-                        + "active without a HUD.", failure);
             }
             return;
         }
         try {
-            if (activeSceneAvailability == null || activeSceneAvailability.hudResources() == null) {
+            if (hudScreenRuntime == null) {
+                throw new IllegalStateException("HUD service is unavailable.");
+            }
+            if (candidate.hudResources() == null) {
                 throw new IllegalStateException("Scene HUD environment was not prepared.");
             }
-            hudScreenRuntime.showBorrowing(meta.defaultHudScreenId, activeSceneAvailability.hudResources());
+            hudScreenRuntime.showBorrowing(id, candidate.hudResources());
         } catch (RuntimeException failure) {
             lastSceneDefaultHudFailure = failure;
-            try {
-                hudScreenRuntime.hide();
-            } catch (RuntimeException cleanupFailure) {
-                if (Gdx.app != null) {
-                    Gdx.app.error("PixscapeHud",
-                            "Cleanup also failed after default HUD activation failure.",
-                            cleanupFailure);
-                }
+            if (Gdx.app != null) {
+                Gdx.app.error("PixscapeHud", "RUNTIME: failed to activate default HUD " + id
+                        + " for scene " + candidate.sceneName(), failure);
             }
-            logHudFailure("Unable to activate default HUD " + meta.defaultHudScreenId
-                            + " for Scene " + meta.name + ". The Scene remains active without a HUD.",
-                    failure);
+            throw failure;
         }
-    }
-
-    private static void logHudFailure(String message, RuntimeException failure) {
-        if (Gdx.app != null) Gdx.app.error("PixscapeHud", message, failure);
     }
 
     HudScreenRuntime hudScreenRuntime() {
         return hudScreenRuntime;
     }
 
-    private void failSceneLoad(
-            SceneAvailabilityPlan candidate, boolean constructionStarted) {
+    private void failSceneLoad(SceneAvailabilityPlan candidate, boolean constructionStarted, Throwable failure) {
         if (constructionStarted) {
-            discardFailedSceneLoad();
+            // install can already have switched sessions when retiring the preceding screen fails.
             if (hudScreenRuntime != null) {
-                try {
-                    hudScreenRuntime.hide();
-                    lastSceneDefaultHudFailure = null;
-                } catch (RuntimeException cleanupFailure) {
-                    logHudFailure("Unable to clear the previous HUD after Scene loading failed.",
-                            cleanupFailure);
+                cleanupAfterFailure(failure, hudScreenRuntime::hide);
+            }
+            cleanupAfterFailure(failure, () -> discardFailedSceneLoad(failure));
+            if (atlasRuntimeService != null) {
+                cleanupAfterFailure(failure, this::detachSceneBatch);
+                cleanupAfterFailure(failure, () -> atlasRuntimeService.unload(candidate.sceneTag()));
+                if (activeSceneAvailability != null) {
+                    cleanupAfterFailure(failure, () -> atlasRuntimeService.unload(activeSceneAvailability.sceneTag()));
                 }
             }
-            if (atlasRuntimeService != null && candidate != null) {
-                detachSceneBatch();
-                atlasRuntimeService.unload(candidate.sceneTag());
-            }
-            retireActiveSceneAvailability();
+            cleanupAfterFailure(failure, this::releaseActiveSceneAvailability);
         }
-        releasePendingSceneAvailability();
+        cleanupAfterFailure(failure, this::releasePendingSceneAvailability);
+    }
+
+    private static void cleanupAfterFailure(Throwable failure, Runnable cleanup) {
+        try {
+            cleanup.run();
+        } catch (RuntimeException secondary) {
+            if (secondary != failure) {
+                failure.addSuppressed(secondary);
+            }
+        }
     }
 
     private <T extends BaseSystem> T requireSystem(Class<T> type) {
@@ -2211,12 +2214,13 @@ public final class PixscapeEngine {
 
     private void releaseActiveSceneAvailability() {
         if (activeSceneAvailability == null) return;
-        if (hudScreenRuntime != null) hudScreenRuntime.hide();
-        lastSceneDefaultHudFailure = null;
         SceneAvailabilityPlan previous = activeSceneAvailability;
         activeSceneAvailability = null;
-        cancelGameObjectSpawns();
-        previous.release();
+        try {
+            cancelGameObjectSpawns();
+        } finally {
+            previous.release();
+        }
     }
 
     private void releasePendingSceneAvailability() {
@@ -2754,11 +2758,7 @@ public final class PixscapeEngine {
             if (failure != null || phase == SceneLoadPhase.READY) return;
             failure = loadFailure != null
                     ? loadFailure : new IllegalStateException("Scene loading failed.");
-            try {
-                failSceneLoad(candidate, constructionStarted);
-            } catch (RuntimeException ignoredCleanupFailure) {
-                // Preserve the original failure exposed by the public handle.
-            }
+            failSceneLoad(candidate, constructionStarted, failure);
         }
 
         private void setProgress(float value) {

@@ -638,6 +638,16 @@ is built at materialization; changing Actor.name or adding/reparenting native ac
 change it. Text formatting, glyph layout and Textra parsing can allocate; update on value changes.
 Dialogs reuse their actors, but native show/pack/actions may allocate and lay out the tree.
 
+A declared default HUD is required at READY, including on return from synchronous loading.
+The engine prepares the environment once. The session borrows it and attaches its materialized
+tree to its Stage before publication. No first frame is needed. A Scene without a default starts
+without a HUD. File and preparation failures before construction preserve the active World and
+HUD. Once construction starts, failure leaves the project loaded without an active Scene.
+Default activation failures retain their original exception in RUNTIME. Use the load result
+for control flow. getLastHudFailure() is a secondary diagnostic cleared on the next load or
+disposal. Retry with a new handle on the same engine. Later removal or replacement invalidates
+borrowed actors. A temporarily unusable viewport still prevents coordinate conversions.
+
 Only the Scene default HUD is currently an exported preparation root. There is no supported
 arbitrary post-READY screen-loading API. Switching screens needs an explicit availability/export
 contract; it must not be simulated by calling the internal standalone loader. Native controls and

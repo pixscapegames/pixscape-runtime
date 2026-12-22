@@ -294,9 +294,17 @@ public final class SceneAvailabilityPlan {
         gameObjectSpawner = null;
         try {
             releaseHudResources();
-        } finally {
-            releaseFiles();
+        } catch (RuntimeException failure) {
+            try {
+                releaseFiles();
+            } catch (RuntimeException secondary) {
+                if (secondary != failure) {
+                    failure.addSuppressed(secondary);
+                }
+            }
+            throw failure;
         }
+        releaseFiles();
     }
 
     /**

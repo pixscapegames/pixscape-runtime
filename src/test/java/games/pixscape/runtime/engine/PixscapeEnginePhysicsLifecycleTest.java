@@ -851,6 +851,7 @@ public class PixscapeEnginePhysicsLifecycleTest {
             int allocations = generatedTextures;
             while (!b.isReady() && !b.isFailed()) b.update();
             Assert.assertTrue(String.valueOf(b.failure()), b.isReady());
+            assertAttached(engine, "hud/b");
             Assert.assertSame(planB, get(engine, "activeSceneAvailability"));
             ActiveHudScreen activeB = engine.hudScreenRuntime().activeScreen();
             Assert.assertNotSame(publicHud, engine.getActiveHud());
@@ -977,40 +978,216 @@ public class PixscapeEnginePhysicsLifecycleTest {
     }
 
     @Test
-    public void v1DefaultSessionFailureIsSoftAndSceneStillOwnsItsEnvironment() throws Exception {
+    public void v1DefaultSessionFailureRejectsPreparedScene() throws Exception {
         EngineFixture fixture = sceneHudFixture();
         PixscapeEngine engine = fixture.engine;
         try {
-            SceneLoadHandle load = engine.beginLoadScene("A");
-            while (load.phase() != SceneLoadPhase.RUNTIME && !load.isFailed()) load.update();
-            while (((Integer) get(load, "runtimeStep")) < 4 && !load.isFailed()) load.update();
+            engine.loadScene("D");
+            ActiveHudScreen previous = engine.hudScreenRuntime().activeScreen();
+            SceneLoadHandle load = beforeDefaultActivation(engine);
+            Assert.assertTrue(previous.isDisposed());
             failHudViewport = true;
-            while (!load.isReady() && !load.isFailed()) load.update();
-            Assert.assertTrue(String.valueOf(load.failure()), load.isReady());
-            Assert.assertEquals("A", engine.getActiveSceneMeta().name);
-            Assert.assertNotNull(engine.getLastHudFailure());
-            Assert.assertNull(engine.hudScreenRuntime().activeScreen());
-            Assert.assertNull(engine.getActiveHud());
-            HudResources resources = ((SceneAvailabilityPlan) get(engine, "activeSceneAvailability")).hudResources();
-            Assert.assertFalse(resources.isDisposed());
+            Throwable cause = assertActivationRejected(engine, load);
+            Assert.assertFalse(failHudViewport);
+            Assert.assertEquals("Injected HUD session failure", cause.getMessage());
 
             engine.loadScene("D");
-            Assert.assertNotNull(engine.getActiveHud());
+            assertAttached(engine, "hud/b");
             Assert.assertNull(engine.getLastHudFailure());
-
             failHudViewport = true;
-            engine.loadScene("A");
+            RuntimeException sync = Assert.assertThrows(RuntimeException.class, () -> engine.loadScene("A"));
+            Assert.assertSame(sync, engine.getLastHudFailure());
             Assert.assertNull(engine.getActiveHud());
-            Assert.assertNotNull(engine.getLastHudFailure());
             engine.config().getSceneMeta("D").defaultHudScreenId = null;
             engine.loadScene("D");
             Assert.assertNull(engine.getActiveHud());
             Assert.assertNull(engine.getLastHudFailure());
-            engine.dispose();
-            Assert.assertTrue(resources.isDisposed());
+            engine.loadScene("A");
+            assertAttached(engine, "hud/a");
         } finally {
             engine.dispose();
         }
+        Assert.assertNull(engine.getLastHudFailure());
+    }
+
+    private static void assertAttached(PixscapeEngine engine, String id) throws Exception {
+        ActiveHudScreen screen = engine.hudScreenRuntime().activeScreen();
+        Assert.assertEquals(id, screen.screenId());
+        Assert.assertSame(screen.materializedHud(), engine.getActiveHud());
+        Assert.assertNotNull(engine.getActiveHud().label("label"));
+        Assert.assertSame(get(hudSession(screen), "stage"), engine.getActiveHud().root().getStage());
+    }
+
+    @Test
+    public void defaultFailureKeepsTheOriginalCauseWhenReleasingTheEnvironmentFails() throws Exception {
+        PixscapeEngine engine = sceneHudFixture().engine;
+        int[] releases = {0};
+        try {
+            SceneLoadHandle load = beforeDefaultActivation(engine);
+            SceneAvailabilityPlan plan = (SceneAvailabilityPlan) get(engine, "pendingSceneAvailability");
+            RuntimeException secondary = new IllegalStateException("Injected skin cleanup failure");
+            selectedSkin(plan.hudResources()).add("probe", (com.badlogic.gdx.utils.Disposable) () -> {
+                releases[0]++;
+                throw secondary;
+            }, com.badlogic.gdx.utils.Disposable.class);
+            failHudViewport = true;
+            Throwable cause = assertActivationRejected(engine, load);
+            Assert.assertEquals("Injected HUD session failure", cause.getMessage());
+            Assert.assertArrayEquals(new Throwable[]{secondary}, cause.getSuppressed());
+            engine.loadScene("A");
+            assertAttached(engine, "hud/a");
+        } finally {
+            engine.dispose();
+        }
+        Assert.assertEquals(1, releases[0]);
+    }
+
+    @Test
+    public void failedInstallClosesTheNewBorrowerBeforeReleasingItsEnvironment() throws Exception {
+        PixscapeEngine engine = sceneHudFixture().engine;
+        int[] released = {0};
+        try {
+            SceneLoadHandle load = beforeDefaultActivation(engine);
+            SceneAvailabilityPlan plan = (SceneAvailabilityPlan) get(engine, "pendingSceneAvailability");
+            ActiveHudScreen old = engine.hudScreenRuntime().show("a");
+            ActiveHudScreen[] installed = {null};
+            RuntimeException failure = new IllegalStateException("Retirement interrupted install");
+            selectedSkin((HudResources) get(old, "resources")).add("probe", (com.badlogic.gdx.utils.Disposable) () -> {
+                installed[0] = engine.hudScreenRuntime().activeScreen();
+                Assert.assertNotNull(installed[0]);
+                Assert.assertNotSame(old, installed[0]);
+                Assert.assertNull(engine.getActiveSceneMeta());
+                Assert.assertFalse(load.isReady());
+                Assert.assertThrows(IllegalStateException.class, () -> engine.api().render());
+                throw failure;
+            }, com.badlogic.gdx.utils.Disposable.class);
+            selectedSkin(plan.hudResources()).add("probe", (com.badlogic.gdx.utils.Disposable) () -> {
+                Assert.assertTrue(installed[0].isDisposed());
+                Assert.assertNull(engine.getActiveHud());
+                released[0]++;
+            }, com.badlogic.gdx.utils.Disposable.class);
+            Assert.assertSame(failure, assertActivationRejected(engine, load));
+            Assert.assertTrue(old.isDisposed());
+            engine.loadScene("D");
+            assertAttached(engine, "hud/b");
+        } finally {
+            engine.dispose();
+        }
+        Assert.assertEquals(1, released[0]);
+    }
+
+    @Test
+    public void missingHudServiceOrEnvironmentCannotPublishTheCandidate() throws Exception {
+        PixscapeEngine engine = sceneHudFixture().engine;
+        HudScreenRuntime service = engine.hudScreenRuntime();
+        try {
+            for (boolean missingService : new boolean[]{true, false}) {
+                SceneLoadHandle load = beforeDefaultActivation(engine);
+                SceneAvailabilityPlan plan = (SceneAvailabilityPlan) get(engine, "pendingSceneAvailability");
+                HudResources resources = plan.hudResources();
+                if (missingService) {
+                    set(engine, "hudScreenRuntime", null);
+                } else {
+                    plan.releaseHudResources();
+                }
+                while (!load.isFailed() && !load.isReady()) {
+                    load.update();
+                }
+                Assert.assertTrue(load.isFailed());
+                Assert.assertEquals(SceneLoadPhase.RUNTIME, load.phase());
+                Assert.assertSame(load.failure(), engine.getLastHudFailure());
+                Assert.assertTrue(load.failure().getMessage().contains(missingService ? "service" : "environment"));
+                Assert.assertNull(engine.getActiveSceneMeta());
+                Assert.assertNull(engine.getWorld());
+                Assert.assertNull(engine.getActiveHud());
+                Assert.assertTrue(resources.isDisposed());
+                set(engine, "hudScreenRuntime", service);
+                engine.loadScene("D");
+                assertAttached(engine, "hud/b");
+            }
+        } finally {
+            set(engine, "hudScreenRuntime", service);
+            engine.dispose();
+        }
+    }
+
+    @Test
+    public void sceneWithoutDefaultCannotIgnoreFailureToHideOldScreen() throws Exception {
+        PixscapeEngine engine = sceneHudFixture().engine;
+        try {
+            engine.loadScene("A");
+            SceneAvailabilityPlan oldPlan = (SceneAvailabilityPlan) get(engine, "activeSceneAvailability");
+            HudResources oldResources = oldPlan.hudResources();
+            ActiveHudScreen old = engine.hudScreenRuntime().show("a");
+            RuntimeException failure = new IllegalStateException("Cannot retire old HUD");
+            selectedSkin((HudResources) get(old, "resources")).add("probe", (com.badlogic.gdx.utils.Disposable) () -> {
+                throw failure;
+            }, com.badlogic.gdx.utils.Disposable.class);
+            engine.config().getSceneMeta("D").defaultHudScreenId = null;
+            Assert.assertSame(failure, Assert.assertThrows(RuntimeException.class, () -> engine.loadScene("D")));
+            Assert.assertTrue(old.isDisposed());
+            Assert.assertTrue(oldResources.isDisposed());
+            Assert.assertNull(engine.getLastHudFailure());
+            Assert.assertNull(engine.getActiveHud());
+            Assert.assertNull(engine.getWorld());
+            Assert.assertNull(engine.getActiveSceneMeta());
+            engine.loadScene("D");
+            Assert.assertNotNull(engine.getActiveSceneMeta());
+            Assert.assertNull(engine.getActiveHud());
+        } finally {
+            engine.dispose();
+        }
+    }
+
+    private static SceneLoadHandle beforeDefaultActivation(PixscapeEngine engine) throws Exception {
+        SceneLoadHandle load = engine.beginLoadScene("A");
+        while (load.phase() != SceneLoadPhase.RUNTIME && !load.isFailed() && !load.isReady()) {
+            load.update();
+        }
+        while (load.phase() == SceneLoadPhase.RUNTIME && (Integer) get(load, "runtimeStep") < 4 && !load.isFailed()) {
+            load.update();
+        }
+        Assert.assertFalse(String.valueOf(load.failure()), load.isFailed());
+        Assert.assertEquals(SceneLoadPhase.RUNTIME, load.phase());
+        Assert.assertNull(engine.getActiveSceneMeta());
+        Assert.assertNull(engine.getActiveHud());
+        return load;
+    }
+
+    private static Throwable assertActivationRejected(PixscapeEngine engine, SceneLoadHandle load) throws Exception {
+        SceneAvailabilityPlan plan = (SceneAvailabilityPlan) get(engine, "pendingSceneAvailability");
+        HudResources prepared = plan.hudResources();
+        Assert.assertNotNull(prepared);
+        Assert.assertFalse(prepared.isDisposed());
+        float progress = load.progress();
+        while (!load.isFailed() && !load.isReady()) {
+            load.update();
+            Assert.assertTrue(load.progress() >= progress);
+            progress = load.progress();
+        }
+        Throwable cause = engine.getLastHudFailure();
+        Assert.assertNotNull(cause);
+        Assert.assertTrue("prepared HUD activation failed: " + cause + ", ready=" + load.isReady()
+                + ", phase=" + load.phase() + ", progress=" + progress, load.isFailed());
+        Assert.assertFalse(load.isReady());
+        Assert.assertSame(cause, load.failure());
+        Assert.assertTrue(progress < 1f);
+        Assert.assertEquals(SceneLoadPhase.RUNTIME, load.phase());
+        load.update();
+        load.update();
+        Assert.assertEquals(progress, load.progress(), 0f);
+        Assert.assertSame(cause, load.failure());
+        Assert.assertNull(engine.getWorld());
+        Assert.assertNull(engine.getActiveSceneMeta());
+        Assert.assertNull(engine.getActiveHud());
+        Assert.assertNull(engine.hudScreenRuntime().activeScreen());
+        Assert.assertFalse(engine.getHudInputProcessor().keyDown(1));
+        Assert.assertNull(get(engine, "drawing"));
+        Assert.assertNull(get(engine, "activeSceneAvailability"));
+        Assert.assertNull(get(engine, "pendingSceneAvailability"));
+        Assert.assertEquals(false, get(engine, "sceneLoaded"));
+        Assert.assertTrue(prepared.isDisposed());
+        return cause;
     }
 
     @Test
@@ -1036,7 +1213,7 @@ public class PixscapeEnginePhysicsLifecycleTest {
     }
 
     @Test
-    public void v1DefaultActorFailureIsSoftAfterPhysicalEnvironmentPreparation() throws Exception {
+    public void v1DefaultActorFailureRejectsPreparedScene() throws Exception {
         EngineFixture fixture = sceneHudFixture();
         PixscapeEngine engine = fixture.engine;
         fixture.projectDir.child("ui/game.json").writeString(
@@ -1045,18 +1222,15 @@ public class PixscapeEnginePhysicsLifecycleTest {
                 "{\"schemaVersion\":2,\"root\":{\"id\":\"label\",\"kind\":\"LABEL\","
                         + "\"label\":{\"text\":\"HUD\",\"styleName\":\"broken\"},\"children\":[]}}", false);
         try {
-            engine.loadScene("A");
-            Assert.assertEquals("A", engine.getActiveSceneMeta().name);
-            Assert.assertNull(engine.hudScreenRuntime().activeScreen());
-            Assert.assertNull(engine.getActiveHud());
-            Assert.assertNotNull(engine.getLastHudFailure());
-            HudResources environment = ((SceneAvailabilityPlan) get(engine, "activeSceneAvailability")).hudResources();
-            Assert.assertFalse(environment.isDisposed());
-            engine.dispose();
-            Assert.assertTrue(environment.isDisposed());
+            Throwable cause = assertActivationRejected(engine, beforeDefaultActivation(engine));
+            Assert.assertTrue(cause instanceof HudDocumentValidationException);
+            Assert.assertEquals(HudDocumentValidationException.Phase.RESOURCE_AWARE,
+                    ((HudDocumentValidationException) cause).phase());
+            Assert.assertTrue(cause.getMessage().contains("broken"));
         } finally {
             engine.dispose();
         }
+        Assert.assertNull(engine.getLastHudFailure());
     }
 
     private static void assertHudPreparationFailurePreservesA(PixscapeEngine engine, World worldA,
@@ -1070,6 +1244,8 @@ public class PixscapeEnginePhysicsLifecycleTest {
         Assert.assertSame(a, engine.hudScreenRuntime().activeScreen());
         Assert.assertFalse(a.isDisposed());
         Assert.assertSame(a.materializedHud(), engine.getActiveHud());
+        Assert.assertSame(engine.hudScreenRuntime().inputProcessor(), engine.getHudInputProcessor());
+        Assert.assertNotNull(engine.getActiveHud().root().getStage());
         Assert.assertNull(engine.getLastHudFailure());
         Assert.assertFalse(environmentA.isDisposed());
     }

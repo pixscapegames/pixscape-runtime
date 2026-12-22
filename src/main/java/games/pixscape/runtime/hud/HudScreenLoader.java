@@ -1,6 +1,5 @@
 package games.pixscape.runtime.hud;
 
-import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.graphics.glutils.ShaderProgram;
 import games.pixscape.runtime.configuration.AtlasFilter;
@@ -95,31 +94,32 @@ public final class HudScreenLoader {
             session.install(hud);
             return new ActiveHudScreen(logicalId, asset, resources, hud, session, ownership);
         } catch (RuntimeException failure) {
-            RuntimeException cleanupFailure = null;
             if (session != null) {
                 try {
                     session.dispose();
                 } catch (RuntimeException disposalFailure) {
-                    cleanupFailure = disposalFailure;
+                    if (disposalFailure != failure) {
+                        failure.addSuppressed(disposalFailure);
+                    }
                 }
             }
             if (hud != null) {
                 try {
                     hud.dispose();
                 } catch (RuntimeException disposalFailure) {
-                    if (cleanupFailure == null) cleanupFailure = disposalFailure;
+                    if (disposalFailure != failure) {
+                        failure.addSuppressed(disposalFailure);
+                    }
                 }
             }
             if (ownership == ActiveHudScreen.ResourceOwnership.OWNED && resources != null) {
                 try {
                     resources.dispose();
                 } catch (RuntimeException disposalFailure) {
-                    if (cleanupFailure == null) cleanupFailure = disposalFailure;
+                    if (disposalFailure != failure) {
+                        failure.addSuppressed(disposalFailure);
+                    }
                 }
-            }
-            if (cleanupFailure != null && Gdx.app != null) {
-                Gdx.app.error("PixscapeHud", "HUD candidate cleanup failed for "
-                        + logicalId + ".", cleanupFailure);
             }
             throw failure;
         }

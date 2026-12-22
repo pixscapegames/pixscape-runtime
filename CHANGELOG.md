@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+* Require a declared default HUD at READY. Failed activation now fails both progressive and
+  synchronous loading. Scenes without a default HUD remain valid. After a late failure,
+  start a new load on the same engine.
+
 * Add a standalone [EventBus](RUNTIME_API_SUPPORT_POLICY.md#deferred-gameplay-events) for deferred entity positions and points.
 
 * Run Artemis discovery for named gdx-teavm JavaScript and WasmGC targets,
