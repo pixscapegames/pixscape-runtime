@@ -146,12 +146,25 @@ subprojects {
 }
 ```
 
+### Named TeaVM targets
+
+With gdx-teavm 1.7.1, the convention wires both default generators and
+the compiler tasks for named targets such as `js("release")` and
+`wasm("release")`. Each release build runs `discoverArtemis` even on a
+fresh checkout. No development build is required. After a Runtime update
+or snapshot republication, re-extract the convention from the resolved
+Web JAR as shown above, then start a separate Gradle invocation.
+
 On Windows, long compiler command lines can cause CreateProcess error 206.
-Only if needed, add the following workaround to `teavm/build.gradle`.
+If needed, put this setting inside the existing `gdxTeaVM` block in
+`teavm/build.gradle`. The plugin can override an earlier task-level
+`configureEach` setting when it configures named targets.
 
 ```groovy
-tasks.matching { it.name in ['generateJavaScript', 'generateWasmGC'] }.configureEach {
-    outOfProcess.set(false)
+webDefaults {
+    if (System.getProperty('os.name').startsWith('Windows')) {
+        outOfProcess.set(false)
+    }
 }
 ```
 

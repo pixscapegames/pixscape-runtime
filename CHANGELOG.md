@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+* Add a standalone [EventBus](RUNTIME_API_SUPPORT_POLICY.md#deferred-gameplay-events) for deferred entity positions and points.
+
+* Run Artemis discovery for named gdx-teavm JavaScript and WasmGC targets,
+  including release builds without a prior development build. Re-extract
+  the Gradle convention from the updated Web JAR.
+
 * **Breaking JVM change.** Both Runtime modules now require Java 21.
   Rebuild applications and update bundled runtimes. See the [Java migration notes](pixscape-runtime-teavm/INTEGRATION.md#migrating-the-java-baseline).
 

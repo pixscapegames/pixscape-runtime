@@ -138,6 +138,55 @@ The following table summarizes the intended API surface. It is not an exhaustive
 
 A supported type can contain individual members with a different contract. In particular, a high-level API may expose an expert getter or native object without making the returned implementation high-level.
 
+### Deferred gameplay events
+
+Create an `EventBus` from `games.pixscape.runtime.tools.events` on its owner thread.
+Keep the channels and share those same instances with producers and listeners.
+Each factory call creates a separate channel, even for the same signature.
+
+```java
+var bus = new EventBus(256);
+var deaths = bus.entityPoints(64);
+var drops = bus.points(128);
+var spawn = deaths.subscribe(loot::spawn);
+var display = drops.subscribe(hud::show);
+
+// The monster system receives deaths. Count overflow explicitly.
+if (!deaths.tryPublish(entityId, x, y)) {
+    missedSpawns++;
+}
+bus.flush(); // Deliver deaths before updating loot.
+
+// The loot system receives drops. Treat overflow here as an error.
+drops.publish(dropX, dropY);
+bus.flush(); // Deliver drops before updating the HUD.
+
+// At teardown
+spawn.unsubscribe();
+display.close();
+bus.clear();
+```
+
+The two preallocated batches each hold up to 256 messages overall, including
+at most 64 deaths and 128 drops. Size each channel from 1 to the bus limit.
+Check `bus.refusals()` and `peakPending()` on the bus and individual channels.
+The ID and coordinates are copied. The entity may already be gone at delivery.
+
+Each flush delivers one batch in global publication order. Listeners run in
+registration order. Unsubscribing takes effect immediately. Messages and
+subscriptions created in a callback wait for the next flush. A failed
+callback propagates its exception and abandons the current batch's remaining
+deliveries. The next batch survives. Recursive flush and clear during delivery
+throw `IllegalStateException`, as does strict publication on overflow.
+
+Outside delivery, clear discards pending messages and detaches listeners.
+Channels, storage and counters survive. Release the bus and its channels to
+retire scene storage. On the tested Java 21 JVM, warmed publication, delivery
+with non-allocating listeners and capacity refusal via tryPublish measured
+zero allocated bytes on the calling thread. This excludes setup, subscription
+changes, exceptions and arbitrary game code. Other platforms were not
+measured for allocations.
+
 ### Entity actions
 
 `PixscapeAPI.actions()` returns the HIGH_LEVEL `ActionsAPI` for the READY scene.
