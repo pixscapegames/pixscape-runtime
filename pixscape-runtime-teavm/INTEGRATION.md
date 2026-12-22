@@ -1,30 +1,49 @@
 # TeaVM on WebGL2
 
-Use JDK 21, Gradle 9.6.1, gdx-teavm 1.7.1 and TeaVM 0.17.1. Both Runtime
+Use JDK 21, the supplied Gradle wrapper, gdx-teavm 1.7.1 and TeaVM 0.17.1. Both Runtime
 JARs target Java 8. The game lives in `:core`. Keep Desktop, Android and
 GWT on the common Runtime. Only `:teavm` needs the optional Web JAR.
 
 ## Install the convention
 
-Copy `pixscape-runtime-teavm/src/main/resources/gradle/pixscape-teavm.gradle`
-to `gradle/pixscape-teavm.gradle` in the game root. The same file ships in
-the Web JAR. From the game root, extract it with
-`jar xf libs/pixscape-runtime-teavm-0.2.6-SNAPSHOT.jar gradle/pixscape-teavm.gradle`.
+Extract `gradle/pixscape-teavm.gradle` from the matching Web JAR into
+the game root. For example, with the default Maven Local path on Windows
+after publishing both modules, run the following command from the game.
+
+```powershell
+jar xf "$HOME/.m2/repository/games/pixscape/pixscape-runtime-teavm/0.2.6-SNAPSHOT/pixscape-runtime-teavm-0.2.6-SNAPSHOT.jar" gradle/pixscape-teavm.gradle
+```
+
 Keep this copy in sync with the Web JAR. Apply it once at the bottom of the
 Web build as shown below. No game service or component list is required.
 
-## Local checkout example
+## Maven Local
 
-In `settings.gradle`, adjust the two paths to the Runtime checkout. Reuse
-the Runtime version properties from its `gradle.properties`. Keep an existing
-JitPack declaration if the game already has one. This standalone example
-restricts JitPack to the two dependencies that need it.
+From the Runtime root, publish the common and Web modules with a single
+command. Run it again after changing the Runtime.
+
+```powershell
+.\gradlew.bat publishToMavenLocal
+```
+
+Both publications use the same version. Reload the consuming Gradle
+project after publishing. For a new game, set
+`pixscapeRuntimeVersion=0.2.6-SNAPSHOT` in `gradle.properties` and configure
+the repositories in `settings.gradle`. Only the two Runtime coordinates
+need Maven Local. An existing game can use the same repository filter in
+its project repositories instead.
 
 ```groovy
 pluginManagement { repositories { mavenCentral(); gradlePluginPortal() } }
 dependencyResolutionManagement {
     repositoriesMode = RepositoriesMode.PREFER_SETTINGS
     repositories {
+        mavenLocal {
+            content {
+                includeModule('games.pixscape', 'pixscape-runtime')
+                includeModule('games.pixscape', 'pixscape-runtime-teavm')
+            }
+        }
         mavenCentral()
         maven {
             url = uri('https://jitpack.io')
@@ -35,9 +54,7 @@ dependencyResolutionManagement {
         }
     }
 }
-include 'core', 'teavm', 'pixscape-runtime', 'pixscape-runtime:pixscape-runtime-teavm'
-project(':pixscape-runtime').projectDir = file('../../pixscape-runtime')
-project(':pixscape-runtime:pixscape-runtime-teavm').projectDir = file('../../pixscape-runtime/pixscape-runtime-teavm')
+include 'core', 'teavm'
 ```
 
 In `core/build.gradle`, expose the common Runtime to the launcher. Ordinary
@@ -46,7 +63,7 @@ component libraries can be added here with `implementation`.
 ```groovy
 plugins { id 'java-library' }
 dependencies {
-    api project(':pixscape-runtime')
+    api "games.pixscape:pixscape-runtime:$pixscapeRuntimeVersion"
 }
 ```
 
@@ -64,7 +81,7 @@ configurations.configureEach {
 }
 dependencies {
     implementation project(':core')
-    implementation project(':pixscape-runtime:pixscape-runtime-teavm')
+    implementation "games.pixscape:pixscape-runtime-teavm:$pixscapeRuntimeVersion"
 }
 gdxTeaVM {
     assets(rootProject.file('assets').absolutePath)
@@ -79,15 +96,14 @@ apply from: rootProject.file('gradle/pixscape-teavm.gradle')
 ```
 
 When targeting Java 8 in the game, resolve the Web compiler dependencies
-with JVM 21 attributes. The following root build configuration was used
-for the Java projects in the example.
+with JVM 21 attributes. For example, configure the Java projects in the root build as follows.
 
 ```groovy
 subprojects {
     plugins.withType(JavaPlugin) {
         java.toolchain.languageVersion = JavaLanguageVersion.of(21)
         tasks.named('compileJava') { options.release = 8 }
-        if (name != 'pixscape-runtime') {
+        if (project.name == 'teavm') {
             java.disableAutoTargetJvm()
             configurations.configureEach {
                 if (name.endsWith('Classpath')) {
@@ -113,7 +129,7 @@ tasks.matching { it.name in ['generateJavaScript', 'generateWasmGC'] }.configure
 Keep the repositories, game and launcher above. Include only game projects
 in settings. Put both JARs in `libs/` and extract the convention. File
 dependencies carry no transitive dependency metadata. Replace the Runtime
-project dependency in `:core` with these lines inside `dependencies`.
+dependency in `:core` with these lines inside `dependencies`.
 
 ```groovy
 api files('../libs/pixscape-runtime-0.2.6-SNAPSHOT.jar')
@@ -126,7 +142,7 @@ api 'com.github.tommyettinger:textratypist:2.6.1'
 ```
 
 In `:teavm`, keep `implementation project(':core')` and the Web exclusion.
-Replace the Web project dependency with these lines.
+Replace the Web dependency with these lines.
 
 ```groovy
 implementation files('../libs/pixscape-runtime-teavm-0.2.6-SNAPSHOT.jar')
@@ -135,7 +151,7 @@ implementation('com.badlogicgames.gdx:gdx-box2d-gwt:1.14.2') { transitive = fals
 ```
 
 This distribution uses local files. It requires no engine checkout or
-Maven Local installation. The Web module has no Maven publication.
+Maven Local installation.
 
 ## Reflection and incremental builds
 
@@ -147,8 +163,15 @@ single resolved Web JAR and regenerates `teavm/build/discovery/`. Inspect
 `kept.txt` and `reasons.tsv` after adding or removing Java types. Rebuild
 normally without cleaning. Keep all service entries from the Web JAR.
 
-* `RuntimeRules` covers the standard World, sprite and light data and the
-  supported HUD types. The Web substitution handles the depth write mask.
+* `runtime-preserved.txt` keeps specific classes reachable. `RuntimeRules`
+  separately grants lookup, no-argument construction and instance field
+  access for the standard serialized models. These include scene and
+  effect data, `PropertySet`, `TileDefinitionData`, HUD images and progress
+  bars, the nested `GameObjectAsset` records and their LibGDX collections.
+  The Runtime reads the tileset profile container directly. Games using
+  the standard formats need no extra policy, service or prefab class list.
+  Keep any rules for game-specific data that discovery cannot reach.
+  The Web substitution handles the depth write mask.
 * `ArtemisRules` uses the declaring class of a private or inherited mapper,
   World, recognized system or explicitly wired field. Static, final,
   synthetic and `@SkipWire` fields are excluded from injection.
@@ -198,3 +221,18 @@ and texture state.
 After a successful build, serve `teavm/build/dist/js/webapp` or
 `teavm/build/dist/wasm/webapp` over HTTP. Serve Wasm as
 `application/wasm` and use a browser with WasmGC support.
+
+## Platform compatibility
+
+Keep the non-transitive `gdx-box2d-gwt` binary on the TeaVM classpath.
+It supplies a Java implementation backed by JBox2D, independent of the
+GWT compiler. Desktop and Android keep native Box2D. Fixed steps alone
+do not guarantee bit-identical physics across these implementations.
+JavaScript rounding can also change the timing of gameplay events.
+Check deterministic replays on each target before relying on them.
+
+JDK 21 runs the build. Shared code targets Java 8 for consumers including
+GWT source builds. If you also support GWT, use the common module's
+matching `sources` JAR. On Android, check your minimum API level and the
+actual desugared code before using newer methods such as `List.getFirst()`
+or `List.reversed()`.

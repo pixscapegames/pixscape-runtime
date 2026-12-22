@@ -36,28 +36,59 @@ public final class RuntimeRules extends SimpleReflectionPolicy {
         model("games.pixscape.runtime.hud.document.HudTableRow");
         model("games.pixscape.runtime.hud.document.HudTextraLabelData");
 
+        // Standard scene, tileset, HUD and prefab data read by libGDX Json.
+        model("com.badlogic.gdx.utils.ByteArray");
+        model("com.badlogic.gdx.utils.IntArray");
+        model("com.badlogic.gdx.utils.IntMap");
+        model("com.badlogic.gdx.utils.ObjectMap");
+        model("games.pixscape.runtime.animation.AnimationReference");
+        model("games.pixscape.runtime.component.AnimationComponent");
+        model("games.pixscape.runtime.component.GameObjectComponent");
+        model("games.pixscape.runtime.component.GameObjectMemberComponent");
+        model("games.pixscape.runtime.component.LayerNameComponent");
+        model("games.pixscape.runtime.component.ParticleEmitterComponent");
+        model("games.pixscape.runtime.component.ShaderFloatParam");
+        model("games.pixscape.runtime.component.ShaderParamsComponent");
+        model("games.pixscape.runtime.component.TiledLayerComponent");
+        model("games.pixscape.runtime.component.TiledMapComponent");
+        model("games.pixscape.runtime.component.TiledMapLayerComponent");
+        model("games.pixscape.runtime.component.spatial.SpatialFootprintComponent");
+        model("games.pixscape.runtime.component.spatial.SpatialRepresentationComponent");
+        model("games.pixscape.runtime.gameobject.GameObjectAsset");
+        model("games.pixscape.runtime.gameobject.GameObjectAsset$AnimationData");
+        model("games.pixscape.runtime.gameobject.GameObjectAsset$AssetRefData");
+        model("games.pixscape.runtime.gameobject.GameObjectAsset$BoundsFlagsData");
+        model("games.pixscape.runtime.gameobject.GameObjectAsset$DimensionsData");
+        model("games.pixscape.runtime.gameobject.GameObjectAsset$EntityIndexData");
+        model("games.pixscape.runtime.gameobject.GameObjectAsset$GameObjectData");
+        model("games.pixscape.runtime.gameobject.GameObjectAsset$GameObjectEntityData");
+        model("games.pixscape.runtime.gameobject.GameObjectAsset$IdentityData");
+        model("games.pixscape.runtime.gameobject.GameObjectAsset$MetaData");
+        model("games.pixscape.runtime.gameobject.GameObjectAsset$RenderMaterialData");
+        model("games.pixscape.runtime.gameobject.GameObjectAsset$SpatialRepresentationData");
+        model("games.pixscape.runtime.gameobject.GameObjectAsset$TintData");
+        model("games.pixscape.runtime.gameobject.GameObjectAsset$TransformData");
+        model("games.pixscape.runtime.gameobject.GameObjectAsset$VisibilityData");
+        model("games.pixscape.runtime.hud.document.HudImageData");
+        model("games.pixscape.runtime.hud.document.HudProgressBarData");
+        model("games.pixscape.runtime.property.PropertySet");
+        model("games.pixscape.runtime.spatial.ActorSpatialRectangleData");
+        model("games.pixscape.runtime.spatial.ActorSpatialRectangles");
+        model("games.pixscape.runtime.tiled.profile.TileDefinitionData");
+
         // Types used by generic mappers or instantiated by a custom serializer.
         constructible("com.badlogic.gdx.graphics.g2d.BitmapFont");
         constructible("games.pixscape.runtime.component.AABBComponent");
-        constructible("games.pixscape.runtime.component.AnimationComponent");
         constructible("games.pixscape.runtime.component.CustomPropertiesComponent");
-        constructible("games.pixscape.runtime.component.GameObjectComponent");
-        constructible("games.pixscape.runtime.component.GameObjectMemberComponent");
-        constructible("games.pixscape.runtime.component.LayerNameComponent");
         constructible("games.pixscape.runtime.component.LayerParallaxComponent");
         constructible("games.pixscape.runtime.component.OrientedBoundsComponent");
-        constructible("games.pixscape.runtime.component.ParticleEmitterComponent");
         constructible("games.pixscape.runtime.component.ParticleOverridesComponent");
         constructible("games.pixscape.runtime.component.PixscapeTagComponent");
         constructible("games.pixscape.runtime.component.PolygonComponent");
         constructible("games.pixscape.runtime.component.PolylineComponent");
         constructible("games.pixscape.runtime.component.QuadDeformComponent");
         constructible("games.pixscape.runtime.component.RenderRepeatComponent");
-        constructible("games.pixscape.runtime.component.ShaderParamsComponent");
         constructible("games.pixscape.runtime.component.TiledAnimationComponent");
-        constructible("games.pixscape.runtime.component.TiledLayerComponent");
-        constructible("games.pixscape.runtime.component.TiledMapComponent");
-        constructible("games.pixscape.runtime.component.TiledMapLayerComponent");
         constructible("games.pixscape.runtime.component.TintComponent");
         constructible("games.pixscape.runtime.component.VisualFlipComponent");
         constructible("games.pixscape.runtime.component.light.ConeLightComponent");
@@ -77,8 +108,6 @@ public final class RuntimeRules extends SimpleReflectionPolicy {
         constructible("games.pixscape.runtime.component.physics.PhysicsWeldJointComponent");
         constructible("games.pixscape.runtime.component.physics.PhysicsWheelJointComponent");
         constructible("games.pixscape.runtime.component.spatial.SpatialBlocksComponent");
-        constructible("games.pixscape.runtime.component.spatial.SpatialFootprintComponent");
-        constructible("games.pixscape.runtime.component.spatial.SpatialRepresentationComponent");
         constructible("games.pixscape.runtime.component.spatial.SpatialShapesComponent");
         constructible("java.util.ArrayList");
 
@@ -138,6 +167,7 @@ public final class RuntimeRules extends SimpleReflectionPolicy {
 
     private void model(String type) {
         constructible(type);
-        selectClass(type).reflectableFields(field -> true);
+        selectClass(type).reflectableFields(field -> INSTANCE.test(field) && !TRANSIENT.test(field)
+                && (field.modifiers() & 0x1000) == 0);
     }
 }

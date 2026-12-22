@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+* Publish the optional TeaVM module alongside the common Runtime with
+  `publishToMavenLocal`.
+
+* Provide TeaVM reflection and class retention for standard scene data,
+  prefab records, tileset properties, effects and HUD progress bars in the
+  Web module. Games using those formats can remove duplicate policies,
+  service registrations and prefab class lists.
+
 * Add an optional TeaVM integration for WebGL2 JavaScript and WasmGC builds.
   The bundled Gradle convention discovers Artemis components, injection
   fields and nested JSON models in game projects and dependency JARs.
