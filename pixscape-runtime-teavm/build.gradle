@@ -5,12 +5,6 @@ plugins {
 description = 'Pixscape runtime integration for TeaVM and WebGL2'
 apply from: rootProject.file('gradle/publishing.gradle')
 
-// The TeaVM compiler runs on the build JDK. Published classes still target Java 8.
-java.disableAutoTargetJvm()
-configurations.matching { it.name.endsWith('Classpath') }.configureEach {
-    attributes.attribute(TargetJvmVersion.TARGET_JVM_VERSION_ATTRIBUTE, javaVersion as int)
-}
-
 dependencies {
     implementation 'org.ow2.asm:asm-tree:9.9'
     api(project(parent.path)) {

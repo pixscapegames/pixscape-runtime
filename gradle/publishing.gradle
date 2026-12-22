@@ -4,16 +4,16 @@ apply plugin: 'signing'
 group = 'games.pixscape'
 version = appVersion
 
-def runtimeJavaRelease = 8
+def runtimeJavaRelease = providers.gradleProperty('javaVersion').get().toInteger()
 java {
-    toolchain.languageVersion = JavaLanguageVersion.of(javaVersion as int)
+    toolchain.languageVersion = JavaLanguageVersion.of(runtimeJavaRelease)
     sourceCompatibility = JavaVersion.toVersion(runtimeJavaRelease)
     targetCompatibility = JavaVersion.toVersion(runtimeJavaRelease)
     withSourcesJar()
     withJavadocJar()
 }
 
-tasks.named('compileJava', JavaCompile) {
+tasks.withType(JavaCompile).configureEach {
     options.release = runtimeJavaRelease
 }
 

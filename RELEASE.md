@@ -2,7 +2,9 @@
 
 Run the repository wrapper on JDK 21. The root and `:pixscape-runtime-teavm`
 publish separate `mavenJava` components under `games.pixscape` with the same
-`appVersion`. Both binaries target Java 8. The Web compiler runs on JDK 21.
+`appVersion`. Both binaries target Java 21. The shared `javaVersion` property
+sets the toolchain, release, Gradle variants and compiler release in the POM.
+Desktop consumers need a Java 21 or newer runtime.
 
 ## Local development
 

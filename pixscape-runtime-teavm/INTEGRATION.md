@@ -1,7 +1,7 @@
 # TeaVM on WebGL2
 
 Use JDK 21, the supplied Gradle wrapper, gdx-teavm 1.7.1 and TeaVM 0.17.1. Both Runtime
-JARs target Java 8. The game lives in `:core`. Keep Desktop and Android
+JARs require Java 21 (class file version 65). The game lives in `:core`. Keep Desktop and Android
 on the common Runtime. Only `:teavm` needs the optional Web JAR.
 
 ## Maven Local
@@ -13,9 +13,10 @@ command. Run it again after changing the Runtime.
 .\gradlew.bat --no-parallel --max-workers=1 publishToMavenLocal
 ```
 
-Both publications use the same version. The local task needs no signing key.
+Both publications use the same development version from `appVersion`.
+This snapshot is for Maven Local. It is not a Maven Central release. The local task needs no signing key.
 Use the value of `appVersion` from the Runtime's `gradle.properties`. For a new game, set
-`pixscapeRuntimeVersion=0.2.6-SNAPSHOT` in `gradle.properties` and configure
+`pixscapeRuntimeVersion=0.5.0-SNAPSHOT` in `gradle.properties` and configure
 the repositories in `settings.gradle`. The filter restricts Maven Local to the two Pixscape coordinates. An existing game can use the same repository filter in
 its project repositories instead.
 
@@ -35,8 +36,8 @@ dependencyResolutionManagement {
         maven {
             url = uri('https://jitpack.io')
             content {
-                includeModule('com.github.tommyettinger', 'textratypist')
-                includeModule('com.github.tommyettinger', 'regexodus')
+                includeVersion('com.github.tommyettinger', 'textratypist', '2.6.1')
+                includeVersion('com.github.tommyettinger', 'regexodus', '0.1.22')
             }
         }
     }
@@ -131,21 +132,15 @@ gdxTeaVM {
 apply from: rootProject.file('gradle/pixscape-teavm.gradle')
 ```
 
-When targeting Java 8 in the game, resolve the Web compiler dependencies
-with JVM 21 attributes. For example, configure the Java projects in the root build as follows.
+Configure all Java modules in the root build. Gradle derives the JVM
+attributes from the real compilation target.
 
 ```groovy
 subprojects {
     plugins.withType(JavaPlugin) {
         java.toolchain.languageVersion = JavaLanguageVersion.of(21)
-        tasks.named('compileJava') { options.release = 8 }
-        if (project.name == 'teavm') {
-            java.disableAutoTargetJvm()
-            configurations.configureEach {
-                if (name.endsWith('Classpath')) {
-                    attributes.attribute(TargetJvmVersion.TARGET_JVM_VERSION_ATTRIBUTE, 21)
-                }
-            }
+        tasks.withType(JavaCompile).configureEach {
+            options.release = 21
         }
     }
 }
@@ -300,7 +295,17 @@ versioned Web module and its matching Gradle convention. Load the common
 Runtime shaders from the published JAR. Keep desktop and mobile launchers
 on the common module. Serve the resulting webapp over HTTP.
 
-JDK 21 runs the build. Shared code targets Java 8.
-On Android, check your minimum API level and the
-actual desugared code before using newer methods such as `List.getFirst()`
-or `List.reversed()`.
+### Migrating the Java baseline
+
+Both libraries now require Java 21. Older JVMs cannot load their class files.
+Upgrade the build toolchain and the desktop runtime, including any bundled
+JRE. Rebuild consumers against both matching artifacts. The Gradle variants
+advertise JVM 21 and the POM declares `maven.compiler.release` 21.
+
+Android still targets devices from API 21. Set the Android Java toolchain
+and both `compileOptions` compatibility levels to 21, keep core library
+desugaring enabled and use the Android boot classpath supplied by AGP.
+Language support does not make every JDK library method available. Avoid
+`List.getFirst()` and `List.reversed()` on this baseline. Check the resulting
+DEX when introducing new shared Java APIs. TeaVM also supplies its own
+class library, so verify library calls on both browser targets.

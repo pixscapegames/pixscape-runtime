@@ -89,10 +89,6 @@ tasks.register('shaderParameterGlSmoke', Test) {
   shouldRunAfter tasks.named('test')
 }
 
-tasks.named('compileTestJava', JavaCompile).configure {
-  options.release = project.property('javaVersion') as int
-}
-
 def centralRoot = layout.buildDirectory.dir('central-bundle')
 def releaseVersion = appVersion.toString()
 def releaseModules = allprojects.collect { it.name }

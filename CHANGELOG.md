@@ -2,13 +2,16 @@
 
 ## Unreleased
 
+* **Breaking JVM change.** Both Runtime modules now require Java 21.
+  Rebuild applications and update bundled runtimes. See the [Java migration notes](pixscape-runtime-teavm/INTEGRATION.md#migrating-the-java-baseline).
+
 * **Breaking for GWT consumers.** Remove the GWT module descriptor and
   super-source files. Follow the [TeaVM migration guide](pixscape-runtime-teavm/INTEGRATION.md#migration-from-gwt).
   The Web module still needs the non-transitive `gdx-box2d-gwt` Java binary.
   The common and Web modules retain their sources and Javadoc artifacts.
 
 * Publish the common Runtime and optional TeaVM module together with
-  `publishToMavenLocal`. Both provide Java 8 binaries, sources and Javadoc.
+  `publishToMavenLocal`. Both provide Java 21 binaries, sources and Javadoc.
   Use [centralBundleZip](RELEASE.md) to prepare a signed, non-SNAPSHOT
   distribution locally. The task performs no upload.
 
