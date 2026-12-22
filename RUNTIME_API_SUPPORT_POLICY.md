@@ -485,6 +485,22 @@ See the [GameObjectsAPI](src/main/java/games/pixscape/runtime/api/GameObjectsAPI
 
 Platform delivery may itself be asynchronous or progressive. This includes browser resource delivery. That does not change the READY contract: the scene becomes ready only after the required declared resources have been acquired and prepared.
 
+To find placed objects, use `engine.api().gameObjects().findRoots("enemy")` after READY.
+The query normalizes the asset name like `prepare` and matches the recorded source ID
+of each published root in the current World. It needs no factory and loads no assets.
+It also finds spawned roots with matching metadata. Call it before spawning if you
+intend to remove only the initial placements.
+
+```java
+for (EntityRef root : engine.api().gameObjects().findRoots("enemy")) {
+    root.remove();
+}
+```
+
+This setup query scans the roots and returns a caller-owned snapshot in unspecified order.
+An unknown valid asset gives an empty array. Invalid names are rejected. References become
+stale on deletion or World replacement. Removal is scheduled through the normal entity API.
+
 READY includes each declared Game Object's validated definition, parent-first hierarchy order,
 visual bindings and compiled physics geometry. These models belong to the scene availability
 plan, borrow that scene's atlas resources and are released on scene/project replacement,

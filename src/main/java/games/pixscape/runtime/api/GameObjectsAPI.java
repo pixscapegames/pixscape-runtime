@@ -4,7 +4,7 @@ import java.util.function.Consumer;
 import com.badlogic.gdx.files.FileHandle;
 
 /**
- * Runtime API for synchronously spawning exported Game Object assets into the active scene.
+ * Queries Game Object roots and manages Game Objects in the active scene.
  *
  * <p>Runtime Availability makes an asset definition available but does not place an instance.
  * Call only after project loading and scene {@code READY}. Accepted names are
@@ -16,6 +16,26 @@ import com.badlogic.gdx.files.FileHandle;
  * Missing or invalid declared definitions and unavailable visual bindings fail during scene preparation.</p>
  */
 public interface GameObjectsAPI {
+
+    /**
+     * Finds published Game Object roots whose recorded source matches the requested asset.
+     * Accepts the same names as {@link #prepare(String)}, without loading the asset or
+     * requiring a prepared definition. A valid name with no matches returns an empty array.
+     * Includes authored and runtime-created roots, even if parented. Ordinary members and
+     * roots without source metadata do not match.
+     *
+     * <p>Call after READY. The caller owns the unordered snapshot and may safely iterate
+     * it while scheduling removals. Each reference keeps its original entity identity.
+     * Structural changes follow normal World publication. The lookup scans the Game Object
+     * roots and allocates results, so prefer it during setup rather than every frame.</p>
+     *
+     * @throws IllegalArgumentException if the asset name is null, blank or malformed
+     * @throws IllegalStateException if no World is active
+     * @throws UnsupportedOperationException if this implementation lacks root queries
+     */
+    default EntityRef[] findRoots(String asset) {
+        throw new UnsupportedOperationException("Game Object root queries are not supported.");
+    }
 
     /**
      * Adds/reparents an existing entity while preserving its resolved world pose. A null parent

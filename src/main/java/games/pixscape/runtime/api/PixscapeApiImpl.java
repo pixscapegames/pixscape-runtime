@@ -33,6 +33,7 @@ import games.pixscape.runtime.component.spatial.SpatialBlocksComponent;
 import games.pixscape.runtime.component.spatial.SpatialFootprintComponent;
 import games.pixscape.runtime.component.spatial.SpatialRepresentationComponent;
 import games.pixscape.runtime.engine.PixscapeEngine;
+import games.pixscape.runtime.gameobject.GameObjectAssetId;
 import games.pixscape.runtime.hierarchy.WorldTransformState;
 import games.pixscape.runtime.hierarchy.GameObjectHierarchyValidator;
 import games.pixscape.runtime.hierarchy.GameObjectTopologyState;
@@ -5826,6 +5827,29 @@ public final class PixscapeApiImpl implements PixscapeAPI {
 
         GameObjectsApiImpl(PixscapeEngine engine) {
             this.engine = engine;
+        }
+
+        @Override
+        public EntityRef[] findRoots(String asset) {
+            String source = GameObjectAssetId.normalize(asset);
+            World world = engine.getWorld();
+            if (world == null) {
+                throw new IllegalStateException("Game Object queries require an active World.");
+            }
+
+            IntBag ids = world.getAspectSubscriptionManager().get(Aspect.all(GameObjectComponent.class)).getEntities();
+            ComponentMapper<GameObjectComponent> objects = world.getMapper(GameObjectComponent.class);
+            EntitiesAPI entities = engine.api().entities();
+            // Callers may remove roots while iterating, so keep the live subscription private.
+            java.util.ArrayList<EntityRef> matches = new java.util.ArrayList<>();
+            for (int i = 0, n = ids.size(); i < n; i++) {
+                int id = ids.get(i);
+                GameObjectComponent root = objects.getSafe(id, null);
+                if (root != null && source.equals(root.sourceAssetId) && entities.existsEntityId(id)) {
+                    matches.add(entities.ofEntityId(id));
+                }
+            }
+            return matches.toArray(new EntityRef[matches.size()]);
         }
 
         @Override

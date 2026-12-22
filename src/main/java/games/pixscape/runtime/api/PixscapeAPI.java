@@ -72,7 +72,7 @@ public interface PixscapeAPI {
     PhysicsAPI physics();
 
     /**
-     * GameObject spawning API.
+     * Game Object root queries, spawning and hierarchy operations.
      */
     GameObjectsAPI gameObjects();
 }

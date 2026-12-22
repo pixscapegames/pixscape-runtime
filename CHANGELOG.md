@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+* Find published scene roots by source asset with `api.gameObjects().findRoots("enemy")`.
+
 * Require a declared default HUD at READY. Failed activation now fails both progressive and
   synchronous loading. Scenes without a default HUD remain valid. After a late failure,
   start a new load on the same engine.
