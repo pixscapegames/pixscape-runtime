@@ -7,20 +7,6 @@ import static org.junit.Assert.*;
 
 public class ActorSpatialRectanglesTest {
     @Test
-    public void authoredVolumeTypesAreRegisteredWithBothGwtReflectionCaches() throws Exception {
-        // A JVM round trip cannot detect a missing entry in the generated Artemis cache.
-        String module = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(
-                "src/main/java/games/pixscape/runtime/PixscapeRuntime.gwt.xml")),
-                java.nio.charset.StandardCharsets.UTF_8);
-        for (Class<?> type : new Class<?>[]{ActorSpatialRectangles.class, ActorSpatialRectangleData.class}) {
-            assertTrue(type.getName(), module.contains("name=\"artemis.reflect.include\" value=\""
-                    + type.getName() + "\""));
-        }
-        assertTrue(module.contains("name=\"gdx.reflect.include\" value=\"games.pixscape.runtime.spatial\""));
-        assertTrue(module.contains("name=\"gdx.reflect.include\" value=\"com.badlogic.gdx.utils.IntMap\""));
-    }
-
-    @Test
     public void initialKeySurvivesPersistenceAndNeverMasksAnInvalidVariant() {
         ActorSpatialRectangles data = new ActorSpatialRectangles();
         data.put(0, null, new ActorSpatialRectangleData());

@@ -1,8 +1,8 @@
 # TeaVM on WebGL2
 
 Use JDK 21, the supplied Gradle wrapper, gdx-teavm 1.7.1 and TeaVM 0.17.1. Both Runtime
-JARs target Java 8. The game lives in `:core`. Keep Desktop, Android and
-GWT on the common Runtime. Only `:teavm` needs the optional Web JAR.
+JARs target Java 8. The game lives in `:core`. Keep Desktop and Android
+on the common Runtime. Only `:teavm` needs the optional Web JAR.
 
 ## Maven Local
 
@@ -105,7 +105,7 @@ dependencies {
 
 In `teavm/build.gradle`, compile the launcher only. Keep the global
 exclusion within this project so it also covers the path through `:core`.
-The Web module supplies the non-transitive Box2D GWT binary.
+The Web module supplies the non-transitive `gdx-box2d-gwt` binary.
 
 ```groovy
 plugins {
@@ -287,8 +287,20 @@ do not guarantee bit-identical physics across these implementations.
 JavaScript rounding can also change the timing of gameplay events.
 Check deterministic replays on each target before relying on them.
 
-JDK 21 runs the build. Shared code targets Java 8 for consumers including
-GWT source builds. If you also support GWT, use the common module's
-matching `sources` JAR. On Android, check your minimum API level and the
+### Migration from GWT
+
+This is a breaking change for GWT consumers. The common Runtime no longer
+ships `PixscapeRuntime.gwt.xml` or GWT super-source replacements. Both
+Maven modules still publish source and Javadoc JARs. The sources JAR alone
+cannot restore GWT compilation.
+
+Move the browser launcher to `:teavm` using the setup above. Replace GWT
+module inheritance, source classifiers and the compiler plugin with the
+versioned Web module and its matching Gradle convention. Load the common
+Runtime shaders from the published JAR. Keep desktop and mobile launchers
+on the common module. Serve the resulting webapp over HTTP.
+
+JDK 21 runs the build. Shared code targets Java 8.
+On Android, check your minimum API level and the
 actual desugared code before using newer methods such as `List.getFirst()`
 or `List.reversed()`.

@@ -6,16 +6,13 @@ import org.junit.Test;
 public class AnimationComponentTest {
 
     @Test
-    public void artemisCanInspectBothAnimationFieldsInTheRuntimeModule() throws Exception {
-        String module = java.nio.file.Files.readString(java.nio.file.Path.of(
-                "src/main/java/games/pixscape/runtime/PixscapeRuntime.gwt.xml"));
-        for (String name : new String[]{"reference", "visual"}) {
-            var field = AnimationComponent.class.getField(name);
-            Assert.assertEquals("visual".equals(name),
-                    java.lang.reflect.Modifier.isTransient(field.getModifiers()));
-            Assert.assertTrue(name, module.contains("name=\"artemis.reflect.include\" value=\""
-                    + field.getType().getName() + "\""));
-        }
+    public void onlyVisualGeometryIsTransientAmongTheAnimationFields() throws Exception {
+        var reference = AnimationComponent.class.getField("reference");
+        var visual = AnimationComponent.class.getField("visual");
+        Assert.assertEquals(games.pixscape.runtime.animation.AnimationReference.class, reference.getType());
+        Assert.assertEquals(games.pixscape.runtime.animation.AnimationGeometry.class, visual.getType());
+        Assert.assertFalse(java.lang.reflect.Modifier.isTransient(reference.getModifiers()));
+        Assert.assertTrue(java.lang.reflect.Modifier.isTransient(visual.getModifiers()));
     }
 
     @Test

@@ -434,7 +434,7 @@ A Runtime Availability declaration makes a Game Object asset definition availabl
 
 See the [GameObjectsAPI](src/main/java/games/pixscape/runtime/api/GameObjectsAPI.java) and [GameObjectAsset](src/main/java/games/pixscape/runtime/gameobject/GameObjectAsset.java) Javadocs for the detailed Game Object and transform contracts.
 
-Platform delivery may itself be asynchronous or progressive. This includes GWT resource delivery. That does not change the READY contract: the scene becomes ready only after the required declared resources have been acquired and prepared.
+Platform delivery may itself be asynchronous or progressive. This includes browser resource delivery. That does not change the READY contract: the scene becomes ready only after the required declared resources have been acquired and prepared.
 
 READY includes each declared Game Object's validated definition, parent-first hierarchy order,
 visual bindings and compiled physics geometry. These models belong to the scene availability
@@ -617,7 +617,7 @@ Geometry updates at normal publication and changed influence may grow shadow rep
 
 ## Render order and VFX migration
 
-Recompile Runtime, Studio and expert clients together, including GWT sources.
+Recompile Runtime, Studio and expert clients together, including the TeaVM Web target.
 Discard cached orders and rebuild from authored fields. `addRaw`, the old
 `capture` method, handle-based packers and material IDs are gone. Recheck
 inlined constants including `TEX_BITS`, `LOCAL_MAX` and the handle limit

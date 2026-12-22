@@ -116,6 +116,16 @@ tasks.register('checkCentralRelease') {
 
 apply from: 'gradle/publishing.gradle'
 
+// Empty directories left by incremental resource copies must not change the
+// Runtime JAR fingerprint used by Studio's precompiled HTML player.
+tasks.named('jar', Jar) {
+    includeEmptyDirs = false
+}
+
+tasks.named('sourcesJar', Jar) {
+    includeEmptyDirs = false
+}
+
 tasks.register('centralBundleZip', Zip) {
     group = 'publishing'
     description = 'Packages both signed Maven publications for manual Central upload.'
