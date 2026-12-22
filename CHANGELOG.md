@@ -2,8 +2,10 @@
 
 ## Unreleased
 
-* Publish the optional TeaVM module alongside the common Runtime with
-  `publishToMavenLocal`.
+* Publish the common Runtime and optional TeaVM module together with
+  `publishToMavenLocal`. Both provide Java 8 binaries, sources and Javadoc.
+  Use [centralBundleZip](RELEASE.md) to prepare a signed, non-SNAPSHOT
+  distribution locally. The task performs no upload.
 
 * Provide TeaVM reflection and class retention for standard scene data,
   prefab records, tileset properties, effects and HUD progress bars in the

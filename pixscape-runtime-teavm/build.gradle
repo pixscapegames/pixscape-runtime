@@ -1,15 +1,14 @@
 plugins {
     id 'java-library'
-    id 'maven-publish'
 }
 
-group = parent.group
-version = parent.version
+description = 'Pixscape runtime integration for TeaVM and WebGL2'
+apply from: rootProject.file('gradle/publishing.gradle')
 
-java {
-    toolchain.languageVersion = JavaLanguageVersion.of(21)
-    disableAutoTargetJvm()
-    withSourcesJar()
+// The TeaVM compiler runs on the build JDK. Published classes still target Java 8.
+java.disableAutoTargetJvm()
+configurations.matching { it.name.endsWith('Classpath') }.configureEach {
+    attributes.attribute(TargetJvmVersion.TARGET_JVM_VERSION_ATTRIBUTE, javaVersion as int)
 }
 
 dependencies {
@@ -26,16 +25,4 @@ dependencies {
 
     testImplementation "junit:junit:${junitVersion}"
     testImplementation 'org.teavm:teavm-core:0.17.1'
-}
-
-tasks.named('compileJava', JavaCompile) {
-    options.release = 8
-}
-
-publishing {
-    publications {
-        mavenJava(MavenPublication) {
-            from components.java
-        }
-    }
 }

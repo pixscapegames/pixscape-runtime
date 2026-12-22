@@ -4,33 +4,19 @@ Use JDK 21, the supplied Gradle wrapper, gdx-teavm 1.7.1 and TeaVM 0.17.1. Both 
 JARs target Java 8. The game lives in `:core`. Keep Desktop, Android and
 GWT on the common Runtime. Only `:teavm` needs the optional Web JAR.
 
-## Install the convention
-
-Extract `gradle/pixscape-teavm.gradle` from the matching Web JAR into
-the game root. For example, with the default Maven Local path on Windows
-after publishing both modules, run the following command from the game.
-
-```powershell
-jar xf "$HOME/.m2/repository/games/pixscape/pixscape-runtime-teavm/0.2.6-SNAPSHOT/pixscape-runtime-teavm-0.2.6-SNAPSHOT.jar" gradle/pixscape-teavm.gradle
-```
-
-Keep this copy in sync with the Web JAR. Apply it once at the bottom of the
-Web build as shown below. No game service or component list is required.
-
 ## Maven Local
 
 From the Runtime root, publish the common and Web modules with a single
 command. Run it again after changing the Runtime.
 
 ```powershell
-.\gradlew.bat publishToMavenLocal
+.\gradlew.bat --no-parallel --max-workers=1 publishToMavenLocal
 ```
 
-Both publications use the same version. Reload the consuming Gradle
-project after publishing. For a new game, set
+Both publications use the same version. The local task needs no signing key.
+Use the value of `appVersion` from the Runtime's `gradle.properties`. For a new game, set
 `pixscapeRuntimeVersion=0.2.6-SNAPSHOT` in `gradle.properties` and configure
-the repositories in `settings.gradle`. Only the two Runtime coordinates
-need Maven Local. An existing game can use the same repository filter in
+the repositories in `settings.gradle`. The filter restricts Maven Local to the two Pixscape coordinates. An existing game can use the same repository filter in
 its project repositories instead.
 
 ```groovy
@@ -38,8 +24,9 @@ pluginManagement { repositories { mavenCentral(); gradlePluginPortal() } }
 dependencyResolutionManagement {
     repositoriesMode = RepositoriesMode.PREFER_SETTINGS
     repositories {
-        mavenLocal {
-            content {
+        exclusiveContent {
+            forRepository { mavenLocal() }
+            filter {
                 includeModule('games.pixscape', 'pixscape-runtime')
                 includeModule('games.pixscape', 'pixscape-runtime-teavm')
             }
@@ -54,8 +41,57 @@ dependencyResolutionManagement {
         }
     }
 }
-include 'core', 'teavm'
+if (!providers.gradleProperty('bootstrap').isPresent()) {
+    include 'core', 'teavm'
+}
 ```
+
+The versions used here require JitPack for TextraTypist 2.6.1 and Regexodus
+0.1.22. Keep the two-module filter. Maven Central alone does not supply these
+coordinates. No Web compiler dependency belongs in the shared game module.
+
+## Extract the matching convention
+
+Add this task to the game root `build.gradle`. It resolves only the configured
+Web JAR and checks the selected coordinate before replacing the copied script.
+The root build must not reference omitted game projects during bootstrap.
+
+```groovy
+def webConvention = configurations.create('webConvention') {
+    canBeConsumed = false
+    transitive = false
+}
+dependencies {
+    add('webConvention', "games.pixscape:pixscape-runtime-teavm:$pixscapeRuntimeVersion")
+}
+tasks.register('extractWebConvention') {
+    doLast {
+        def jar = webConvention.singleFile
+        def id = webConvention.incoming.artifacts.artifacts.first().id.componentIdentifier
+        def expected = "games.pixscape:pixscape-runtime-teavm:$pixscapeRuntimeVersion"
+        if (!(id instanceof ModuleComponentIdentifier) || id.displayName != expected.toString()) {
+            throw new GradleException("Expected $expected, found $id")
+        }
+        def path = 'gradle/pixscape-teavm.gradle'
+        def script = zipTree(jar).matching { include path }.singleFile
+        def target = rootProject.file(path)
+        target.parentFile.mkdirs()
+        target.bytes = script.bytes
+        logger.lifecycle("Extracted $path from $id ($jar)")
+    }
+}
+```
+
+Run the following command from the game after the first publication and
+whenever you change the version or republish a snapshot. Use a separate
+invocation for the build so Gradle reads the updated convention. Keep the
+copy unmodified. Keep game-specific settings in the Web build.
+
+```powershell
+.\gradlew.bat --no-parallel --max-workers=1 --refresh-dependencies -Pbootstrap extractWebConvention
+```
+
+## Configure the game
 
 In `core/build.gradle`, expose the common Runtime to the launcher. Ordinary
 component libraries can be added here with `implementation`.
@@ -124,34 +160,53 @@ tasks.matching { it.name in ['generateJavaScript', 'generateWasmGC'] }.configure
 }
 ```
 
-## Standalone JAR example
+## Check a distribution in isolation
 
-Keep the repositories, game and launcher above. Include only game projects
-in settings. Put both JARs in `libs/` and extract the convention. File
-dependencies carry no transitive dependency metadata. Replace the Runtime
-dependency in `:core` with these lines inside `dependencies`.
-
-```groovy
-api files('../libs/pixscape-runtime-0.2.6-SNAPSHOT.jar')
-api 'com.badlogicgames.gdx:gdx:1.14.2'
-api 'com.badlogicgames.gdx:gdx-ai:1.8.2'
-api 'com.badlogicgames.gdx:gdx-box2d:1.14.2'
-api 'net.onedaybeard.artemis:artemis-odb:2.3.0'
-api 'net.onedaybeard.artemis:artemis-odb-serializer-json-libgdx:2.3.0'
-api 'com.github.tommyettinger:textratypist:2.6.1'
-```
-
-In `:teavm`, keep `implementation project(':core')` and the Web exclusion.
-Replace the Web dependency with these lines.
+The example snapshot is for development. For a signed test distribution,
+follow the [release instructions](../RELEASE.md). Extract the ZIP to an empty
+directory next to the game named `repository`. Set `pixscapeRuntimeVersion`
+to the exact version in the archive. Replace the local `exclusiveContent` block
+with the following block, leaving Central and filtered JitPack available for
+external dependencies. Use a fresh Gradle user home without init scripts.
 
 ```groovy
-implementation files('../libs/pixscape-runtime-teavm-0.2.6-SNAPSHOT.jar')
-implementation 'org.ow2.asm:asm-tree:9.9'
-implementation('com.badlogicgames.gdx:gdx-box2d-gwt:1.14.2') { transitive = false }
+exclusiveContent {
+    forRepository {
+        maven {
+            url = uri('../repository')
+            if (providers.gradleProperty('pomOnly').isPresent()) {
+                metadataSources {
+                    mavenPom()
+                    ignoreGradleMetadataRedirection()
+                }
+            }
+        }
+    }
+    filter {
+        includeModule('games.pixscape', 'pixscape-runtime')
+        includeModule('games.pixscape', 'pixscape-runtime-teavm')
+    }
+}
 ```
 
-This distribution uses local files. It requires no engine checkout or
-Maven Local installation.
+Extract the convention as above. Inspect both graphs, then repeat with
+`-PpomOnly` to check Maven metadata independently.
+
+```powershell
+.\gradlew.bat :core:dependencies :teavm:dependencies --configuration runtimeClasspath
+.\gradlew.bat -PpomOnly :core:dependencies :teavm:dependencies --configuration runtimeClasspath
+```
+
+Check the versions and SHA-256 digests of the resolved JARs against the
+archive. The Web module depends on the matching common Runtime, excludes
+native Box2D on that edge and supplies non-transitive `gdx-box2d-gwt:1.14.2`
+and ASM Tree 9.9 at runtime. The Web project exclusion also covers `:core`.
+The plugin supplies gdx-teavm 1.7.1 and the TeaVM 0.17.1 compiler APIs.
+Keep both out of Desktop and Android. The common Runtime has no Web dependency.
+
+Only switch the two Pixscape coordinates to Maven Central after confirming
+both are available there at the intended release version. Remove local
+repository overrides for that public distribution and refresh the convention.
 
 ## Reflection and incremental builds
 
@@ -205,7 +260,8 @@ Recheck the service API on upgrades. To test without the workaround run
 
 ## Build and launch
 
-Keep `pixscape-project/` and Runtime `shaders/` under the asset root.
+Keep `pixscape-project/` and the `shaders/` tree extracted from the resolved
+common Runtime JAR under the asset root.
 Request GL30 with `WebApplicationConfiguration.useGL30 = true` and set
 `canvasID` to the actual canvas ID. Set up a world camera, call
 `loadProject(Gdx.files.internal(""))`, resize, call `beginLoadScene` and
