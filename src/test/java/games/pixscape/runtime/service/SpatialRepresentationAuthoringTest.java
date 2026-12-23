@@ -16,7 +16,7 @@ import static org.junit.Assert.*;
 
 public class SpatialRepresentationAuthoringTest {
     @Test
-    public void preparationCompletesAllClipsWithoutMutatingExistingSettings() {
+    public void preparationBindsOnlyTheInitialClipWithoutMutatingExistingSettings() {
         AnimationRegistry registry = new AnimationRegistry();
         AnimationDefData def = new AnimationDefData();
         def.assetId = 1;
@@ -49,7 +49,8 @@ public class SpatialRepresentationAuthoringTest {
             assertSame(idle, component.rectangles.get(1, "idle"));
             assertEquals(.7f, prepared.get(1, "idle").width, 0);
             assertEquals(.2f, prepared.get(1, "idle").pivotX, 0);
-            assertEquals(1, prepared.get(1, "walk").width, 0);
+            assertNull(prepared.get(1, "walk"));
+            assertSame(prepared.get(1, "idle"), prepared.resolve(1, "walk"));
             prepared.get(1, "idle").width = .5f;
             assertEquals(.7f, idle.width, 0);
             component.rectangles = prepared;

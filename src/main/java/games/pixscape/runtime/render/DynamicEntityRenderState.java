@@ -1,5 +1,7 @@
 package games.pixscape.runtime.render;
 
+import games.pixscape.runtime.service.EntityDrawings;
+
 /**
  * {@code SUPPORTED_EXPERT} borrowed dense render state for dynamic ECS entities.
  * <p>
@@ -21,10 +23,21 @@ public final class DynamicEntityRenderState {
 
     public int activeCount;
 
+    /** INTERNAL. Armed for one render, including its Spatial resolution. */
+    public EntityDrawings drawings;
+
+    /** Logical draw-list visibility. Native camera visibility remains independent. */
+    public boolean anchorVisible(int slot) {
+        return drawings == null ? visible[slot] : drawings.visible(renderSlotToEntityId[slot], visible[slot]);
+    }
+
     public int[] entityIdToRenderSlot;
     public int[] renderSlotToEntityId;
     public int[] kind;
     public byte[] light;
+    public byte[] rotated;
+    /** Borrowed logical quad (BL, BR, TR, TL) for animated reference-image zones. */
+    public float[][] referenceQuad;
     public boolean[] enabled;
     public boolean[] visible;
 
@@ -64,6 +77,8 @@ public final class DynamicEntityRenderState {
         renderSlotToEntityId = new int[renderCapacity];
         kind = new int[renderCapacity];
         light = new byte[renderCapacity];
+        rotated = new byte[renderCapacity];
+        referenceQuad = new float[renderCapacity][];
         enabled = new boolean[renderCapacity];
         visible = new boolean[renderCapacity];
 
@@ -229,6 +244,8 @@ public final class DynamicEntityRenderState {
         renderSlotToEntityId = grow(renderSlotToEntityId, next);
         kind = grow(kind, next);
         light = grow(light, next);
+        rotated = grow(rotated, next);
+        referenceQuad = java.util.Arrays.copyOf(referenceQuad, next);
         enabled = grow(enabled, next);
         visible = grow(visible, next);
 
@@ -294,9 +311,22 @@ public final class DynamicEntityRenderState {
             geometry = new games.pixscape.runtime.spatial.ActorSpatialGeometry();
             actorSpatialGeometry[slot] = geometry;
         }
-        geometry.update(rectangle, x1[slot], y1[slot], x2[slot], y2[slot],
-                x3[slot], y3[slot], x4[slot], y4[slot], u1[slot] > u2[slot], v1[slot] > v2[slot]);
+        updateActorSpatialGeometry(slot, rectangle, geometry);
         return geometry;
+    }
+
+    /** Also used to freeze the exact same basis for a Studio gesture. */
+    public void updateActorSpatialGeometry(int slot, games.pixscape.runtime.spatial.ActorSpatialRectangleData rectangle,
+                                           games.pixscape.runtime.spatial.ActorSpatialGeometry geometry) {
+        float[] q = referenceQuad[slot];
+        boolean flipX = rotated[slot] == 0 ? u1[slot] > u2[slot] : v1[slot] > v2[slot];
+        boolean flipY = rotated[slot] == 0 ? v1[slot] > v2[slot] : u1[slot] > u2[slot];
+        if (q != null) {
+            geometry.update(rectangle, q[0], q[1], q[6], q[7], q[4], q[5], q[2], q[3], flipX, flipY);
+        } else {
+            geometry.update(rectangle, x1[slot], y1[slot], x2[slot], y2[slot],
+                    x3[slot], y3[slot], x4[slot], y4[slot], flipX, flipY);
+        }
     }
 
     private void clearEntityMappings() {
@@ -308,6 +338,8 @@ public final class DynamicEntityRenderState {
     private void copySlot(int from, int to) {
         kind[to] = kind[from];
         light[to] = light[from];
+        rotated[to] = rotated[from];
+        referenceQuad[to] = referenceQuad[from];
         enabled[to] = enabled[from];
         visible[to] = visible[from];
 
@@ -348,6 +380,8 @@ public final class DynamicEntityRenderState {
         renderSlotToEntityId[slot] = NO_SLOT;
         kind[slot] = RenderKind.NONE;
         light[slot] = 0;
+        rotated[slot] = 0;
+        referenceQuad[slot] = null;
         enabled[slot] = false;
         visible[slot] = false;
 

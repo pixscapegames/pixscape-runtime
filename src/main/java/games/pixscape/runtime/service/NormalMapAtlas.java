@@ -4,6 +4,7 @@ import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.graphics.Texture;
 import com.badlogic.gdx.graphics.g2d.TextureAtlas;
 import com.badlogic.gdx.utils.IntMap;
+import games.pixscape.runtime.configuration.AtlasFilter;
 
 import java.util.IdentityHashMap;
 
@@ -14,8 +15,42 @@ public final class NormalMapAtlas {
     public static final String SUFFIX = ".normals";
     // Overlapping AssetManager leases can expose the same page to two generations.
     private static final IdentityHashMap<Texture, Integer> pageBindings = new IdentityHashMap<Texture, Integer>();
+    /** Reserved descriptor namespace. Not part of animation or particle lookup. */
+    public static final String PREFIX = "__pixscape_normal__/";
+
+    public static boolean isEmbedded(String name) {
+        return name != null && name.startsWith(PREFIX);
+    }
+
+    /** Borrows the world pages. The color atlas alone owns their handles and textures. */
+    public static NormalMapAtlas embedded(String tag, TextureAtlas colors) {
+        TextureAtlas view = null;
+        for (TextureAtlas.AtlasRegion region : colors.getRegions()) {
+            if (!isEmbedded(region.name)) continue;
+            if (view == null) view = new TextureAtlas();
+            TextureAtlas.AtlasRegion copy = new TextureAtlas.AtlasRegion(region);
+            copy.name = "normal__a" + region.name.substring(PREFIX.length());
+            view.getRegions().add(copy);
+        }
+        // Deliberately keep the owning texture set empty on this non-owning view.
+        return view == null ? null : new NormalMapAtlas(tag, view, colors, false);
+    }
+
     private final TextureAtlas atlas;
     private final IntMap<NormalMapBinding> bindings = new IntMap<NormalMapBinding>();
+    com.badlogic.gdx.utils.Array<Texture> pages() {
+        return AtlasRuntimeService.getPageTextures(atlas);
+    }
+
+    /** Embedded regions already borrow filtered world pages. */
+    public void applyFilter(AtlasFilter.Pair filter) {
+        if (ownsPages) {
+            for (Texture page : atlas.getTextures()) {
+                filter.apply(page);
+            }
+        }
+    }
+
     private long bytes;
     private boolean disposed;
     private final boolean ownsPages;
@@ -32,6 +67,15 @@ public final class NormalMapAtlas {
     }
 
     public NormalMapAtlas(String tag, TextureAtlas preparedAtlas, TextureAtlas colors, boolean ownsPages) {
+        this(tag, preparedAtlas, colors, null, ownsPages);
+    }
+
+    static NormalMapAtlas withCatalogue(String tag, FileHandle file, AtlasAssetIndex colors) {
+        return new NormalMapAtlas(tag, new TextureAtlas(file), null, colors, true);
+    }
+
+    private NormalMapAtlas(String tag, TextureAtlas preparedAtlas, TextureAtlas colors,
+                           AtlasAssetIndex catalogue, boolean ownsPages) {
         atlas = preparedAtlas;
         this.ownsPages = ownsPages;
         for (Texture texture : atlas.getTextures()) {
@@ -40,7 +84,7 @@ public final class NormalMapAtlas {
         }
         try {
             AtlasAssetIndex normalIndex = AtlasAssetIndexBuilder.build(tag + SUFFIX, atlas);
-            AtlasAssetIndex colorIndex = colors == null ? null : AtlasAssetIndexBuilder.build(tag, colors);
+            AtlasAssetIndex colorIndex = colors == null ? catalogue : AtlasAssetIndexBuilder.build(tag, colors);
             for (Texture texture : atlas.getTextures()) {
                 texture.setFilter(Texture.TextureFilter.Linear, Texture.TextureFilter.Linear);
                 texture.setWrap(Texture.TextureWrap.ClampToEdge, Texture.TextureWrap.ClampToEdge);
@@ -55,17 +99,12 @@ public final class NormalMapAtlas {
                 if (colorIndex != null && color == null)
                     throw new IllegalArgumentException("Normal has no scene color binding: asset " + id);
                 if (bindings.containsKey(id)) throw new IllegalArgumentException("Duplicate normal asset: " + id);
-                TextureAtlas.AtlasRegion n = normalIndex.get(id).firstRegion(), c;
-                if (color != null) c = color.firstRegion();
-                else {
-                    // Standalone authoring draws the original full color image, without trim.
-                    c = new TextureAtlas.AtlasRegion(n.getTexture(), 0, 0, n.originalWidth, n.originalHeight);
-                    c.originalWidth = n.originalWidth;
-                    c.originalHeight = n.originalHeight;
-                }
-                if (n.originalWidth != c.originalWidth || n.originalHeight != c.originalHeight)
+                TextureAtlas.AtlasRegion n = normalIndex.get(id).firstRegion();
+                AtlasRegionMetadata c = color == null ? null : color.metadata();
+                if (c != null && (n.originalWidth != c.originalWidth || n.originalHeight != c.originalHeight)) {
                     throw new IllegalArgumentException("Normal/color original dimensions differ: asset " + id);
-                bindings.put(id, new NormalMapBinding(c, n));
+                }
+                bindings.put(id, NormalMapBinding.fromFrame(c, n).prepareFrames(color, n, null));
             }
         } catch (RuntimeException failure) {
             dispose();
@@ -80,9 +119,14 @@ public final class NormalMapAtlas {
     /**
      * Cold dependency discovery from declared IDs present in the acquired color atlas.
      */
-    public static boolean requiresNormals(TextureAtlas colors, games.pixscape.runtime.tiled.profile.RuntimeTilesetProfiles profiles) {
+    public static boolean requiresNormals(TextureAtlas.TextureAtlasData colors, games.pixscape.runtime.tiled.profile.RuntimeTilesetProfiles profiles) {
         if (profiles.size() == 0) return false;
-        for (TextureAtlas.AtlasRegion region : colors.getRegions()) {
+        for (TextureAtlas.TextureAtlasData.Region region : colors.getRegions()) {
+            if (isEmbedded(region.name)) {
+                return false;
+            }
+        }
+        for (TextureAtlas.TextureAtlasData.Region region : colors.getRegions()) {
             if (region.name == null) continue;
             int marker = region.name.lastIndexOf("__a");
             if (marker >= 0 && profiles.normalMapSourceForTileAsset(Integer.parseInt(region.name.substring(marker + 3))) != null)
@@ -91,8 +135,8 @@ public final class NormalMapAtlas {
         return false;
     }
 
-    public static void validateDeclarations(String tag, TextureAtlas colors, NormalMapAtlas normals,
-                                            games.pixscape.runtime.tiled.profile.RuntimeTilesetProfiles profiles, FileHandle project) {
+    static void validateDeclarations(String tag, AtlasAssetIndex index,
+                                            games.pixscape.runtime.tiled.profile.RuntimeTilesetProfiles profiles) {
         boolean declared = false;
         for (games.pixscape.runtime.tiled.profile.RuntimeTilesetProfile profile : profiles.profiles())
             if (profile.normalMapSources.size > 0) {
@@ -100,11 +144,10 @@ public final class NormalMapAtlas {
                 break;
             }
         if (!declared) return;
-        AtlasAssetIndex index = AtlasAssetIndexBuilder.build(tag, colors);
         for (games.pixscape.runtime.tiled.profile.RuntimeTilesetProfile profile : profiles.profiles())
             for (IntMap.Entry<String> entry : profile.normalMapSources)
-                if (index.get(entry.key) != null && (normals == null || normals.resolve(entry.key) == null))
-                    throw new IllegalArgumentException("Declared normal resource is unavailable: asset " + entry.key + " in scene " + tag);
+                if (index.get(entry.key) != null && !index.normals.containsKey(entry.key))
+                    throw new IllegalArgumentException("Declared normal resource is unavailable: asset " + entry.key + " in scene " + tag + ". Repack and re-export the scene in Studio.");
     }
 
     public long textureBytes() {

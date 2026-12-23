@@ -123,7 +123,8 @@ final class RoundedLayerSupport {
         return p == null ? null : p.support;
     }
 
-    LightingSurface receiver(int gx, int gy, float[] quad, Array<LightingSurface> casters) {
+    LightingSurface receiver(int gx, int gy, float[] quad, Array<LightingSurface> casters,
+                             ForwardTopology.Workspace workspace) {
         Placement p = placements.get(key(gx, gy));
         if (p == null) return null;
         boolean same = p.quad != null;
@@ -131,7 +132,7 @@ final class RoundedLayerSupport {
         if (!same) {
             RoundedWallSupport support;
             try {
-                support = new RoundedWallSupport(p.cx, p.cy, p.radius, p.thickness, p.base, p.height, p.profile.tangents, quad);
+                support = new RoundedWallSupport(p.cx, p.cy, p.radius, p.thickness, p.base, p.height, p.profile.tangents, quad, workspace);
             } catch (IllegalArgumentException invalid) {
                 throw new LightingAdmissionException("Rounded tile (" + gx + "," + gy + "): " + invalid.getMessage(), invalid);
             }

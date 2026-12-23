@@ -19,9 +19,13 @@ public final class SpatialScenePolicy {
 
     /** O(1) admission into a resolved scene layer; scene validation owns Spatial-layer uniqueness. */
     public static void requireActorLayer(World world, int layerEntity) {
-        if (!world.getMapper(LayerComponent.class).get(layerEntity).spatialEnabled) {
+        if (!isActorLayer(world, layerEntity)) {
             throw new IllegalArgumentException("A Game Object with footprints requires the configured Spatial scene layer.");
         }
+    }
+
+    public static boolean isActorLayer(World world, int layerEntity) {
+        return world.getMapper(LayerComponent.class).get(layerEntity).spatialEnabled;
     }
 
     public static int actorLayerIndex(World world, IntBag entities) {

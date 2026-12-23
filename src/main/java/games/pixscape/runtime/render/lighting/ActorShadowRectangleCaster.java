@@ -13,6 +13,15 @@ public final class ActorShadowRectangleCaster {
     public final float[] lightVertices = new float[MAX_VERTICES * 8];
     private final float[] horizontal = new float[MAX_VERTICES], last = new float[5];
     private ActorSpatialGeometry lastGeometry;
+    private ActorSpatialGeometry clipped;
+
+    /** Only animated casters need a second, visible crop of the logical sorting rectangle. */
+    public ActorSpatialGeometry clippedGeometry() {
+        if (clipped == null) {
+            clipped = new ActorSpatialGeometry();
+        }
+        return clipped;
+    }
     private int geometryRevision;
     private boolean initialized;
     public int vertexCount;

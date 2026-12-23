@@ -3,6 +3,7 @@ package games.pixscape.runtime.render;
 import com.badlogic.gdx.graphics.Pixmap;
 import com.badlogic.gdx.graphics.Texture;
 import com.badlogic.gdx.graphics.Texture.TextureFilter;
+import com.badlogic.gdx.graphics.glutils.PixmapTextureData;
 import games.pixscape.runtime.service.TextureRegistry;
 
 /**
@@ -14,17 +15,47 @@ public final class InternalTextures {
     }
 
     private static Texture white1x1;
+    private static Object context = new Object();
+
+    /** Identity of the last managed GL generation. Only LibGDX's reload changes it. */
+    public static Object contextToken() {
+        return context;
+    }
+
+    private static final class WhiteTexture extends Texture {
+        WhiteTexture() {
+            super(new PixmapTextureData(null, Pixmap.Format.RGBA8888, false, true, true) {
+                @Override
+                public int getWidth() {
+                    return 1;
+                }
+
+                @Override
+                public int getHeight() {
+                    return 1;
+                }
+
+                @Override
+                public Pixmap consumePixmap() {
+                    Pixmap pixel = new Pixmap(1, 1, Pixmap.Format.RGBA8888);
+                    pixel.setColor(1f, 1f, 1f, 1f);
+                    pixel.fill();
+                    return pixel;
+                }
+            });
+        }
+
+        @Override
+        protected void reload() {
+            super.reload();
+            context = new Object();
+        }
+    }
 
     public static void initIfNeeded() {
         // 1) Create the texture if needed (only once)
         if (white1x1 == null) {
-            Pixmap pm = new Pixmap(1, 1, Pixmap.Format.RGBA8888);
-            pm.setColor(1f, 1f, 1f, 1f);
-            pm.fill();
-
-            white1x1 = new Texture(pm);
-            pm.dispose();
-
+            white1x1 = new WhiteTexture();
             white1x1.setFilter(TextureFilter.Linear, TextureFilter.Linear);
         }
 

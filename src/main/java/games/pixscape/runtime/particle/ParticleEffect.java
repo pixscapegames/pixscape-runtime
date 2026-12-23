@@ -40,6 +40,10 @@ import java.io.*;
  * the same model but updates effects and extracts emitter sprite state into its render pipeline.
  * Prefer the high-level particle facades for ordinary gameplay.</p>
  *
+ * <p>Classic drawing and image loading throw {@link IllegalStateException} if any emitter
+ * uses native scene images. Native copies retain their source mode. Advance application copies
+ * with {@link #update(float)} and draw their particles through the scene drawing API.</p>
+ *
  * <p>Atlas-based loads borrow atlas textures. Directory-based image loads create textures owned
  * by this effect, which are released by {@link #dispose()}. Callers must not dispose borrowed
  * Runtime/Studio effects or mutate an effect while its owning runtime pipeline is processing it.</p>
@@ -106,12 +110,21 @@ public class ParticleEffect implements Disposable {
             emitters.get(i).update(delta);
     }
 
+    // Check the whole effect before even the first emitter can advance or change the batch.
+    private void requireClassicImages() {
+        for (int i = 0; i < emitters.size; i++) {
+            emitters.get(i).requireClassicImages();
+        }
+    }
+
     public void draw(Batch spriteBatch) {
+        requireClassicImages();
         for (int i = 0, n = emitters.size; i < n; i++)
             emitters.get(i).draw(spriteBatch);
     }
 
     public void draw(Batch spriteBatch, float delta) {
+        requireClassicImages();
         for (int i = 0, n = emitters.size; i < n; i++)
             emitters.get(i).draw(spriteBatch, delta);
     }
@@ -201,6 +214,7 @@ public class ParticleEffect implements Disposable {
     }
 
     public void loadEmitters(FileHandle effectFile) {
+        requireClassicImages();
         InputStream input = effectFile.read();
         emitters.clear();
         BufferedReader reader = null;
@@ -222,6 +236,7 @@ public class ParticleEffect implements Disposable {
     }
 
     public void loadEmitterImages(TextureAtlas atlas, String atlasPrefix) {
+        requireClassicImages();
         for (int i = 0, n = emitters.size; i < n; i++) {
             ParticleEmitter emitter = emitters.get(i);
             if (emitter.getImagePaths().size == 0) continue;
@@ -242,6 +257,7 @@ public class ParticleEffect implements Disposable {
     }
 
     public void loadEmitterImages(FileHandle imagesDir) {
+        requireClassicImages();
         ownsTexture = true;
         ObjectMap<String, Sprite> loadedSprites = new ObjectMap<String, Sprite>(emitters.size);
         for (int i = 0, n = emitters.size; i < n; i++) {

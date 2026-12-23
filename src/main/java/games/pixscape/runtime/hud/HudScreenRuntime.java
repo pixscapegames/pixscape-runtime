@@ -5,6 +5,7 @@ import com.badlogic.gdx.InputProcessor;
 import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.graphics.glutils.ShaderProgram;
 import com.badlogic.gdx.utils.Disposable;
+import games.pixscape.runtime.configuration.AtlasFilter;
 
 /**
  * {@code INTERNAL} transactional owner and frame lifecycle for the currently shown HUD.
@@ -64,7 +65,11 @@ public final class HudScreenRuntime implements Disposable {
     private ActiveHudScreen active;
 
     public HudScreenRuntime(FileHandle runtimeProjectDir, ShaderProgram hudShader) {
-        loader = new HudScreenLoader(runtimeProjectDir, hudShader);
+        this(runtimeProjectDir, hudShader, AtlasFilter.Pair.LINEAR_LINEAR);
+    }
+
+    public HudScreenRuntime(FileHandle runtimeProjectDir, ShaderProgram hudShader, AtlasFilter.Pair filter) {
+        loader = new HudScreenLoader(runtimeProjectDir, hudShader, filter);
     }
 
     /**
@@ -123,6 +128,15 @@ public final class HudScreenRuntime implements Disposable {
     public void act(float delta) {
         ActiveHudScreen current = active;
         if (current != null) current.act(delta);
+    }
+
+    /** Rebind the existing session without re-registering actors or input listeners. */
+    public void restoreContext() {
+        ActiveHudScreen current = active;
+        if (current != null) {
+            current.resources().restoreContext();
+            current.session().hudBatch().setTextureArrayBundle(current.resources().textureArrayBundle());
+        }
     }
 
     public void draw() {

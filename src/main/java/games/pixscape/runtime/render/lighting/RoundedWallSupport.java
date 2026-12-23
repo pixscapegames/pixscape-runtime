@@ -69,6 +69,11 @@ public final class RoundedWallSupport {
     }
 
     public RoundedWallSupport(float cx, float cy, float radius, float thickness, float base, float height, Profile profile, float[] quad) {
+        this(cx, cy, radius, thickness, base, height, profile, quad, null);
+    }
+
+    RoundedWallSupport(float cx, float cy, float radius, float thickness, float base, float height, Profile profile,
+                       float[] quad, ForwardTopology.Workspace workspace) {
         int segments = profile.segments;
         if (!finite(cx) || !finite(cy) || !finite(radius) || !finite(thickness)
                 || !finite(base) || !finite(height) || radius <= 0 || thickness <= 0
@@ -110,7 +115,7 @@ public final class RoundedWallSupport {
         validateCoverage(front, top, outerXY, innerXY, quad);
         // The silhouette is x-monotone. Complete only its upper and lower strips,
         // rather than successively subtracting every triangle and fragmenting empty UV space.
-        receiver = new LightingSurface(join(front, top, coverage(outerXY, innerXY, base, height, quad)));
+        receiver = new LightingSurface(join(front, top, coverage(outerXY, innerXY, base, height, quad)), workspace);
         receiver.receiverVertices = TiledLayerLightingGeometry.completeReceiverVertices(receiver.vertices, quad, base);
         receiver.forwardTopology = ForwardTopology.compile(receiver, quad);
         float[] physical = receiver.receiverVertices == null ? receiver.vertices : receiver.receiverVertices;

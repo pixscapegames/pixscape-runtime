@@ -3,6 +3,9 @@ package games.pixscape.runtime.gameobject;
 import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.utils.JsonReader;
 import com.badlogic.gdx.utils.JsonValue;
+import games.pixscape.runtime.component.SurfaceLightingComponent;
+import games.pixscape.runtime.component.spatial.SpatialFootprintComponent;
+import games.pixscape.runtime.render.lighting.LocalSurfaceDescription;
 import games.pixscape.runtime.component.physics.PhysicsBodyComponent;
 import games.pixscape.runtime.component.physics.PhysicsJointComponent;
 import games.pixscape.runtime.physics.PhysicsGeometryData;
@@ -14,6 +17,83 @@ import java.io.File;
 
 public class GameObjectAssetLoaderTest {
     private final GameObjectAssetLoader loader = new GameObjectAssetLoader();
+
+    @Test
+    public void groundIsCheckedOnTheActualAssetGraphEvenBeforeAtlasBinding() {
+        GameObjectAsset asset = validNestedAsset();
+        var root = asset.entities.first();
+        var group = asset.entities.get(1);
+        var leaf = asset.entities.peek();
+        leaf.visibility = new GameObjectAsset.VisibilityData();
+        leaf.identity = new GameObjectAsset.IdentityData();
+        leaf.identity.name = "Ring";
+        leaf.physicsBody = body();
+        leaf.spatialRepresentation = new GameObjectAsset.SpatialRepresentationData();
+        var surface = leaf.surfaceLighting = new SurfaceLightingComponent();
+        surface.surface = SurfaceLightingComponent.Surface.GROUND;
+        surface.receiveLight = false;
+        surface.altitude = -4;
+        String valid = loader.toJson(asset);
+        Assert.assertEquals(-4, loader.fromJson(valid).entities.peek().surfaceLighting.altitude, 0);
+        asset.entities.reverse();
+        root.spatialFootprint = new SpatialFootprintComponent();
+        rejected(asset, "inherited footprint, sourceEntityId 1");
+        group.spatialFootprint = new SpatialFootprintComponent();
+        rejected(asset, "inherited footprint, sourceEntityId 2");
+        leaf.spatialFootprint = new SpatialFootprintComponent();
+        rejected(asset, "own footprint, sourceEntityId 3 'Ring'");
+        Assert.assertEquals(SurfaceLightingComponent.Surface.GROUND, surface.surface);
+        surface.surface = SurfaceLightingComponent.Surface.SPRITE;
+        surface.description = new LocalSurfaceDescription();
+        surface.shadowCaster = true;
+        loader.validate(asset, null);
+    }
+
+    @Test
+    public void missingFieldsDefaultToSpriteButInvalidTokensAndGroundSettingsAreRejected() {
+        String historical = "{schemaVersion:7,rootSourceEntityId:0,entities:[{sourceEntityId:0,"
+                + "gameObject:{},transform:{scaleX:1,scaleY:1},surfaceLighting:{altitude:2}}]}";
+        GameObjectAsset asset = loader.fromJson(historical);
+        var lighting = asset.entities.first().surfaceLighting;
+        Assert.assertEquals(SurfaceLightingComponent.Surface.SPRITE, lighting.surface);
+        for (String token : new String[]{"null", "WALL", "0"}) {
+            IllegalArgumentException error = Assert.assertThrows(IllegalArgumentException.class,
+                    () -> loader.fromJson(historical.replace("altitude:2", "surface:" + token)));
+            Assert.assertTrue(error.getMessage(), error.getMessage().contains("sourceEntityId 0 invalid surface"));
+        }
+        lighting.surface = null;
+        rejected(asset, "invalid surface");
+        lighting.surface = SurfaceLightingComponent.Surface.GROUND;
+        lighting.shadowCaster = true;
+        rejected(asset, "shadowCaster");
+        lighting.shadowCaster = false;
+        lighting.description = new LocalSurfaceDescription();
+        rejected(asset, "LocalSurfaceDescription");
+        lighting.description = null;
+        for (float altitude : new float[]{Float.NaN, Float.NEGATIVE_INFINITY, Float.POSITIVE_INFINITY}) {
+            lighting.altitude = altitude;
+            rejected(asset, "finite altitude");
+        }
+    }
+
+    @Test
+    public void reverseOrderedDeepHierarchyAndWideSiblingsResolveOwnerZero() {
+        GameObjectAsset asset = new GameObjectAsset();
+        asset.rootSourceEntityId = 0;
+        for (int i = 0; i < 8192; i++) {
+            var node = entity(i, i < 4096 ? i - 1 : 4095, i < 4096, 0, 0);
+            node.physicsBody = body();
+            asset.entities.add(node);
+        }
+        var root = asset.entities.first();
+        asset.entities.reverse();
+        var leaf = asset.entities.first();
+        leaf.surfaceLighting = new SurfaceLightingComponent();
+        leaf.surfaceLighting.surface = SurfaceLightingComponent.Surface.GROUND;
+        loader.validate(asset, null);
+        root.spatialFootprint = new SpatialFootprintComponent();
+        rejected(asset, "inherited footprint, sourceEntityId 0");
+    }
 
     @Test
     public void spatialVisualRequiresOwnRectangleThroughNonvisualAncestors() {

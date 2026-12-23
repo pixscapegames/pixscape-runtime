@@ -113,11 +113,16 @@ public final class TiledEntityAnimationSystem extends IteratingSystem implements
                                        TiledAnimationComponent animation,
                                        int frameAssetId) {
         if (frameAssetId <= 0) return false;
-        if (frameAssetId == animation.appliedFrameAssetId) return true;
 
         AssetRefComponent source = mAssetRef.get(entityId);
         String atlasTag = source.atlasTag != null ? source.atlasTag : "";
         if (atlasTag.length() == 0) return false;
+
+        int revision = atlasRuntimeService.publicationRevision(atlasTag);
+        if (frameAssetId == animation.appliedFrameAssetId
+                && mTextureRegion.get(entityId).animationRevision == revision) {
+            return true;
+        }
 
         AtlasAssetBinding binding = atlasRuntimeService.resolveBinding(frameAssetId, atlasTag);
         if (binding == null) return false;
@@ -137,6 +142,7 @@ public final class TiledEntityAnimationSystem extends IteratingSystem implements
         material.textureHandle = metadata.textureHandle();
         material.debugAtlasTag = atlasTag;
 
+        region.animationRevision = revision;
         animation.appliedFrameAssetId = frameAssetId;
         if (dirty != null) dirty.material(entityId);
         return true;

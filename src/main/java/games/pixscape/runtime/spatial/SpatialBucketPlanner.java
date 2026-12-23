@@ -655,6 +655,15 @@ public final class SpatialBucketPlanner {
         if (bucket < 0 || bucket >= bucketCount) throw new IndexOutOfBoundsException("Invalid bucket " + bucket);
     }
 
+    void reserve(int actors, int draws, int anchors) {
+        ensureActorCapacity(actors);
+        ensureActorOrderCapacity(actors);
+        ensureSortedCapacity(actors);
+        sorter.ensureMergeCapacity(sortedActorIndex.length);
+        ensureBucketCapacity(draws + 1);
+        ensureAnchorScratchCapacity(anchors);
+    }
+
     private void ensureActorCapacity(int required) {
         if (required <= actorBucket.length) return;
         int n = capacity(actorBucket.length, required);

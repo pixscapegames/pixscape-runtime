@@ -6,6 +6,7 @@ import com.badlogic.gdx.graphics.OrthographicCamera;
 import com.badlogic.gdx.graphics.glutils.ShaderProgram;
 import com.badlogic.gdx.utils.ObjectIntMap;
 import com.badlogic.gdx.utils.ObjectMap;
+import games.pixscape.runtime.render.WorldRenderView;
 import games.pixscape.runtime.component.ShaderParamsComponent;
 import games.pixscape.runtime.profiling.ProfiledSystem;
 import games.pixscape.runtime.profiling.SystemProfilePhases;
@@ -17,7 +18,9 @@ import games.pixscape.runtime.render.batch.MultiTextureMeshBatch;
 import games.pixscape.runtime.render.batch.TextureArrayMeshBatch;
 import games.pixscape.runtime.render.batch.performance.RenderStats;
 import games.pixscape.runtime.render.batch.performance.RenderStatsSink;
+import games.pixscape.runtime.render.lighting.LightingSurface;
 import games.pixscape.runtime.service.ShaderRegistry;
+import games.pixscape.runtime.service.AtlasRuntimeService.TextureArrayBundle;
 
 public final class RenderSubmitSystem extends BaseSystem implements ProfiledSystem, AmbientContributionRenderer.MaterialReplay {
     private static final int MAX_REPEAT_DRAWS_PER_SLOT = 1024;
@@ -108,8 +111,16 @@ public final class RenderSubmitSystem extends BaseSystem implements ProfiledSyst
         }
     }
 
+    private WorldRenderView repeatView = new WorldRenderView();
+    private boolean sharedView;
+
     @Override
     protected void initialize() {
+        CullingSystem culling = world.getSystem(CullingSystem.class);
+        if (culling != null) {
+            repeatView = culling.frameView();
+            sharedView = true;
+        }
     }
 
     @Override
@@ -162,8 +173,11 @@ public final class RenderSubmitSystem extends BaseSystem implements ProfiledSyst
 
     private void replaceLightingResources(boolean selectForward) {
         WorldLightComposition nextComposition = selectForward ? null : new WorldLightComposition();
-        AmbientContributionRenderer nextAmbient = selectForward ? null : new AmbientContributionRenderer();
-        games.pixscape.runtime.render.lighting.LightingRenderer nextLighting = new games.pixscape.runtime.render.lighting.LightingRenderer();
+        games.pixscape.runtime.render.lighting.LightingRenderer nextLighting = metricsBatch instanceof MultiTextureMeshBatch
+                ? new games.pixscape.runtime.render.lighting.LightingRenderer()
+                : new games.pixscape.runtime.render.lighting.LightingRenderer(
+                        () -> metricsBatch instanceof TextureArrayMeshBatch ? ((TextureArrayMeshBatch) metricsBatch).getBundle() : null, false);
+        AmbientContributionRenderer nextAmbient = selectForward ? null : new AmbientContributionRenderer(nextLighting);
         games.pixscape.runtime.render.lighting.ForwardLightingRenderer nextForward = selectForward ? new games.pixscape.runtime.render.lighting.ForwardLightingRenderer() : null;
         direct.begin();
         try {
@@ -249,7 +263,33 @@ public final class RenderSubmitSystem extends BaseSystem implements ProfiledSyst
         disposeLightingResources();
     }
 
+    private void checkNativeQueue() {
+        TextureArrayBundle bundle = metricsBatch instanceof TextureArrayMeshBatch
+                ? ((TextureArrayMeshBatch) metricsBatch).getBundle() : null;
+        if (bundle == null || !bundle.nativePages()) {
+            frameQueue.requirePublication(null);
+            return;
+        }
+        frameQueue.requirePublication(bundle.publicationToken());
+        // Move color admission ahead of the first draw, including all multipass replays.
+        for (int i = 0; i < frameQueue.size; i++) {
+            int handle = frameQueue.textureHandle[i];
+            if (handle != 0) {
+                bundle.requireColor(handle);
+            }
+            if (frameQueue.lightingEnabled && useNormalMaps && !forwardEffective) {
+                LightingSurface surface = frameQueue.sourceDomain[i] == FrameRenderQueue.SOURCE_TILED
+                        ? frameQueue.lighting.tiles.get(frameQueue.sourceSlot[i])
+                        : frameQueue.lighting.entities.get(frameQueue.sourceEntity[i]);
+                if (surface != null && surface.normalMap != null) {
+                    bundle.normalLayer(surface.normalMap.textureHandle);
+                }
+            }
+        }
+    }
+
     void render() {
+        checkNativeQueue();
         if (!frameQueue.lightingEnabled) {
             stats.forwardLighting = false;
             direct.begin();
@@ -271,6 +311,7 @@ public final class RenderSubmitSystem extends BaseSystem implements ProfiledSyst
         }
         Throwable failure = null;
         try {
+            lighting.currentPublication();
             ambientContribution.beginFrame(frameQueue);
             composition.beginOriginal();
             if (frameQueue.lighting.timer != null) frameQueue.lighting.timer.begin(0);
@@ -304,17 +345,24 @@ public final class RenderSubmitSystem extends BaseSystem implements ProfiledSyst
 
     @Override
     public void replayAmbientMaterials(int first, int end) {
+        if (metricsBatch instanceof TextureArrayMeshBatch) {
+            TextureArrayBundle bundle = ((TextureArrayMeshBatch) metricsBatch).getBundle();
+            frameQueue.requirePublication(bundle == null || !bundle.nativePages() ? null : bundle.publicationToken());
+        }
         renderPass(LightCompositionPass.AMBIENT, first, end);
     }
 
     private void renderPass(int pass, int first, int end) {
 
         cam.update();
+        if (!sharedView) {
+            repeatView.capture(cam);
+        }
 
         TextureArrayMeshBatch activeTextureArrayBatch = null;
         if (metricsBatch instanceof TextureArrayMeshBatch) {
             TextureArrayMeshBatch taBatch = (TextureArrayMeshBatch) metricsBatch;
-            if (taBatch.getBundle() != null) {
+            if (taBatch.getBundle() != null && !taBatch.getBundle().nativePages()) {
                 activeTextureArrayBatch = taBatch;
             }
         }
@@ -341,15 +389,19 @@ public final class RenderSubmitSystem extends BaseSystem implements ProfiledSyst
             final int texHandle = frameQueue.textureHandle[i];
             if (texHandle == 0) continue;
 
-            if (activeTextureArrayBatch != null && !activeTextureArrayBatch.hasTextureHandle(texHandle)) {
-                continue;
-            }
-
             int layerIdx = frameQueue.layerIndex[i];
 
             if (hasLayerMeta) {
                 if (layerIdx < 0 || layerIdx >= layerState.enabled.length) continue;
                 if (layerIdx > layerState.maxLayerIndex() || !layerState.enabled[layerIdx]) continue;
+            }
+
+            if (activeTextureArrayBatch != null && !activeTextureArrayBatch.hasTextureHandle(texHandle)) {
+                if (pass == LightCompositionPass.ORIGINAL || pass == LightCompositionPass.AMBIENT) {
+                    throw new games.pixscape.runtime.render.lighting.LightingAdmissionException(
+                            "Missing native lighting texture handle " + texHandle);
+                }
+                continue;
             }
 
             // Identity draws need no batch-state transition, but retain their ordered E admission.
@@ -431,12 +483,7 @@ public final class RenderSubmitSystem extends BaseSystem implements ProfiledSyst
             }
 
             // Color change
-            float packedColor = AmbientContributionRenderer.originalColor(frameQueue, i, pass);
-
-            if (packedColor != curPackedColor) {
-                metricsBatch.setPackedColor(packedColor);
-                curPackedColor = packedColor;
-            }
+            curPackedColor = AmbientContributionRenderer.applyColors(metricsBatch, frameQueue, i, pass, curPackedColor);
 
             ShaderParamsComponent params = frameQueue.shaderParameters[i];
             int entityId = frameQueue.sourceEntity[i];
@@ -456,16 +503,20 @@ public final class RenderSubmitSystem extends BaseSystem implements ProfiledSyst
     }
 
     private void drawNormalEntry(int index, int texHandle) {
+        drawNormalEntry(index, texHandle, 0f, 0f);
+    }
+
+    private void drawNormalEntry(int index, int texHandle, float dx, float dy) {
         metricsBatch.draw(
                 texHandle,
-                frameQueue.x1[index], frameQueue.drawY(index, 0),
-                frameQueue.x2[index], frameQueue.drawY(index, 1),
-                frameQueue.x3[index], frameQueue.drawY(index, 2),
-                frameQueue.x4[index], frameQueue.drawY(index, 3),
+                frameQueue.x1[index] + dx, frameQueue.drawY(index, 0) + dy,
+                frameQueue.x2[index] + dx, frameQueue.drawY(index, 1) + dy,
+                frameQueue.x3[index] + dx, frameQueue.drawY(index, 2) + dy,
+                frameQueue.x4[index] + dx, frameQueue.drawY(index, 3) + dy,
                 frameQueue.u1[index], frameQueue.atlasTopV(index),
                 frameQueue.u2[index], frameQueue.atlasBottomV(index),
-                frameQueue.drawV(index, 0), frameQueue.drawV(index, 1),
-                frameQueue.drawV(index, 2), frameQueue.drawV(index, 3),
+                frameQueue.drawU(index, 0), frameQueue.drawV(index, 0), frameQueue.drawU(index, 1), frameQueue.drawV(index, 1),
+                frameQueue.drawU(index, 2), frameQueue.drawV(index, 2), frameQueue.drawU(index, 3), frameQueue.drawV(index, 3),
                 stats
         );
 
@@ -503,12 +554,14 @@ public final class RenderSubmitSystem extends BaseSystem implements ProfiledSyst
             return;
         }
 
-        float viewportW = cam.viewportWidth * cam.zoom;
-        float viewportH = cam.viewportHeight * cam.zoom;
-        float viewportMinX = cam.position.x - viewportW * 0.5f;
-        float viewportMaxX = cam.position.x + viewportW * 0.5f;
-        float viewportMinY = cam.position.y - viewportH * 0.5f;
-        float viewportMaxY = cam.position.y + viewportH * 0.5f;
+        if (!repeatView.bounded) {
+            drawNormalEntry(index, texHandle);
+            return;
+        }
+        float viewportMinX = repeatView.minX;
+        float viewportMaxX = repeatView.maxX;
+        float viewportMinY = repeatView.minY;
+        float viewportMaxY = repeatView.maxY;
 
         boolean hasVisibleCopies = RenderRepeatRangeCalculator.calculateVisibleRange(
                 viewportMinX,
@@ -533,6 +586,10 @@ public final class RenderSubmitSystem extends BaseSystem implements ProfiledSyst
 
             for (int ix = repeatRange[0]; ix <= repeatRange[1]; ix++) {
                 float dx = ix * stepX;
+                if (frameQueue.hasVfxUvs(index)) {
+                    drawNormalEntry(index, texHandle, dx, dy);
+                    continue;
+                }
 
                 metricsBatch.draw(
                         texHandle,

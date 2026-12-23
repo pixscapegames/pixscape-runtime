@@ -25,6 +25,52 @@ import org.junit.Test;
 import java.nio.ByteBuffer;
 
 public class WorldLightCompositionGlSmokeTest {
+    private static void assertWorldRasterState(int alphaEquation) {
+        java.nio.IntBuffer value = BufferUtils.newIntBuffer(1);
+        Assert.assertTrue(Gdx.gl.glIsEnabled(GL20.GL_DEPTH_TEST));
+        Assert.assertTrue(Gdx.gl.glIsEnabled(GL20.GL_CULL_FACE));
+        Gdx.gl.glGetIntegerv(GL20.GL_DEPTH_WRITEMASK, value);
+        Assert.assertEquals(0, value.get(0));
+        value.clear();
+        Gdx.gl.glGetIntegerv(GL20.GL_BLEND_EQUATION_RGB, value);
+        Assert.assertEquals(GL20.GL_FUNC_REVERSE_SUBTRACT, value.get(0));
+        value.clear();
+        Gdx.gl.glGetIntegerv(GL20.GL_BLEND_EQUATION_ALPHA, value);
+        Assert.assertEquals(alphaEquation, value.get(0));
+    }
+
+    @Test
+    public void shadowPreparationAllocatesNothingAndRechecksRestoredContexts() {
+        games.pixscape.runtime.render.lighting.ShadowAllocationGlCheck.verify();
+    }
+
+    @Test
+    public void publicDrawingSharesTheSceneAndRecordsEachPhaseOnce() {
+        games.pixscape.runtime.engine.DrawingGlCheck.verify();
+    }
+
+    @Test
+    public void nativeReceiversAndAmbientWorkWithoutRegisteredColorPages() throws Exception {
+        org.junit.rules.TemporaryFolder root = new org.junit.rules.TemporaryFolder();
+        root.create();
+        try {
+            java.io.File out = new java.io.File(root.getRoot(), "gl");
+            ReceiverArrayGlCheck.main(new String[]{out.getAbsolutePath()});
+            for (String[] pair : new String[][]{{"order", "inverse"}, {"ambient", "wrong"}}) {
+                byte[] original = java.nio.file.Files.readAllBytes(out.toPath().resolve(pair[0] + "-17.png"));
+                byte[] changed = java.nio.file.Files.readAllBytes(out.toPath().resolve(pair[1] + "-17.png"));
+                Assert.assertFalse(java.util.Arrays.equals(original, changed));
+            }
+        } finally {
+            root.delete();
+        }
+    }
+
+    @Test
+    public void nativeShadowsReplayWithoutRegisteredColorPages() {
+        ShadowArrayGlCheck.verify();
+    }
+
     @Test
     public void suppliedMaterialsKeepImageRegionsAndEffects() {
         games.pixscape.runtime.render.SuppliedMaterialGlCheck.verify();
@@ -301,6 +347,11 @@ public class WorldLightCompositionGlSmokeTest {
                     cutoutPixmap.fill();
                     Texture cutoutTexture = new Texture(cutoutPixmap);
                     cutoutPixmap.dispose();
+                    // A previous draw may leave non-default state across successive submissions.
+                    Gdx.gl.glBlendEquationSeparate(GL20.GL_FUNC_REVERSE_SUBTRACT, GL20.GL_FUNC_SUBTRACT);
+                    Gdx.gl.glEnable(GL20.GL_DEPTH_TEST);
+                    Gdx.gl.glDepthMask(false);
+                    Gdx.gl.glEnable(GL20.GL_CULL_FACE);
                     for (int blend : new int[]{1, 2, 0, 7}) {
                         q.textureHandle[0] = blend == 7 ? TextureRegistry.handleOf(cutoutTexture) : handle;
                         q.blend[0] = blend;
@@ -310,6 +361,7 @@ public class WorldLightCompositionGlSmokeTest {
                         Gdx.gl.glReadPixels(32, 16, 1, 1, GL20.GL_RGBA, GL20.GL_UNSIGNED_BYTE, pixel);
                         Assert.assertEquals("Coverage/color rule for blend " + blend, blend == 1 ? 39 : 78, pixel.get(0) & 255, 3);
                         Assert.assertEquals("Alpha rule for blend " + blend, blend == 0 || blend == 7 ? 255 : 128, pixel.get(3) & 255, 3);
+                        assertWorldRasterState(GL20.GL_FUNC_SUBTRACT);
                     }
                     q.blend[0] = 1;
                     q.textureHandle[0] = handle;
@@ -357,6 +409,10 @@ public class WorldLightCompositionGlSmokeTest {
                     state.clear();
                     Gdx.gl.glGetIntegerv(GL20.GL_BLEND_EQUATION_RGB, state);
                     Assert.assertEquals(GL20.GL_FUNC_REVERSE_SUBTRACT, state.get(0));
+                    assertWorldRasterState(GL20.GL_FUNC_ADD);
+                    Gdx.gl.glDisable(GL20.GL_DEPTH_TEST);
+                    Gdx.gl.glDepthMask(true);
+                    Gdx.gl.glDisable(GL20.GL_CULL_FACE);
                     q.shader[0] = originalShader;
                     Gdx.gl.glDisable(GL20.GL_SCISSOR_TEST);
                     Gdx.gl.glViewport(0, 0, 64, 32);

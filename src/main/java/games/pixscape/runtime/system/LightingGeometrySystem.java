@@ -7,6 +7,7 @@ import com.badlogic.gdx.utils.IntMap;
 import com.badlogic.gdx.utils.IntSet;
 import games.pixscape.runtime.component.AssetRefComponent;
 import games.pixscape.runtime.component.DimensionsComponent;
+import games.pixscape.runtime.component.PixscapeIdentityComponent;
 import games.pixscape.runtime.component.SurfaceLightingComponent;
 import games.pixscape.runtime.component.VisibilityComponent;
 import games.pixscape.runtime.component.light.ConeLightComponent;
@@ -73,6 +74,14 @@ public final class LightingGeometrySystem extends BaseSystem {
         disposeAuthoringNormals();
         authoringNormals = normals;
         authoringNormalCleanup = cleanup;
+        refreshAuthoringNormalFilter();
+    }
+
+    /** Cold change to the independently owned Game Object authoring atlas. */
+    public void refreshAuthoringNormalFilter() {
+        if (authoringNormals != null && atlasService != null) {
+            authoringNormals.applyFilter(atlasService.sceneFilters());
+        }
     }
 
     private void disposeAuthoringNormals() {
@@ -116,6 +125,9 @@ public final class LightingGeometrySystem extends BaseSystem {
     private final IntMap<LightingFrame.Light> lights = new IntMap<LightingFrame.Light>();
     private final IntMap<LightingFrame.Caster> spriteCasters = new IntMap<LightingFrame.Caster>();
     private final IntMap<LightingFrame.Caster> staticCasters = new IntMap<LightingFrame.Caster>();
+    private final com.badlogic.gdx.utils.IntArray varyingTiles = new com.badlogic.gdx.utils.IntArray();
+    private final IntMap<LightingFrame.Caster> animatedCasters = new IntMap<>();
+    private WallShadowGroups shadowGroups;
     private final IntSet staticOwners = new IntSet();
     private final ShadowExclusionIdentities shadowExclusionIdentities = new ShadowExclusionIdentities();
     private final float[] corners = new float[8];
@@ -148,48 +160,36 @@ public final class LightingGeometrySystem extends BaseSystem {
     public void prepareRuntimeAvailability() {
         if (!queue.lightingEnabled) return;
         frame = queue.lighting;
+        // A previous dynamic caster may refer to a quad whose policy is about to change.
+        frame.casters.truncate(frame.staticCasterCount);
         for (int slot = 0; slot < dynamic.activeCount; slot++) {
             int e = dynamic.renderSlotToEntityId[slot];
-            if (e < 0 || dynamic.light[slot] != 0) continue;
+            if (e < 0) continue;
+            if (dynamic.light[slot] != 0) {
+                lightFor(e);
+                continue;
+            }
             SurfaceLightingComponent a = surfaces.getSafe(e, null);
             games.pixscape.runtime.component.spatial.SpatialRepresentationComponent h = heights.getSafe(e, null);
             if (h != null && h.rectangles != null) {
                 h.rectangles.validate();
             }
-            if ((a == null || a.description == null) && frame.entities.get(e) == null) {
-                LightingSurface s = new LightingSurface(new float[48]);
-                s.twoSided = true;
-                s.approximate = true;
-                s.forwardTopology = ForwardTopology.NATIVE;
-                frame.entities.put(e, s);
-            } else if (a != null && a.description != null && localDescriptions.get(e) != a.description) {
-                LightingSurface s = LocalSurfaceCompiler.compile(a.description, 0, 0, 0);
-                if (s.receiverVertices != null) {
-                    s.localReceiverVertices = s.receiverVertices;
-                    s.receiverVertices = LocalSurfaceDescription.copy(s.localReceiverVertices);
-                }
-                localDescriptions.put(e, a.description);
-                frame.entities.put(e, s);
-            }
-            shadowExclusionIdentities.idForActor(e);
-            LightingSurface prepared = frame.entities.get(e);
-            int owner = composition == null ? (footprints.has(e) ? e : -1) : composition.spatialOwner(e);
-            if (owner >= 0 && prepared != null && prepared.actorShadowRectangle == null) {
-                prepared.actorShadowRectangle = new ActorShadowRectangleCaster();
-            }
+            LightingSurface surface = prepareSurface(e, a, spatialOwner(e));
+            surface.normalMap = null;
+            if (surface.shadowCaster) spriteCaster(e);
         }
+        frame.lights.ensureCapacity(lights.size);
+        prepareStaticCasters();
     }
 
-    @Override
-    protected void processSystem() {
-        if (!queue.lightingEnabled) return;
-        frame = queue.lighting;
-        long started = System.nanoTime();
-        frame.lights.clear();
+    private void prepareStaticCasters() {
         frame.tiles = tiled.lightingSurfaces;
         if (staticRevision != tiled.lightingRevision) {
             frame.casters.clear();
             staticOwners.clear();
+            varyingTiles.clear();
+            animatedCasters.clear();
+            RenderTiledSyncSystem sync = world.getSystem(RenderTiledSyncSystem.class);
             // Registry survives map rebuilds; dynamic identities must never alias new supports.
             int serial = 0;
             for (IntMap.Entry<TiledLayerLightingGeometry> entry : tiled.lightingMaps) {
@@ -218,50 +218,20 @@ public final class LightingGeometrySystem extends BaseSystem {
             }
             for (IntMap.Entry<LightingSurface> entry : tiled.lightingSurfaces) {
                 LightingSurface surface = entry.value;
-                if (world.getEntityManager().isActive(surface.ownerEntity)) staticOwners.add(surface.ownerEntity);
-                if (!surface.shadowCaster || !world.getEntityManager().isActive(surface.ownerEntity) || !tiled.enabled[entry.key])
+                if (!world.getEntityManager().isActive(surface.ownerEntity)) {
                     continue;
-                if (surface.receiverBlockIds != null) {
-                    surface.receiverExclusionIds = new int[surface.receiverBlockIds.length];
-                    for (int i = 0; i < surface.receiverBlockIds.length; i++)
-                        surface.receiverExclusionIds[i] = shadowExclusionIdentities.idFor(surface.ownerEntity, surface.receiverBlockIds[i]);
                 }
-                int exclusionId = surface.roundedIdentity ? shadowExclusionIdentities.idForCorner(surface.ownerEntity, surface.roundedCellKey)
-                        : surface.pocSourceBlockId <= 0 ? ShadowExclusionIdentities.INVALID
-                        : shadowExclusionIdentities.idFor(surface.ownerEntity, surface.pocSourceBlockId);
-                surface.selfShadowExclusionId = exclusionId;
-                if (surface.casterSurface != null) surface.casterSurface.selfShadowExclusionId = exclusionId;
-                int contributions = surface.casterContributions == null ? 1 : surface.casterContributions.size;
-                for (int contribution = 0; contribution < contributions; contribution++) {
-                    LightingFrame.Caster c = staticCasters.get(serial);
-                    if (c == null) {
-                        c = new LightingFrame.Caster();
-                        staticCasters.put(serial, c);
-                    }
-                    serial++;
-                    LightingSurface caster = surface.casterContributions != null ? surface.casterContributions.get(contribution)
-                            : surface.casterSurface == null ? surface : surface.casterSurface;
-                    caster.selfShadowExclusionId = caster.roundedIdentity
-                            ? shadowExclusionIdentities.idForCorner(surface.ownerEntity, caster.roundedCellKey)
-                            : shadowExclusionIdentities.idFor(surface.ownerEntity, caster.pocSourceBlockId);
-                    if (c.surface != caster) {
-                        c.surface = caster;
-                        c.bounds();
-                    }
-                    int ref = entry.key;
-                    c.tiledRef = ref;
-                    c.texture = tiled.textureHandle[ref];
-                    c.u1 = tiled.u1[ref];
-                    c.v1 = tiled.v1[ref];
-                    c.u2 = tiled.u2[ref];
-                    c.v2 = tiled.v2[ref];
-                    c.surface.materialShader = tiled.shader[ref];
-                    c.surface.materialParameters = c.surface.ownerEntity < 0 ? null : materialParameters.getSafe(c.surface.ownerEntity, null);
-                    c.surface.materialColor = tiled.colorPacked[ref];
-                    frame.casters.add(c);
+                staticOwners.add(surface.ownerEntity);
+                if (!tiled.enabled[entry.key]) {
+                    continue;
+                }
+                if (sync != null && sync.hasVaryingCaster(entry.key)) {
+                    varyingTiles.add(entry.key);
+                } else if (surface.shadowCaster) {
+                    serial = appendTileCasters(entry.key, surface, staticCasters, serial);
                 }
             }
-            WallShadowGroups shadowGroups = new WallShadowGroups();
+            shadowGroups = new WallShadowGroups();
             for (IntMap.Entry<TiledLayerLightingGeometry> entry : tiled.lightingMaps)
                 if (world.getEntityManager().isActive(entry.key))
                     entry.value.registerShadowGroups(entry.key, shadowExclusionIdentities, shadowGroups);
@@ -271,12 +241,119 @@ public final class LightingGeometrySystem extends BaseSystem {
             frame.staticCasterCount = frame.casters.size;
             for (com.badlogic.gdx.utils.IntMap.Entries<LightingFrame.Caster> entries = staticCasters.entries(); entries.hasNext(); )
                 if (entries.next().key >= serial) entries.remove();
+            reserveVaryingCasters(sync);
             frame.staticCasterRevision = tiled.lightingRevision;
             frame.casterIndex.rebuild(frame, frame.staticCasterCount);
             staticRevision = tiled.lightingRevision;
         } else frame.casters.truncate(frame.staticCasterCount);
-        // Animated map images reuse geometry but publish the current texture frame.
-        for (int i = 0; i < frame.staticCasterCount; i++) {
+    }
+
+    // Exercise every distinct silhouette against the same suffix slot range. Only the
+    // maximum number of simultaneous contributions per cell needs to be retained.
+    private void reserveVaryingCasters(RenderTiledSyncSystem sync) {
+        int serial = 0;
+        for (int i = 0; i < varyingTiles.size; i++) {
+            int ref = varyingTiles.get(i);
+            LightingSurface[] variants = sync.casterVariants(ref);
+            if (variants == null) continue;
+            int end = serial;
+            for (LightingSurface variant : variants) {
+                if (variant == null || !variant.shadowCaster) continue;
+                end = Math.max(end, appendVaryingCaster(ref, variant, serial));
+                frame.casters.truncate(frame.staticCasterCount);
+            }
+            serial = end;
+        }
+        frame.casters.ensureCapacity(serial + spriteCasters.size);
+    }
+
+    private LightingFrame.Caster spriteCaster(int e) {
+        LightingFrame.Caster c = spriteCasters.get(e);
+        if (c == null) {
+            c = new LightingFrame.Caster();
+            spriteCasters.put(e, c);
+        }
+        return c;
+    }
+
+    private LightingFrame.Light lightFor(int e) {
+        LightingFrame.Light light = lights.get(e);
+        if (light == null) {
+            light = new LightingFrame.Light();
+            lights.put(e, light);
+        }
+        return light;
+    }
+
+    private int spatialOwner(int e) {
+        return composition == null ? (footprints.has(e) ? e : -1) : composition.spatialOwner(e);
+    }
+
+    /** Shared cold preparation and frame publication. Only a change of mesh requires new storage. */
+    private LightingSurface prepareSurface(int e, SurfaceLightingComponent authored, int owner) {
+        String rejection = authored == null ? null : authored.incompatibility(owner);
+        if (rejection != null) {
+            PixscapeIdentityComponent identity = world.getMapper(PixscapeIdentityComponent.class).getSafe(e, null);
+            throw new LightingAdmissionException("Lighting entity " + e
+                    + (identity == null ? "" : " (stableId " + identity.stableId + ")") + ": " + rejection);
+        }
+        LocalSurfaceDescription description = authored == null ? null : authored.description;
+        LightingSurface surface = frame.entities.get(e);
+        if (surface == null || description != localDescriptions.get(e)) {
+            if (description == null) {
+                surface = new LightingSurface(new float[48]);
+                localDescriptions.remove(e);
+            } else {
+                surface = LocalSurfaceCompiler.compile(description, 0, 0, 0);
+                if (surface.receiverVertices != null) {
+                    surface.localReceiverVertices = surface.receiverVertices;
+                    surface.receiverVertices = LocalSurfaceDescription.copy(surface.localReceiverVertices);
+                }
+                localDescriptions.put(e, description);
+            }
+            frame.entities.put(e, surface);
+        }
+        surface.actor = true;
+        surface.imageQuad = description == null;
+        surface.groundReceiver = authored != null && authored.surface == SurfaceLightingComponent.Surface.GROUND;
+        if (surface.imageQuad) {
+            surface.twoSided = !surface.groundReceiver;
+            surface.approximate = !surface.groundReceiver;
+            surface.forwardTopology = ForwardTopology.NATIVE;
+        }
+        surface.receiveLight = (authored == null || authored.receiveLight) && (description == null || description.receiveLight);
+        surface.shadowCaster = authored != null && authored.shadowCaster && (description == null || description.shadowCaster);
+        surface.selfShadowExclusionId = shadowExclusionIdentities.idForActor(e);
+        surface.shadowGroupId = surface.selfShadowExclusionId;
+        surface.shadowVertices = null;
+        surface.shadowVertexCount = 0;
+        if (owner < 0) {
+            surface.actorShadowRectangle = null;
+        } else if (surface.actorShadowRectangle == null) {
+            surface.actorShadowRectangle = new ActorShadowRectangleCaster();
+        }
+        return surface;
+    }
+
+    @Override
+    protected void processSystem() {
+        if (!queue.lightingEnabled) return;
+        frame = queue.lighting;
+        long started = System.nanoTime();
+        frame.lights.clear();
+        prepareStaticCasters();
+        // A frame-dependent silhouette uses the dynamic suffix and exact current bounds.
+        // Never rebuild the static wall graph or index on animation transitions.
+        int nextCaster = 0;
+        for (int i = 0; i < varyingTiles.size; i++) {
+            int ref = varyingTiles.get(i);
+            LightingSurface surface = tiled.lightingSurfaces.get(ref);
+            if (surface.shadowCaster) {
+                nextCaster = appendVaryingCaster(ref, surface, nextCaster);
+            }
+        }
+        // Both static and animated silhouettes sample the current image.
+        for (int i = 0; i < frame.casters.size; i++) {
             LightingFrame.Caster c = frame.casters.get(i);
             int ref = c.tiledRef;
             if (ref < 0) continue;
@@ -297,28 +374,12 @@ public final class LightingGeometrySystem extends BaseSystem {
                 continue;
             }
             SurfaceLightingComponent authored = surfaces.getSafe(e, null);
-            LightingSurface surface = frame.entities.get(e);
-            LocalSurfaceDescription description = authored == null ? null : authored.description;
-            if (description != localDescriptions.get(e)) {
-                surface = description == null ? null : LocalSurfaceCompiler.compile(description, 0, 0, 0);
-                if (surface != null && surface.receiverVertices != null) {
-                    surface.localReceiverVertices = surface.receiverVertices;
-                    surface.receiverVertices = LocalSurfaceDescription.copy(surface.localReceiverVertices);
-                }
-                localDescriptions.put(e, description);
-                if (surface != null) frame.entities.put(e, surface);
-            }
-            if (surface == null) {
-                surface = new LightingSurface(new float[48]);
-                surface.twoSided = true;
-                surface.approximate = true;
-                frame.entities.put(e, surface);
-            }
+            int owner = spatialOwner(e);
+            LightingSurface surface = prepareSurface(e, authored, owner);
+            surface.rotated = dynamic.rotated[slot] != 0;
             surface.materialShader = dynamic.shader[slot];
             surface.materialParameters = materialParameters.getSafe(e, null);
             surface.materialColor = dynamic.colorPacked[slot];
-            surface.receiveLight = (authored == null || authored.receiveLight) && (description == null || description.receiveLight);
-            surface.shadowCaster = authored != null && authored.shadowCaster && (description == null || description.shadowCaster);
             surface.alphaThreshold = dynamic.blend[slot] == 0 ? 0 : dynamic.blend[slot] == 7 ? .5f : authored == null ? .5f : authored.alphaThreshold;
             corners[0] = dynamic.x1[slot];
             corners[1] = dynamic.y1[slot];
@@ -328,26 +389,33 @@ public final class LightingGeometrySystem extends BaseSystem {
             corners[5] = dynamic.y3[slot];
             corners[6] = dynamic.x4[slot];
             corners[7] = dynamic.y4[slot];
-            surface.actor = true;
-            surface.selfShadowExclusionId = shadowExclusionIdentities.idForActor(e);
-            surface.shadowGroupId = surface.selfShadowExclusionId;
-            surface.imageQuad = description == null;
-            if (description == null) surface.forwardTopology = ForwardTopology.NATIVE;
-            if (description == null) sheet(surface, corners, authored);
-            else local(surface, corners, authored, dimensions.getSafe(e, null));
+            if (surface.groundReceiver) {
+                SpriteSurfaceSupport.ground(surface.vertices, corners, authored.altitude);
+            } else if (surface.imageQuad) {
+                if (owner < 0) {
+                    sheet(surface.vertices, corners, authored, dynamic.referenceQuad[slot]);
+                } else if (authored != null && Math.abs(authored.directionX - authored.directionY) < .000001f) {
+                    // Spatial actors use the foot anchor below, but an invalid authored sheet still fails first.
+                    throw new IllegalArgumentException("Sheet direction projects to zero width");
+                }
+            } else {
+                local(surface, corners, authored, dimensions.getSafe(e, null));
+            }
             AssetRefComponent ref = assetRefs.getSafe(e, null);
-            publishActorShadowRectangle(e, surface, ref);
+            if (owner >= 0) {
+                publishActorShadowRectangle(e, owner, surface, ref);
+            }
             games.pixscape.runtime.component.TiledAnimationComponent animation = animations.getSafe(e, null);
             int visualId = animation != null && animation.appliedFrameAssetId > 0 ? animation.appliedFrameAssetId : ref == null ? 0 : ref.assetId;
             surface.normalMap = atlasService == null || ref == null || visualId <= 0 ? null : atlasService.resolveNormal(visualId, ref.atlasTag);
-            if (surface.normalMap == null && authoringNormals != null)
+            if (surface.normalMap == null && authoringNormals != null) {
                 surface.normalMap = authoringNormals.resolve(visualId);
+            }
+            if (surface.normalMap != null && actorAnimations.has(e)) {
+                surface.normalMap = surface.normalMap.forFrame(actorAnimations.get(e).frame);
+            }
             if (surface.shadowCaster) {
-                LightingFrame.Caster c = spriteCasters.get(e);
-                if (c == null) {
-                    c = new LightingFrame.Caster();
-                    spriteCasters.put(e, c);
-                }
+                LightingFrame.Caster c = spriteCaster(e);
                 c.surface = surface;
                 c.texture = dynamic.textureHandle[slot];
                 c.u1 = dynamic.u1[slot];
@@ -362,6 +430,55 @@ public final class LightingGeometrySystem extends BaseSystem {
         frame.preparationCpuNs = System.nanoTime() - started;
     }
 
+    private int appendVaryingCaster(int ref, LightingSurface surface, int serial) {
+        int first = frame.casters.size;
+        int next = appendTileCasters(ref, surface, animatedCasters, serial);
+        shadowGroups.apply(surface);
+        for (int j = first; j < frame.casters.size; j++) {
+            shadowGroups.apply(frame.casters.get(j).surface);
+        }
+        return next;
+    }
+
+    private int appendTileCasters(int ref, LightingSurface surface, IntMap<LightingFrame.Caster> storage, int serial) {
+        int owner = surface.ownerEntity;
+        if (surface.receiverBlockIds != null) {
+            if (surface.receiverExclusionIds == null || surface.receiverExclusionIds.length != surface.receiverBlockIds.length) {
+                surface.receiverExclusionIds = new int[surface.receiverBlockIds.length];
+            }
+            for (int i = 0; i < surface.receiverBlockIds.length; i++) {
+                surface.receiverExclusionIds[i] = shadowExclusionIdentities.idFor(owner, surface.receiverBlockIds[i]);
+            }
+        }
+        surface.selfShadowExclusionId = surface.roundedIdentity
+                ? shadowExclusionIdentities.idForCorner(owner, surface.roundedCellKey)
+                : shadowExclusionIdentities.idFor(owner, surface.pocSourceBlockId);
+        if (surface.casterSurface != null) {
+            surface.casterSurface.selfShadowExclusionId = surface.selfShadowExclusionId;
+        }
+        int contributions = surface.casterContributions == null ? 1 : surface.casterContributions.size;
+        for (int i = 0; i < contributions; i++) {
+            LightingFrame.Caster c = storage.get(serial);
+            if (c == null) {
+                c = new LightingFrame.Caster();
+                storage.put(serial, c);
+            }
+            serial++;
+            LightingSurface caster = surface.casterContributions != null ? surface.casterContributions.get(i)
+                    : surface.casterSurface == null ? surface : surface.casterSurface;
+            caster.selfShadowExclusionId = caster.roundedIdentity
+                    ? shadowExclusionIdentities.idForCorner(owner, caster.roundedCellKey)
+                    : shadowExclusionIdentities.idFor(owner, caster.pocSourceBlockId);
+            if (c.surface != caster) {
+                c.surface = caster;
+                c.bounds();
+            }
+            c.tiledRef = ref;
+            frame.casters.add(c);
+        }
+        return serial;
+    }
+
     /**
      * RenderTiledSyncSystem removes maps; this clears refs still published by a known static owner.
      */
@@ -374,20 +491,15 @@ public final class LightingGeometrySystem extends BaseSystem {
         }
     }
 
-    private void publishActorShadowRectangle(int e, LightingSurface surface, AssetRefComponent ref) {
-        surface.shadowVertices = null;
-        surface.shadowVertexCount = 0;
-        int owner = composition == null ? (footprints.has(e) ? e : -1) : composition.spatialOwner(e);
-        if (owner < 0) {
-            return;
-        }
+    private void publishActorShadowRectangle(int e, int owner, LightingSurface surface, AssetRefComponent ref) {
         games.pixscape.runtime.component.spatial.SpatialRepresentationComponent h = heights.getSafe(e, null);
         games.pixscape.runtime.component.AnimationComponent animation = actorAnimations.getSafe(e, null);
         games.pixscape.runtime.spatial.ActorSpatialRectangleData rectangle = h == null || h.rectangles == null
-                ? null : h.rectangles.get(ref == null ? 0 : ref.assetId,
+                ? null : h.rectangles.resolve(ref == null ? 0 : ref.assetId,
                         animation == null ? null : animation.currentClip);
         if (rectangle == null) {
-            throw new LightingAdmissionException("Spatial visual entity " + e + " has no authored representation for its active image/clip.");
+            throw new LightingAdmissionException("Spatial visual entity " + e + " has no authored representation for asset "
+                    + (ref == null ? 0 : ref.assetId) + ", clip " + (animation == null ? null : animation.currentClip));
         }
         games.pixscape.runtime.component.spatial.SpatialFootprintComponent foot = footprints.getSafe(owner, null);
         games.pixscape.runtime.component.TransformComponent transform = transforms.getSafe(owner, null);
@@ -398,8 +510,18 @@ public final class LightingGeometrySystem extends BaseSystem {
         }
         int slot = dynamic.renderSlotForEntity(e);
         games.pixscape.runtime.spatial.ActorSpatialGeometry geometry = dynamic.prepareActorSpatialGeometry(slot, rectangle);
-        if (surface.actorShadowRectangle == null) {
-            surface.actorShadowRectangle = new ActorShadowRectangleCaster();
+        if (animation != null && dynamic.referenceQuad[slot] != null) {
+            // Clip the authored zone against the visible pixels without changing sorting or pivot.
+            games.pixscape.runtime.animation.AnimationGeometry visual = animation.visual;
+            boolean fx = surface.rotated ? dynamic.v1[slot] > dynamic.v2[slot] : dynamic.u1[slot] > dynamic.u2[slot];
+            boolean fy = surface.rotated ? dynamic.u1[slot] > dynamic.u2[slot] : dynamic.v1[slot] > dynamic.v2[slot];
+            visibleZone.x = ((fx ? 1f - rectangle.x - rectangle.width : rectangle.x) - visual.displayLeft) / visual.width;
+            visibleZone.y = ((fy ? 1f - rectangle.y - rectangle.height : rectangle.y) - visual.displayBottom) / visual.height;
+            visibleZone.width = rectangle.width / visual.width;
+            visibleZone.height = rectangle.height / visual.height;
+            geometry = surface.actorShadowRectangle.clippedGeometry();
+            geometry.update(visibleZone, corners[0], corners[1], corners[2], corners[3],
+                    corners[4], corners[5], corners[6], corners[7], false, false);
         }
         surface.actorShadowRectangle.update(geometry,
                 games.pixscape.runtime.service.SpatialActorPose.originX(owner, transform, poses),
@@ -425,11 +547,7 @@ public final class LightingGeometrySystem extends BaseSystem {
         if (!ActiveLights.isActive(true, p != null, p != null && p.enabled, c != null, c != null && c.enabled)) return;
         if (games.pixscape.runtime.service.ShaderRegistry.getOrigin(dynamic.shader[slot]) != games.pixscape.runtime.render.ShaderOrigin.CORE)
             throw new IllegalArgumentException("2.5D lighting requires a standard point/cone source; custom light shader at entity " + e);
-        LightingFrame.Light l = lights.get(e);
-        if (l == null) {
-            l = new LightingFrame.Light();
-            lights.put(e, l);
-        }
+        LightingFrame.Light l = lightFor(e);
         float sx = (dynamic.x1[slot] + dynamic.x3[slot]) * .5f, sy = (dynamic.y1[slot] + dynamic.y3[slot]) * .5f;
         l.x = LightingCoordinates.worldX(sx, sy, 0);
         l.y = LightingCoordinates.worldY(sx, sy, 0);
@@ -488,11 +606,19 @@ public final class LightingGeometrySystem extends BaseSystem {
             throw new IllegalArgumentException("Light parameters must be finite");
     }
 
-    private static void sheet(LightingSurface s, float[] q, SurfaceLightingComponent a) {
-        sheet(s.vertices, q, a);
-    }
+    private final games.pixscape.runtime.spatial.ActorSpatialRectangleData visibleZone =
+            new games.pixscape.runtime.spatial.ActorSpatialRectangleData();
 
-    private static void sheet(float[] vertices, float[] q, SurfaceLightingComponent a) {
+    private static void sheet(float[] vertices, float[] q, SurfaceLightingComponent a, float[] reference) {
+        if (reference != null) {
+            float u = a == null ? .5f : a.anchorU;
+            float v = a == null ? 0f : a.anchorV;
+            SpriteSurfaceSupport.sheetAtAnchor(vertices, q,
+                    reference[0] + u * (reference[2] - reference[0]) + v * (reference[6] - reference[0]),
+                    reference[1] + u * (reference[3] - reference[1]) + v * (reference[7] - reference[1]),
+                    a == null ? 0 : a.altitude, a == null ? 1 : a.directionX, a == null ? -1 : a.directionY);
+            return;
+        }
         SpriteSurfaceSupport.sheet(vertices, q, a == null ? .5f : a.anchorU, a == null ? 0 : a.anchorV, a == null ? 0 : a.altitude,
                 a == null ? 1 : a.directionX, a == null ? -1 : a.directionY);
     }

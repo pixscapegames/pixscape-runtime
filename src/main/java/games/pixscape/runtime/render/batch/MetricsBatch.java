@@ -50,6 +50,11 @@ public interface MetricsBatch extends AutoCloseable {
         throw new UnsupportedOperationException("Packed color not supported by this batch");
     }
 
+    /** Internal vertex order matches the four positions and UV pairs. */
+    default void setPackedColors(float c1, float c2, float c3, float c4) {
+        throw new UnsupportedOperationException("Vertex colors not supported by this batch");
+    }
+
     void draw(int textureHandle,
               float x1, float y1, float x2, float y2, float x3, float y3, float x4, float y4,
               float u, float v, float u2, float v2,
@@ -58,10 +63,12 @@ public interface MetricsBatch extends AutoCloseable {
     default void draw(int textureHandle,
                       float x1, float y1, float x2, float y2, float x3, float y3, float x4, float y4,
                       float u, float v, float u2, float v2,
-                      float blV, float tlV, float trV, float brV,
+                      float blU, float blV, float tlU, float tlV, float trU, float trV, float brU, float brV,
                       RenderStats stats) {
-        if (blV != v2 || tlV != v || trV != v || brV != v2)
+        if (blU != u || tlU != u || trU != u2 || brU != u2
+                || blV != v2 || tlV != v || trV != v || brV != v2) {
             throw new UnsupportedOperationException("This batch does not support independent vertex UVs");
+        }
         draw(textureHandle, x1, y1, x2, y2, x3, y3, x4, y4, u, v, u2, v2, stats);
     }
 

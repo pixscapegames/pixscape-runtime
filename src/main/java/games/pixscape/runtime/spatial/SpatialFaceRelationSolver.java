@@ -104,8 +104,8 @@ public final class SpatialFaceRelationSolver {
                         visualCandidateCount, selector.candidateCount);
             }
             visualCandidateCount += selector.candidateCount;
-            float x = actors.actorCircleX[actor] + ecs.offsetX[actors.actorSlot[actor]] - mapOffsetX;
-            float y = actors.actorCircleY[actor] + ecs.offsetY[actors.actorSlot[actor]] - mapOffsetY;
+            float x = actors.actorCircleX[actor] + actors.offsetX(actor, ecs) - mapOffsetX;
+            float y = actors.actorCircleY[actor] + actors.offsetY(actor, ecs) - mapOffsetY;
             actorProjectedX[actor] = x;
             actorProjectedY[actor] = y;
             float radius = actors.circleRadius(actor);
@@ -124,8 +124,8 @@ public final class SpatialFaceRelationSolver {
                     // Closed intervals include endpoint tangencies on both adjacent branches deterministically.
                     if (faces.roofSupport[face]) {
                         int bounds = actor * 4;
-                        float dx = ecs.offsetX[actors.actorSlot[actor]] - mapOffsetX;
-                        float dy = ecs.offsetY[actors.actorSlot[actor]] - mapOffsetY;
+                        float dx = actors.offsetX(actor, ecs) - mapOffsetX;
+                        float dy = actors.offsetY(actor, ecs) - mapOffsetY;
                         // The visible roof patch, not its edge-on side, intersects the existing
                         // authored influence envelope. Never grow that envelope to reach a wall.
                         if (actors.influenceBounds[bounds + 2] + dx <= faces.screenMinX[face]

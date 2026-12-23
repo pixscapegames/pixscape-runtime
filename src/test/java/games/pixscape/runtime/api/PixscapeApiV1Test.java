@@ -4,18 +4,17 @@ import com.artemis.Aspect;
 import com.artemis.BaseSystem;
 import com.artemis.World;
 import com.artemis.WorldConfigurationBuilder;
-import com.badlogic.gdx.Gdx;
-import com.badlogic.gdx.Graphics;
-import com.badlogic.gdx.graphics.GL20;
 import com.badlogic.gdx.graphics.OrthographicCamera;
 import com.badlogic.gdx.graphics.g2d.TextureAtlas;
 import com.badlogic.gdx.math.Vector2;
-import com.badlogic.gdx.utils.GdxNativesLoader;
 import com.badlogic.gdx.utils.ObjectIntMap;
-import com.badlogic.gdx.utils.ObjectMap;
+import static games.pixscape.runtime.system.ParticlePoolFixture.prepareParticlePool;
 import games.pixscape.runtime.animation.AnimationClipDef;
 import games.pixscape.runtime.animation.AnimationClipDefData;
+import games.pixscape.runtime.animation.AnimationDef;
 import games.pixscape.runtime.animation.AnimationDefData;
+import games.pixscape.runtime.animation.AnimationGeometry;
+import games.pixscape.runtime.HeadlessGl;
 import games.pixscape.runtime.component.*;
 import games.pixscape.runtime.component.light.ConeLightComponent;
 import games.pixscape.runtime.component.light.PointLightComponent;
@@ -23,9 +22,6 @@ import games.pixscape.runtime.component.spatial.SpatialRepresentationComponent;
 import games.pixscape.runtime.component.spatial.SpatialFootprintComponent;
 import games.pixscape.runtime.engine.PixscapeEngine;
 import games.pixscape.runtime.loading.SceneMetaRuntime;
-import games.pixscape.runtime.particle.ParticleEffect;
-import games.pixscape.runtime.particle.ParticleEffectPool;
-import games.pixscape.runtime.particle.ParticleRuntimeAvailability;
 import games.pixscape.runtime.render.*;
 import games.pixscape.runtime.service.AtlasAssetBinding;
 import games.pixscape.runtime.service.AtlasBindingTestFactory;
@@ -40,36 +36,10 @@ import org.junit.*;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
-import java.lang.reflect.Proxy;
 
 public class PixscapeApiV1Test {
-    private GL20 previousGl;
-    private Graphics previousGraphics;
-
-    @BeforeClass
-    public static void loadGdxNatives() {
-        GdxNativesLoader.load();
-    }
-
-    @Before
-    public void installGlProxy() {
-        previousGl = Gdx.gl;
-        previousGraphics = Gdx.graphics;
-        Gdx.gl = (GL20) Proxy.newProxyInstance(
-                GL20.class.getClassLoader(),
-                new Class[]{GL20.class},
-                (proxy, method, args) -> defaultValue(method.getReturnType()));
-        Gdx.graphics = (Graphics) Proxy.newProxyInstance(
-                Graphics.class.getClassLoader(),
-                new Class[]{Graphics.class},
-                (proxy, method, args) -> defaultValue(method.getReturnType()));
-    }
-
-    @After
-    public void restoreGlProxy() {
-        Gdx.gl = previousGl;
-        Gdx.graphics = previousGraphics;
-    }
+    @Rule
+    public final HeadlessGl gl = new HeadlessGl();
 
     @Test
     public void engineApiReturnsFacadeAndDirectMethodsStillWork() throws Exception {
@@ -1240,7 +1210,7 @@ public class PixscapeApiV1Test {
 
         Assert.assertEquals(42, region.assetId());
         Assert.assertNotNull(region);
-        Assert.assertNotNull(region.region());
+        Assert.assertTrue(region.isCurrent());
         Assert.assertEquals(16f, region.width(), 0.0001f);
         Assert.assertEquals(24f, region.height(), 0.0001f);
         Assert.assertTrue(engine.api().assets().contains(42));
@@ -1270,20 +1240,20 @@ public class PixscapeApiV1Test {
     }
 
     @Test
-    public void publicAssetRegionMutationCannotCorruptIndexedOrSpawnedUvs() throws Exception {
+    public void publicAssetMetadataIsStableAcrossLookupsAndSpawn() throws Exception {
         PixscapeEngine engine = setupEngineWithWorld();
         FakeAtlasRuntimeService atlas = new FakeAtlasRuntimeService(42);
         setField(engine, "atlasRuntimeService", atlas);
 
         AssetRegionRef first = engine.api().assets().region(42);
-        Assert.assertFalse(first.region() instanceof TextureAtlas.AtlasRegion);
-        first.region().setRegion(0.25f, 0.25f, 0.75f, 0.75f);
+        Assert.assertSame(atlas.binding.reference(0), first);
+        Assert.assertTrue(first.isCurrent());
 
         Assert.assertEquals(0f, atlas.binding.firstRegion().getU(), 0f);
         Assert.assertEquals(1f, atlas.binding.firstRegion().getU2(), 0f);
         AssetRegionRef second = engine.api().assets().region(42);
-        Assert.assertEquals(0f, second.region().getU(), 0f);
-        Assert.assertEquals(1f, second.region().getU2(), 0f);
+        Assert.assertEquals(0f, second.u1(), 0f);
+        Assert.assertEquals(1f, second.u2(), 0f);
 
         SpriteRef sprite = engine.api().sprites().spawn(42, 0f, 0f);
         TextureRegionComponent rendered = engine.getWorld()
@@ -1329,6 +1299,136 @@ public class PixscapeApiV1Test {
         Assert.assertEquals(42, ref.sprite().assetId());
         Assert.assertTrue(world.getMapper(TextureRegionComponent.class).get(ref.entityId()).valid);
         Assert.assertEquals(7, world.getMapper(RenderMaterialComponent.class).get(ref.entityId()).textureHandle);
+    }
+
+    @Test
+    public void spriteAltitudeYieldsToSpatialOwnerUntilFootprintRemoval() throws Exception {
+        var rendered = new DynamicEntityRenderState(8);
+        var world = new World(new WorldConfigurationBuilder().with(new DirtyTrackerSystem(16),
+                new GameObjectHierarchySystem(), new UpdateWorldGeometrySystem(), new RenderSpriteSyncSystem(rendered),
+                new GameObjectCompositionSystem(rendered), new DirtyFlushSystem()).build());
+        var ids = new games.pixscape.runtime.service.IdentityRegistry();
+        ids.bind(world, new SceneMetaRuntime());
+        try {
+            var engine = new PixscapeEngine();
+            setField(engine, "world", world);
+            int root = world.create();
+            world.getMapper(GameObjectComponent.class).create(root);
+            world.getMapper(TransformComponent.class).create(root);
+            world.getMapper(EntityIndexComponent.class).create(root);
+            ids.ensureStableId(root);
+            int e = createRenderableSprite(world);
+            ids.ensureStableId(e);
+            world.getMapper(GameObjectMemberComponent.class).create(e).parentStableId = ids.getStableId(root);
+            world.process();
+            int slot = rendered.renderSlotForEntity(e);
+            float baseline = rendered.y1[slot];
+            var sprite = engine.api().entities().ofEntityId(e).sprite();
+            sprite.setAltitude(150);
+            world.process();
+            for (int owner : new int[]{root, e}) {
+                var spatial = engine.api().entities().ofEntityId(owner).spatial();
+                spatial.setAltitude(40);
+                Assert.assertThrows(IllegalStateException.class, () -> sprite.setAltitude(45));
+                Assert.assertEquals(0, sprite.altitude(), 0);
+                Assert.assertEquals(40, spatial.altitude(), 0);
+                world.process();
+                Assert.assertEquals(baseline, rendered.y1[slot], 0);
+                spatial.removeFootprint();
+                Assert.assertEquals(150, sprite.altitude(), 0);
+                world.process();
+                Assert.assertEquals(baseline + 150, rendered.y1[slot], 0);
+            }
+        } finally {
+            ids.bind(null, null);
+            world.dispose();
+        }
+    }
+
+    @Test
+    public void animationAltitudeUpdatesCullingAndCasterOnTheNextFrame() throws Exception {
+        var state = new DynamicEntityRenderState(8);
+        var dirty = new DirtyTrackerSystem(64);
+        var camera = new OrthographicCamera(64, 64);
+        camera.update();
+        var queue = new FrameRenderQueue(4);
+        var engine = new PixscapeEngine();
+        var atlas = new AtlasRuntimeService() {
+            final AtlasAssetBinding frames = AtlasBindingTestFactory.trimmedFrames();
+
+            @Override
+            public AtlasAssetBinding resolveBinding(int assetId, String tag) {
+                return frames;
+            }
+        };
+        var world = new World(new WorldConfigurationBuilder().with(dirty, new UpdateWorldGeometrySystem(),
+                new AnimationSystem(engine.getAnimationRegistry(), atlas),
+                new RenderSpriteSyncSystem(state), new CullingSystem(camera, state),
+                new LightingGeometrySystem(state, new TiledRenderState(4), queue, new LayerStateSOA(1)),
+                new DirtyFlushSystem()).build());
+        try {
+            setField(engine, "world", world);
+            int e = createAnimatedSprite(engine, world, "flight", 0, 1);
+            world.setDelta(0f);
+            SpriteFacade bird = engine.api().entities().ofEntityId(e).sprite();
+            var surfaces = world.getMapper(SurfaceLightingComponent.class);
+            world.process();
+            int slot = state.renderSlotForEntity(e);
+            float baseline = state.y1[slot];
+            Assert.assertEquals(0, bird.altitude(), 0);
+            bird.setAltitude(0);
+            for (float invalid : new float[]{Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY}) {
+                Assert.assertThrows(IllegalArgumentException.class, () -> bird.setAltitude(invalid));
+            }
+            Assert.assertFalse(surfaces.has(e));
+            Assert.assertTrue(state.visible[slot]);
+            Assert.assertSame(bird, bird.setAltitude(150));
+            var settings = surfaces.get(e);
+            settings.receiveLight = false;
+            settings.shadowCaster = true;
+            settings.anchorU = .3f;
+            world.process();
+            Assert.assertEquals(150, bird.altitude(), 0);
+            Assert.assertEquals(baseline + 150, state.y1[slot], 0);
+            Assert.assertFalse(state.visible[slot]);
+            Assert.assertFalse(queue.lighting.casters.first().surface.receiveLight);
+            float[] first = queue.lighting.casters.first().surface.vertices.clone();
+            world.setDelta(.5f);
+            world.process();
+            Assert.assertEquals(1, world.getMapper(AnimationComponent.class).get(e).frame);
+            Assert.assertEquals(8, world.getMapper(TextureRegionComponent.class).get(e).pixW);
+            Assert.assertEquals(.5f, state.u1[slot], 0);
+            Assert.assertArrayEquals(first, queue.lighting.casters.first().surface.vertices, 0);
+            bird.setAltitude(150);
+            Assert.assertEquals(0, dirty.coarseBits(e));
+            settings.shadowCaster = false;
+            bird.setAltitude(-7);
+            world.process();
+            Assert.assertTrue(state.visible[slot]);
+            Assert.assertEquals(0, queue.lighting.casters.size);
+            Assert.assertEquals(.3f, settings.anchorU, 0);
+            Assert.assertFalse(settings.receiveLight);
+            queue.lightingEnabled = false;
+            bird.setAltitude(50);
+            world.process();
+            Assert.assertEquals(baseline + 50, state.y1[slot], 0);
+            Assert.assertFalse(world.getMapper(SpatialFootprintComponent.class).has(e));
+            settings.surface = SurfaceLightingComponent.Surface.GROUND;
+            Assert.assertThrows(IllegalStateException.class, () -> bird.setAltitude(0));
+            settings.surface = SurfaceLightingComponent.Surface.SPRITE;
+            settings.description = new games.pixscape.runtime.render.lighting.LocalSurfaceDescription();
+            Assert.assertThrows(IllegalStateException.class, () -> bird.setAltitude(0));
+            settings.description = null;
+            world.getMapper(SpatialFootprintComponent.class).create(e);
+            Assert.assertThrows(IllegalStateException.class, () -> bird.setAltitude(0));
+            Assert.assertEquals(50, settings.altitude, 0);
+            world.delete(e);
+            world.process();
+            Assert.assertSame(bird, bird.setAltitude(10));
+            Assert.assertEquals(0, bird.altitude(), 0);
+        } finally {
+            world.dispose();
+        }
     }
 
     @Test
@@ -1789,6 +1889,77 @@ public class PixscapeApiV1Test {
     }
 
     @Test
+    public void manualSamplingUsesPublicBoundariesEvenForFractionalDescendingClips() throws Exception {
+        PixscapeEngine engine = setupEngineWithWorld();
+        AnimationDefData data = singleClipAnimation(1, "hero", 29.97f, "back");
+        data.frameCount = 8;
+        data.clips.clear();
+        data.clips.add(animationClip("back", 6, 4, true));
+        data.clips.add(animationClip("still", 3, 3, false));
+        engine.getAnimationRegistry().put(data);
+        AnimationDef def = engine.getAnimationRegistry().getByAssetId(1);
+        AnimationClipDef clip = def.clip("back");
+        for (int i = 1; i <= 3; i++) {
+            float boundary = i / data.fps;
+            Assert.assertEquals(7 - i, AnimationGeometry.sample(clip, data.fps, Math.nextDown(boundary), true));
+            for (float time : new float[]{boundary, Math.nextUp(boundary)}) {
+                Assert.assertEquals(i == 3 ? 6 : 6 - i, AnimationGeometry.sample(clip, data.fps, time, true));
+                Assert.assertEquals(Math.max(4, 6 - i), AnimationGeometry.sample(clip, data.fps, time, false));
+            }
+        }
+        Assert.assertEquals(6, AnimationGeometry.sample(clip, data.fps, 2 * clip.duration(), true));
+        Assert.assertEquals(4, AnimationGeometry.sample(clip, data.fps, Float.MAX_VALUE, false));
+        Assert.assertEquals(3, AnimationGeometry.sample(def.clip("still"), data.fps, Float.MAX_VALUE, true));
+    }
+
+    @Test
+    public void fractionalClipDurationMatchesCompletionAndPreservesReaderRounding() throws Exception {
+        PixscapeEngine engine = setupEngineWithWorld();
+        World world = engine.getWorld();
+        AnimationDefData data = singleClipAnimation(1, "hero", 29.97f, "back");
+        data.frameCount = 8;
+        data.clips.clear();
+        data.clips.add(animationClip("back", 6, 4, true));
+        engine.getAnimationRegistry().put(data);
+        int id = createRenderableSprite(world);
+        AnimationComponent state = world.getMapper(AnimationComponent.class).create(id);
+        state.currentClip = "back";
+        state.animationAssetIds.add(1);
+        state.fps = data.fps;
+        state.loop = false;
+        EntityRef actor = engine.api().entities().requireEntityId(id);
+        AnimationFacade player = actor.animation();
+        AnimationDefinition asset = engine.api().animations().definition(actor.sprite().assetId());
+        AnimationClipInfo clip = asset.clipInfo(player.clip());
+        float duration = clip.duration();
+        Assert.assertEquals(3f / 29.97f, duration, 0f);
+        player.setStateTime(Math.nextDown(duration));
+        Assert.assertFalse(player.isFinished());
+        player.setStateTime(duration);
+        Assert.assertTrue(player.isFinished());
+        player.setStateTime(Math.nextUp(duration));
+        Assert.assertTrue(player.isFinished());
+
+        // The frame sampler divides the double clock by a float interval. At this rate
+        // the first loop wraps one float after the non-looping completion boundary.
+        player.setLoop(true);
+        float interval = 1f / data.fps;
+        player.setStateTime(Math.nextDown(interval));
+        Assert.assertEquals(6, AnimationGeometry.advance(state, 6, 4, 0));
+        player.setStateTime(interval);
+        Assert.assertEquals(5, AnimationGeometry.advance(state, 6, 4, 0));
+        player.setStateTime(duration);
+        Assert.assertEquals(4, AnimationGeometry.advance(state, 6, 4, 0));
+        player.setStateTime(Math.nextUp(duration));
+        Assert.assertEquals(6, AnimationGeometry.advance(state, 6, 4, 0));
+        player.setLoop(false).setFps(10f).setStateTime(duration);
+        Assert.assertFalse(player.isFinished());
+        player.setStateTime(.3f);
+        Assert.assertTrue(player.isFinished());
+        Assert.assertEquals(duration, clip.duration(), 0f);
+    }
+
+    @Test
     public void animationFacadeQueriesRuntimeStateAndCompletionBoundaries() throws Exception {
         FixedFramesAtlasRuntimeService atlas = new FixedFramesAtlasRuntimeService(3);
         PixscapeEngine engine = new PixscapeEngine();
@@ -2067,6 +2238,257 @@ public class PixscapeApiV1Test {
         assertAnimationState(asset, state, 42, "idle", 6f, false, false, 0f, -1);
         Assert.assertTrue(visual.flipX());
         Assert.assertFalse(visual.flipY());
+    }
+
+    @Test
+    public void hasAnimationMatchesPlayValidationWithoutChangingStateOrDirtyMarkers() throws Exception {
+        PixscapeEngine engine = setupEngineWithWorld();
+        setField(engine, "atlasRuntimeService", new TwoAssetAtlasRuntimeService());
+        World world = engine.getWorld();
+        int entity = createMultiAnimationEntity(engine, world);
+        AnimationComponent state = world.getMapper(AnimationComponent.class).get(entity);
+        AnimationFacade facade = engine.api().entities().ofEntityId(entity).animation();
+        engine.getAnimationRegistry().put(singleClipAnimation(44, "unauthorized", 24f, "cast"));
+        engine.getAnimationRegistry().put(singleClipAnimation(45, "unavailable", 30f, "jump"));
+        state.animationAssetIds.add(45);
+        state.playing = false;
+        state.loop = false;
+        state.stateTime = 2f;
+        state.frame = 3;
+        DirtyTrackerSystem dirty = world.getSystem(DirtyTrackerSystem.class);
+        dirty.clearAll();
+
+        for (int pass = 0; pass < 2; pass++) {
+            int dirtyBefore = dirty.packedBits(entity);
+            for (int repeat = 0; repeat < 20; repeat++) {
+                assertAnimationProbe(facade, 42, "idle-animation", "idle", true);
+                assertAnimationProbe(facade, 43, "attack-animation", "attack_alt", true);
+                assertAnimationProbe(facade, 43, "attack-animation", null, true);
+                assertAnimationProbe(facade, 99, "missing", "idle", false);
+                assertAnimationProbe(facade, 0, "", "idle", false);
+                assertAnimationProbe(facade, -1, null, "idle", false);
+                assertAnimationProbe(facade, 44, "unauthorized", "cast", false);
+                assertAnimationProbe(facade, 45, "unavailable", "jump", false);
+                for (String clip : new String[]{"missing", "", " \t", "Attack", " attack", "attack "}) {
+                    assertAnimationProbe(facade, 43, "attack-animation", clip, false);
+                }
+                for (String name : new String[]{" \t", "Attack-animation", " attack-animation", "attack-animation "}) {
+                    Assert.assertFalse(facade.hasAnimation(name, "attack"));
+                }
+            }
+            assertAnimationState(world.getMapper(AssetRefComponent.class).get(entity), state,
+                    42, "idle", 6f, false, false, 2f, 3);
+            Assert.assertArrayEquals(new int[]{42, 43, 45}, state.animationAssetIds.toArray());
+            Assert.assertEquals(dirtyBefore, dirty.packedBits(entity));
+            dirty.material(entity);
+        }
+
+        // Strict failures still leave playback, asset selection and dirty state untouched.
+        int dirtyBefore = dirty.packedBits(entity);
+        for (int id : new int[]{44, 45, 99}) {
+            Assert.assertThrows(IllegalArgumentException.class, () -> facade.play(id, null));
+        }
+        for (String name : new String[]{"unauthorized", "unavailable", "missing", null, "", " \t"}) {
+            Assert.assertThrows(IllegalArgumentException.class, () -> facade.play(name, null));
+        }
+        for (String clip : new String[]{"missing", "", " \t", "Attack", " attack", "attack "}) {
+            Assert.assertThrows(IllegalArgumentException.class, () -> facade.play(43, clip));
+            Assert.assertThrows(IllegalArgumentException.class, () -> facade.play("attack-animation", clip));
+        }
+        assertAnimationState(world.getMapper(AssetRefComponent.class).get(entity), state,
+                42, "idle", 6f, false, false, 2f, 3);
+        Assert.assertEquals(dirtyBefore, dirty.packedBits(entity));
+
+        Assert.assertTrue(facade.hasAnimation(43, "attack_alt"));
+        facade.play(43, "attack_alt");
+        Assert.assertEquals("attack_alt", facade.clip());
+        Assert.assertTrue(facade.hasAnimation("idle-animation", "walk"));
+        facade.play("idle-animation", "walk");
+        Assert.assertEquals("walk", facade.clip());
+        Assert.assertFalse(facade.hasClip(null));
+        Assert.assertThrows(IllegalArgumentException.class, () -> facade.play((String) null));
+        Assert.assertTrue(facade.hasAnimation(42, null));
+        facade.play(42, null);
+        Assert.assertEquals("idle", facade.clip());
+        Assert.assertTrue(facade.hasAnimation("attack-animation", null));
+        facade.play("attack-animation", null);
+        Assert.assertEquals("attack", facade.clip());
+    }
+
+    @Test
+    public void hasAnimationUsesExactAuthoredNamesIncludingSurroundingWhitespace() throws Exception {
+        PixscapeEngine engine = setupEngineWithWorld();
+        setField(engine, "atlasRuntimeService", new TwoAssetAtlasRuntimeService());
+        int entity = createRenderableSprite(engine.getWorld());
+        AnimationComponent state = engine.getWorld().getMapper(AnimationComponent.class).create(entity);
+        state.animationAssetIds.add(43);
+        engine.getWorld().getMapper(AssetRefComponent.class).get(entity).atlasTag = "main";
+        engine.getAnimationRegistry().put(singleClipAnimation(43, " Attack ", 18f, " Hit "));
+        AnimationFacade facade = engine.api().entities().ofEntityId(entity).animation();
+
+        assertAnimationProbe(facade, 43, " Attack ", " Hit ", true);
+        assertAnimationProbe(facade, 43, " Attack ", null, true);
+        Assert.assertFalse(facade.hasAnimation("Attack", " Hit "));
+        Assert.assertFalse(facade.hasAnimation(" attack ", " Hit "));
+        assertAnimationProbe(facade, 43, " Attack ", "Hit", false);
+        facade.play(" Attack ", null);
+        Assert.assertEquals(" Hit ", facade.clip());
+    }
+
+    @Test
+    public void addAnimationValidatesBeforeAppendingAndDoesNotDirtyPlayback() throws Exception {
+        PixscapeEngine engine = setupEngineWithWorld();
+        TwoAssetAtlasRuntimeService atlas = new TwoAssetAtlasRuntimeService();
+        setField(engine, "atlasRuntimeService", atlas);
+        engine.getAnimationRegistry().put(singleClipAnimation(42, "idle", 6f, "rest"));
+        engine.getAnimationRegistry().put(singleClipAnimation(43, "attack", 18f, "strike"));
+        engine.getAnimationRegistry().put(singleClipAnimation(44, "absent", 12f, "other"));
+        AnimationRef ref = engine.api().animations().spawn("idle", 3, 5);
+        AnimationFacade a = ref.animation().setFps(4).setLoop(false).setStateTime(.15f).pause();
+        World world = engine.getWorld();
+        int id = ref.entityId();
+        AnimationComponent state = world.getMapper(AnimationComponent.class).get(id);
+        DirtyTrackerSystem dirty = world.getSystem(DirtyTrackerSystem.class);
+        dirty.clearAll();
+
+        for (String invalid : new String[]{null, "", " ", "Attack", " attack", "attack ", "missing", "absent"}) {
+            Assert.assertThrows(IllegalArgumentException.class, () -> a.addAnimation(invalid));
+        }
+        for (int invalid : new int[]{-1, 0, 44, 99}) {
+            Assert.assertThrows(IllegalArgumentException.class, () -> a.addAnimation(invalid));
+        }
+        Assert.assertArrayEquals(new int[]{42}, state.animationAssetIds.toArray());
+        Assert.assertFalse(a.hasAnimation(43, null));
+        Assert.assertSame(a, a.addAnimation("attack"));
+        Assert.assertTrue(a.hasAnimation(43, "strike"));
+        Assert.assertTrue(a.hasAnimation("attack", null));
+        Assert.assertFalse(a.hasClip("strike"));
+        Assert.assertSame(a, a.addAnimation(43).addAnimation("attack").addAnimation(42));
+        Assert.assertThrows(IllegalArgumentException.class, () -> a.addAnimation(43).play(43, "wrong"));
+        Assert.assertFalse(a.hasAnimation(43, "wrong"));
+        Assert.assertArrayEquals(new int[]{42, 43}, state.animationAssetIds.toArray());
+        Assert.assertEquals(42, ref.sprite().assetId());
+        Assert.assertEquals("rest", a.clip());
+        Assert.assertEquals(.15f, a.stateTime(), 0);
+        Assert.assertEquals(4, a.fps(), 0);
+        Assert.assertFalse(a.isPlaying());
+        Assert.assertFalse(a.isLooping());
+        Assert.assertEquals(0, dirty.packedBits(id));
+    }
+
+    @Test
+    public void samplingRechecksUnversionedBindingsAndChangedServices() throws Exception {
+        PixscapeEngine engine = setupEngineWithWorld();
+        TwoAssetAtlasRuntimeService atlas = new TwoAssetAtlasRuntimeService();
+        setField(engine, "atlasRuntimeService", atlas);
+        int entity = createMultiAnimationEntity(engine, engine.getWorld());
+        AnimationFacade a = engine.api().entities().ofEntityId(entity).animation();
+        AnimationFacade.Playback loop = AnimationFacade.Playback.LOOP;
+        Assert.assertEquals(0, atlas.publicationReadStamp());
+        a.sampleClip(42, "idle", .1f, loop);
+        atlas.available = false;
+        Assert.assertThrows(IllegalArgumentException.class, () -> a.sampleClip(42, "idle", 0, loop));
+        Assert.assertEquals(.1f, a.stateTime(), 0);
+        setField(engine, "atlasRuntimeService", new TwoAssetAtlasRuntimeService());
+        a.sampleClip(42, "idle", .2f, loop);
+        Assert.assertEquals(.2f, a.stateTime(), 0);
+    }
+
+    @Test
+    public void hasAnimationRequiresBindingInTheEntityAtlasWithoutLoadingIt() throws Exception {
+        PixscapeEngine engine = setupEngineWithWorld();
+        TwoAssetAtlasRuntimeService atlas = new TwoAssetAtlasRuntimeService();
+        setField(engine, "atlasRuntimeService", atlas);
+        World world = engine.getWorld();
+        int entity = createMultiAnimationEntity(engine, world);
+        AssetRefComponent asset = world.getMapper(AssetRefComponent.class).get(entity);
+        AnimationFacade facade = engine.api().entities().ofEntityId(entity).animation();
+        AnimationComponent state = world.getMapper(AnimationComponent.class).get(entity);
+        state.animationAssetIds.removeValue(43);
+        Assert.assertNotNull("The unowned animation is available in the atlas", atlas.resolveBinding(43, "main"));
+        assertAnimationProbe(facade, 43, "attack-animation", null, false);
+        Assert.assertThrows(IllegalArgumentException.class, () -> facade.play(43, null));
+        Assert.assertThrows(IllegalArgumentException.class, () -> facade.play("attack-animation", null));
+        state.animationAssetIds.add(43);
+        for (String tag : new String[]{null, "", " ", "other"}) {
+            asset.atlasTag = tag;
+            Assert.assertThrows(IllegalArgumentException.class, () -> facade.addAnimation(43));
+            Assert.assertThrows(IllegalArgumentException.class, () -> facade.addAnimation("attack-animation"));
+            Assert.assertArrayEquals(new int[]{42, 43}, state.animationAssetIds.toArray());
+            assertAnimationProbe(facade, 43, "attack-animation", null, false);
+            Assert.assertThrows(IllegalArgumentException.class, () -> facade.play(43, null));
+            Assert.assertThrows(IllegalArgumentException.class, () -> facade.play("attack-animation", null));
+            Assert.assertEquals(tag, asset.atlasTag);
+            Assert.assertEquals(42, asset.assetId);
+        }
+        asset.atlasTag = "main";
+        assertAnimationProbe(facade, 43, "attack-animation", null, true);
+        setField(engine, "atlasRuntimeService", null);
+        assertAnimationProbe(facade, 43, "attack-animation", null, false);
+        Assert.assertThrows(IllegalArgumentException.class, () -> facade.play(43, null));
+        Assert.assertThrows(IllegalArgumentException.class, () -> facade.play("attack-animation", null));
+        Assert.assertNull(atlas.bundle("main"));
+    }
+
+    @Test
+    public void hasAnimationRejectsEveryIncompleteCapabilityWithoutCreatingComponents() throws Exception {
+        for (Class<? extends com.artemis.Component> missing : java.util.Arrays.asList(
+                TransformComponent.class, DimensionsComponent.class, AssetRefComponent.class,
+                VisibilityComponent.class, EntityIndexComponent.class, TintComponent.class,
+                AnimationComponent.class, TextureRegionComponent.class, RenderMaterialComponent.class)) {
+            PixscapeEngine engine = setupEngineWithWorld();
+            setField(engine, "atlasRuntimeService", new TwoAssetAtlasRuntimeService());
+            World world = engine.getWorld();
+            int entity = createMultiAnimationEntity(engine, world);
+            AnimationFacade facade = engine.api().entities().ofEntityId(entity).animation();
+            world.getMapper(missing).remove(entity);
+            DirtyTrackerSystem dirty = world.getSystem(DirtyTrackerSystem.class);
+            dirty.clearAll();
+
+            assertAnimationProbe(facade, 43, "attack-animation", null, false);
+            Assert.assertFalse(facade.exists());
+            Assert.assertSame(facade, facade.addAnimation((String) null).addAnimation(-1));
+            Assert.assertFalse(missing.getSimpleName(), world.getMapper(missing).has(entity));
+            Assert.assertEquals(0, dirty.packedBits(entity));
+            int bare = world.create();
+            assertAnimationProbe(engine.api().entities().ofEntityId(bare).animation(),
+                    43, "attack-animation", null, false);
+            Assert.assertFalse(world.getMapper(AnimationComponent.class).has(bare));
+        }
+    }
+
+    @Test
+    public void hasAnimationRejectsDeletedRecycledAndReplacedWorldHandles() throws Exception {
+        PixscapeEngine engine = setupEngineWithWorld();
+        setField(engine, "atlasRuntimeService", new TwoAssetAtlasRuntimeService());
+        World world = engine.getWorld();
+        int entity = createMultiAnimationEntity(engine, world);
+        world.process();
+        AnimationFacade stale = engine.api().entities().ofEntityId(entity).animation();
+        assertAnimationProbe(stale, 43, "attack-animation", null, true);
+        AnimationFacade.Playback loop = AnimationFacade.Playback.LOOP;
+        stale.sampleClip(43, "attack", .1f, loop);
+        world.delete(entity);
+        world.process();
+        assertAnimationProbe(stale, 43, "attack-animation", null, false);
+        engine.getAnimationRegistry().clear();
+        int replacement = createMultiAnimationEntity(engine, world);
+        Assert.assertEquals(entity, replacement);
+        world.process();
+        assertAnimationProbe(stale, 43, "attack-animation", null, false);
+        AnimationFacade fresh = engine.api().entities().ofEntityId(replacement).animation();
+        assertAnimationProbe(fresh, 43, "attack-animation", null, true);
+        stale.sampleClip(43, "attack", .2f, loop);
+        Assert.assertEquals("idle", fresh.clip());
+        Assert.assertEquals(0, fresh.stateTime(), 0);
+        setField(engine, "world", new World());
+        assertAnimationProbe(fresh, 43, "attack-animation", null, false);
+    }
+
+    private static void assertAnimationProbe(AnimationFacade facade, int id, String name,
+                                             String clip, boolean expected) {
+        Assert.assertEquals("ID " + id + ", clip '" + clip + "'", expected, facade.hasAnimation(id, clip));
+        Assert.assertEquals("Name '" + name + "', clip '" + clip + "'", expected, facade.hasAnimation(name, clip));
     }
 
     @Test
@@ -2483,23 +2905,6 @@ public class PixscapeApiV1Test {
         return engine;
     }
 
-    @SuppressWarnings("unchecked")
-    private static void prepareParticlePool(
-            RenderParticleSyncSystem system, String atlasTag, String effectPath)
-            throws Exception {
-        Field availabilityField = RenderParticleSyncSystem.class
-                .getDeclaredField("particleAvailability");
-        availabilityField.setAccessible(true);
-        ParticleRuntimeAvailability availability =
-                (ParticleRuntimeAvailability) availabilityField.get(system);
-        Field poolsField = ParticleRuntimeAvailability.class.getDeclaredField("pools");
-        poolsField.setAccessible(true);
-        ObjectMap<String, ParticleEffectPool> pools =
-                (ObjectMap<String, ParticleEffectPool>) poolsField.get(availability);
-        pools.put(atlasTag + "|" + effectPath,
-                new ParticleEffectPool(new ParticleEffect(), 0, 4));
-    }
-
     private static void setField(Object target, String fieldName, Object value) throws Exception {
         Class<?> type = target.getClass();
         Field field = null;
@@ -2620,6 +3025,7 @@ public class PixscapeApiV1Test {
     }
 
     private static final class TwoAssetAtlasRuntimeService extends AtlasRuntimeService {
+        boolean available = true;
         private final AtlasAssetBinding bindingA = AtlasBindingTestFactory.single(
                 42, "crate__a42", 0f, 0f, 0.5f, 0.5f, 7, 16, 24);
         private final AtlasAssetBinding bindingB = AtlasBindingTestFactory.single(
@@ -2627,7 +3033,7 @@ public class PixscapeApiV1Test {
 
         @Override
         public AtlasAssetBinding resolveBinding(int assetId, String tag) {
-            if (!"main".equals(tag)) return null;
+            if (!available || !"main".equals(tag)) return null;
             if (assetId == 42) return bindingA;
             if (assetId == 43) return bindingB;
             return null;
@@ -2646,19 +3052,6 @@ public class PixscapeApiV1Test {
         public AtlasAssetBinding resolveBinding(int assetId, String tag) {
             return assetId == 1 ? binding : null;
         }
-    }
-
-    private static Object defaultValue(Class<?> type) {
-        if (!type.isPrimitive()) return null;
-        if (type == boolean.class) return false;
-        if (type == byte.class) return (byte) 0;
-        if (type == short.class) return (short) 0;
-        if (type == int.class) return 0;
-        if (type == long.class) return 0L;
-        if (type == float.class) return 0f;
-        if (type == double.class) return 0d;
-        if (type == char.class) return (char) 0;
-        return null;
     }
 
     private static final class ProcessCounterSystem extends BaseSystem {

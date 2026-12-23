@@ -7,14 +7,21 @@ import com.artemis.utils.IntBag;
 import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.OrthographicCamera;
-import com.badlogic.gdx.graphics.g2d.TextureRegion;
+import com.badlogic.gdx.graphics.Pixmap;
+import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.physics.box2d.Body;
 import com.badlogic.gdx.utils.IntArray;
 import com.badlogic.gdx.utils.Array;
 import com.badlogic.gdx.utils.IntMap;
+import com.badlogic.gdx.utils.LongMap;
+import com.badlogic.gdx.utils.ObjectIntMap;
+import com.badlogic.gdx.utils.ObjectMap;
+import com.badlogic.gdx.utils.Pool;
 import games.pixscape.runtime.animation.AnimationClipDef;
 import games.pixscape.runtime.animation.AnimationDef;
+import games.pixscape.runtime.animation.AnimationReference;
+import games.pixscape.runtime.animation.AnimationGeometry;
 import games.pixscape.runtime.component.*;
 import games.pixscape.runtime.component.light.ConeLightComponent;
 import games.pixscape.runtime.component.light.PointLightComponent;
@@ -23,15 +30,24 @@ import games.pixscape.runtime.component.physics.PhysicsCompiledFixturesComponent
 import games.pixscape.runtime.component.physics.PhysicsRuntimeBodyComponent;
 import games.pixscape.runtime.component.physics.PhysicsShapesComponent;
 import games.pixscape.runtime.component.spatial.SpatialBlocksComponent;
+import games.pixscape.runtime.component.spatial.SpatialFootprintComponent;
 import games.pixscape.runtime.component.spatial.SpatialRepresentationComponent;
 import games.pixscape.runtime.engine.PixscapeEngine;
+import games.pixscape.runtime.gameobject.GameObjectAssetId;
+import games.pixscape.runtime.hierarchy.WorldTransformState;
+import games.pixscape.runtime.hierarchy.GameObjectHierarchyValidator;
 import games.pixscape.runtime.hierarchy.GameObjectTopologyState;
 import games.pixscape.runtime.loading.SceneMetaRuntime;
+import games.pixscape.runtime.particle.ParticleEffectPool.PooledEffect;
 import games.pixscape.runtime.particle.ParticleEffectPath;
+import games.pixscape.runtime.particle.ParticleCopies;
+import games.pixscape.runtime.particle.ParticleEmitter.Particle;
+import games.pixscape.runtime.particle.ParticleEffect;
 import games.pixscape.runtime.physics.PreparedPhysicsBodyCandidate;
 import games.pixscape.runtime.property.PropertySet;
 import games.pixscape.runtime.property.PropertyType;
 import games.pixscape.runtime.render.GeometryDirty;
+import games.pixscape.runtime.render.lighting.SpriteSurfaceSupport;
 import games.pixscape.runtime.render.PhysicsDirtyBits;
 import games.pixscape.runtime.render.SortKey64;
 import games.pixscape.runtime.service.*;
@@ -63,6 +79,7 @@ public final class PixscapeApiImpl implements PixscapeAPI {
         private World world;
         private EntitySubscription subscription;
         private int worldGeneration;
+        private Emissions emissions;
         private int[] entityGenerations = new int[INITIAL_CAPACITY];
 
         EntityReferenceTracker(PixscapeEngine engine) {
@@ -71,6 +88,10 @@ public final class PixscapeApiImpl implements PixscapeAPI {
 
         EntityHandle capture(int entityId) {
             bindCurrentWorld();
+            return new EntityHandle(this, entityId, worldGeneration, generation(entityId));
+        }
+
+        private int generation(int entityId) {
             int entityGeneration = 0;
             if (isActive(world, entityId)) {
                 ensureCapacity(entityId);
@@ -80,8 +101,7 @@ public final class PixscapeApiImpl implements PixscapeAPI {
                     entityGenerations[entityId] = entityGeneration;
                 }
             }
-            return new EntityHandle(
-                    this, entityId, worldGeneration, entityGeneration);
+            return entityGeneration;
         }
 
         World world(EntityHandle handle) {
@@ -114,6 +134,9 @@ public final class PixscapeApiImpl implements PixscapeAPI {
             for (int i = 0, n = entities.size(); i < n; i++) {
                 int entityId = ids[i];
                 ensureCapacity(entityId);
+                if (emissions != null) {
+                    emissions.removed(entityId);
+                }
                 int next = entityGenerations[entityId] + 1;
                 entityGenerations[entityId] = next != 0 ? next : 1;
             }
@@ -125,6 +148,10 @@ public final class PixscapeApiImpl implements PixscapeAPI {
 
         private void bind(World current) {
             if (current == world) return;
+            if (emissions != null) {
+                emissions.retire();
+                emissions = null;
+            }
 
             if (subscription != null) {
                 subscription.removeSubscriptionListener(this);
@@ -162,9 +189,10 @@ public final class PixscapeApiImpl implements PixscapeAPI {
 
     private static final class EntityHandle {
         private final EntityReferenceTracker tracker;
-        private final int entityId;
+        // Only a private prepared effect may rebind its own slot. Published refs always use fresh handles.
+        private int entityId;
         private final int worldGeneration;
-        private final int entityGeneration;
+        private int entityGeneration;
 
         EntityHandle(EntityReferenceTracker tracker,
                      int entityId,
@@ -260,6 +288,55 @@ public final class PixscapeApiImpl implements PixscapeAPI {
     private final PixscapeEngine engine;
     private final EntityReferenceTracker entityReferences;
     private final SceneLayerResolver sceneLayers;
+    private final java.util.function.Supplier<ActionsAPI> sceneActions;
+    private final java.util.function.Supplier<CameraAPI> sceneCamera;
+    private RenderAPI drawing;
+    private LayersApiImpl layers;
+
+    /** INTERNAL. IDs alone cannot prove engine ownership or incarnation. */
+    public void requireDrawingTarget(EntityRef target) {
+        if (!(target instanceof EntityRefImpl) || ((EntityRefImpl) target).engine != engine || !target.exists()) {
+            throw new IllegalArgumentException("Expected a live entity from this World");
+        }
+        World world = engine.getWorld();
+        int id = target.entityId();
+        if (TiledEntityRole.of(world, id) != TiledEntityRole.NONE
+                || !world.getMapper(TextureRegionComponent.class).has(id)
+                || !world.getMapper(RenderMaterialComponent.class).has(id)
+                || !world.getMapper(TransformComponent.class).has(id)
+                || world.getMapper(PointLightComponent.class).has(id)
+                || world.getMapper(ConeLightComponent.class).has(id)) {
+            throw new IllegalArgumentException("Expected a sprite or animation on entity " + id);
+        }
+    }
+
+    /** INTERNAL scene publication. */
+    public void onSceneReady(RenderAPI drawing, OrthographicCamera camera) {
+        this.drawing = drawing;
+        sceneLayers.bind(engine.getWorld());
+        layers = new LayersApiImpl(sceneLayers, engine.getWorld(), camera, engine.getLayerState());
+    }
+
+    @Override
+    public LayersAPI layers() {
+        if (layers == null) {
+            throw new IllegalStateException("Layers require a READY scene");
+        }
+        return layers;
+    }
+
+    @Override
+    public CoordinatesAPI coordinates() {
+        return ((SceneDrawing) render()).coordinates();
+    }
+
+    @Override
+    public RenderAPI render() {
+        if (drawing == null) {
+            throw new IllegalStateException("Drawing requires a READY scene");
+        }
+        return drawing;
+    }
     private final ECSAPI ecs;
     private final EntitiesAPI entities;
     private final TiledAPI tiled;
@@ -271,7 +348,20 @@ public final class PixscapeApiImpl implements PixscapeAPI {
     private final PhysicsAPI physics;
 
     public PixscapeApiImpl(PixscapeEngine engine) {
+        this(engine, () -> engine.api().actions());
+    }
+
+    /** INTERNAL. Lazy binding keeps unused scenes free of action storage and listeners. */
+    public PixscapeApiImpl(PixscapeEngine engine, java.util.function.Supplier<ActionsAPI> sceneActions) {
+        this(engine, sceneActions, () -> engine.api().camera());
+    }
+
+    /** INTERNAL. Lazy camera access must bind the camera of the active World. */
+    public PixscapeApiImpl(PixscapeEngine engine, java.util.function.Supplier<ActionsAPI> sceneActions,
+                           java.util.function.Supplier<CameraAPI> sceneCamera) {
+        this.sceneCamera = sceneCamera;
         this.engine = engine;
+        this.sceneActions = sceneActions;
         this.entityReferences = new EntityReferenceTracker(engine);
         this.sceneLayers = new SceneLayerResolver();
         this.ecs = new EcsApiImpl(engine);
@@ -281,13 +371,18 @@ public final class PixscapeApiImpl implements PixscapeAPI {
         this.assets = new AssetsApiImpl(engine);
         this.sprites = new SpritesApiImpl(engine, entities, assets);
         this.animations = new AnimationsApiImpl(engine, entities, assets, sprites);
-        this.particles = new ParticlesApiImpl(engine, entities);
+        this.particles = new ParticlesApiImpl();
         this.physics = new PhysicsApiImpl(engine);
         this.gameObjects = new GameObjectsApiImpl(engine);
     }
 
     /** INTERNAL lifecycle boundary: release borrowed World bindings before its disposal. */
     public void onWorldRetired() {
+        drawing = null;
+        if (layers != null) {
+            layers.retire();
+            layers = null;
+        }
         entityReferences.bind(null);
         sceneLayers.bind(null);
     }
@@ -301,6 +396,16 @@ public final class PixscapeApiImpl implements PixscapeAPI {
             SpatialScenePolicy.requireActorLayer(world, layer);
         }
         return layer;
+    }
+
+    @Override
+    public CameraAPI camera() {
+        return sceneCamera.get();
+    }
+
+    @Override
+    public ActionsAPI actions() {
+        return sceneActions.get();
     }
 
     @Override
@@ -468,21 +573,6 @@ public final class PixscapeApiImpl implements PixscapeAPI {
         return isBlank(tag) ? "main" : tag;
     }
 
-    private static String normalizedName(String regionName) {
-        if (regionName == null) return "";
-        int marker = regionName.lastIndexOf("__a");
-        String base = marker >= 0 ? regionName.substring(0, marker) : regionName;
-        int slash = Math.max(base.lastIndexOf('/'), base.lastIndexOf('\\'));
-        if (slash >= 0 && slash + 1 < base.length()) {
-            base = base.substring(slash + 1);
-        }
-        int dot = base.lastIndexOf('.');
-        if (dot > 0) {
-            base = base.substring(0, dot);
-        }
-        return base;
-    }
-
     private static int createSpriteEntity(PixscapeEngine engine,
                                           AtlasAssetBinding binding,
                                           String atlasTag,
@@ -520,7 +610,12 @@ public final class PixscapeApiImpl implements PixscapeAPI {
         return e;
     }
 
-    private static void configureAnimationFromDef(PixscapeEngine engine, int entityId, AnimationDef def) {
+    private static void configureAnimationFromDef(PixscapeEngine engine, int entityId, AnimationDef def, AtlasAssetBinding binding) {
+        configureAnimationFromDef(engine, entityId, def, binding, null);
+    }
+
+    private static void configureAnimationFromDef(PixscapeEngine engine, int entityId, AnimationDef def,
+                                                  AtlasAssetBinding binding, AnimationReference prepared) {
         if (def == null) {
             throw new IllegalArgumentException("def must not be null");
         }
@@ -531,6 +626,17 @@ public final class PixscapeApiImpl implements PixscapeAPI {
                 : world.getMapper(AnimationComponent.class).create(entityId);
         world.getMapper(AssetRefComponent.class).get(entityId).assetId = def.assetId();
 
+        AnimationClipDef clip = def.clip(def.currentClip());
+        AtlasRegionMetadata first = binding.frameAt(Math.min(clip.start(), binding.regionCount() - 1));
+        if (prepared == null) {
+            animation.reference = AnimationGeometry.reference(
+                    first, 0, 0, clip.anchorX(), clip.anchorY(), clip.flipX());
+        } else {
+            animation.usePreparedReference(prepared);
+        }
+        DimensionsComponent logical = world.getMapper(DimensionsComponent.class).get(entityId);
+        logical.width = first.originalWidth;
+        logical.height = first.originalHeight;
         animation.animationAssetIds.clear();
         animation.animationAssetIds.add(def.assetId());
         animation.currentClip = def.currentClip();
@@ -552,7 +658,12 @@ public final class PixscapeApiImpl implements PixscapeAPI {
         String atlasTag = currentAtlasTag(engine);
         requirePreparedParticle(world, effectPath, atlasTag);
         int e = world.create();
+        initializeParticle(world, e, effectPath, atlasTag, x, y, looping);
+        return e;
+    }
 
+    private static void initializeParticle(World world, int e, String effectPath, String atlasTag,
+                                           float x, float y, boolean looping) {
         TransformComponent transform = world.edit(e).create(TransformComponent.class);
         transform.x = x;
         transform.y = y;
@@ -574,7 +685,6 @@ public final class PixscapeApiImpl implements PixscapeAPI {
         markSpawnDirty(world, e);
         GameObjectHierarchySystem hierarchy = world.getSystem(GameObjectHierarchySystem.class);
         if (hierarchy != null) hierarchy.registerPreparedSpawn(e);
-        return e;
     }
 
     private static void requirePreparedParticle(
@@ -602,15 +712,7 @@ public final class PixscapeApiImpl implements PixscapeAPI {
     private static AtlasAssetBinding requireSpriteBinding(PixscapeEngine engine,
                                                           int assetId,
                                                           String atlasTag) {
-        AtlasRuntimeService atlasService = engine.getAtlasRuntimeService();
-        if (atlasService == null) {
-            throw new IllegalArgumentException(
-                    "Asset #" + assetId + " is not available in current scene atlas. "
-                            + "Add it to Runtime Availability before export."
-            );
-        }
-
-        AtlasAssetBinding binding = atlasService.resolveBinding(assetId, atlasTag);
+        AtlasAssetBinding binding = findSpriteBinding(engine, assetId, atlasTag);
         if (binding == null) {
             throw new IllegalArgumentException(
                     "Asset #" + assetId + " is not available in current scene atlas. "
@@ -618,6 +720,13 @@ public final class PixscapeApiImpl implements PixscapeAPI {
             );
         }
         return binding;
+    }
+
+    private static AtlasAssetBinding findSpriteBinding(PixscapeEngine engine,
+                                                       int assetId,
+                                                       String atlasTag) {
+        AtlasRuntimeService atlasService = engine.getAtlasRuntimeService();
+        return atlasService != null ? atlasService.resolveBinding(assetId, atlasTag) : null;
     }
 
     private static void applySpriteBinding(
@@ -831,6 +940,7 @@ public final class PixscapeApiImpl implements PixscapeAPI {
         private final ECSAPI ecs;
         private final SceneLayerResolver sceneLayers;
         private final EntityHandle handle;
+        private EntityRef cachedParent;
         private TransformFacade transform;
         private SpriteFacade sprite;
         private QuadDeformFacade quadDeform;
@@ -873,11 +983,15 @@ public final class PixscapeApiImpl implements PixscapeAPI {
         public EntityRef parent() {
             World world = handle.world();
             GameObjectTopologyState topology = navigationTopology(world);
-            if (topology == null || TiledEntityRole.of(world, handle.entityId) != TiledEntityRole.NONE) {
-                return null;
+            int parent = topology == null || TiledEntityRole.of(world, handle.entityId) != TiledEntityRole.NONE
+                    ? -1 : topology.parentEntityId[handle.entityId];
+            // Topology remains authoritative. Reuse only the view, never a relationship.
+            if (parent < 0) {
+                cachedParent = null;
+            } else if (cachedParent == null || cachedParent.entityId() != parent || !cachedParent.exists()) {
+                cachedParent = engine.api().entities().ofEntityId(parent);
             }
-            int parent = topology.parentEntityId[handle.entityId];
-            return parent >= 0 ? engine.api().entities().ofEntityId(parent) : null;
+            return cachedParent;
         }
 
         @Override
@@ -1205,7 +1319,7 @@ public final class PixscapeApiImpl implements PixscapeAPI {
             return sceneLayers;
         }
 
-        private void validateZIndex(int zIndex, String operation) {
+        private static void validateZIndex(int zIndex, String operation) {
             if (zIndex < SortKey64.MIN_Z || zIndex > SortKey64.MAX_Z) {
                 throw new IllegalArgumentException("zIndex " + zIndex
                         + " is outside the supported range [" + SortKey64.MIN_Z
@@ -1258,24 +1372,65 @@ public final class PixscapeApiImpl implements PixscapeAPI {
         }
 
         private void apply(int layerIndex, int zIndex) {
-            boolean layerChanged = validatedEntityIndex.layerIndex != layerIndex;
-            boolean orderChanged = validatedEntityIndex.zIndex != zIndex;
+            apply(handle.world(), handle.entityId, validatedEntityIndex, layerIndex, zIndex);
+        }
+
+        private static void apply(World world, int id, EntityIndexComponent index, int layerIndex, int zIndex) {
+            boolean layerChanged = index.layerIndex != layerIndex;
+            boolean orderChanged = index.zIndex != zIndex;
             if (!layerChanged && !orderChanged) return;
 
-            validatedEntityIndex.layerIndex = layerIndex;
-            validatedEntityIndex.zIndex = zIndex;
+            index.layerIndex = layerIndex;
+            index.zIndex = zIndex;
 
-            World world = handle.world();
             DirtyTrackerSystem dirty = world != null ? world.getSystem(DirtyTrackerSystem.class) : null;
             if (dirty == null) return;
             if (layerChanged) {
-                dirty.layer(handle.entityId);
-                dirty.order(handle.entityId);
+                dirty.layer(id);
+                dirty.order(id);
             } else if (orderChanged) {
-                dirty.order(handle.entityId);
+                dirty.order(id);
             }
         }
 
+    }
+
+    /** INTERNAL. Validate the existing capability without creating a component or writing a pose. */
+    private static TransformFacadeImpl actionTransform(EntityRef target) {
+        if (!(target instanceof EntityRefImpl)) {
+            throw new IllegalArgumentException("Expected a Runtime entity reference.");
+        }
+        TransformFacadeImpl transform = (TransformFacadeImpl) target.transform();
+        if (transform.t(false) == null) {
+            throw new IllegalArgumentException("Action requires an existing transform.");
+        }
+        return transform;
+    }
+
+    /** INTERNAL. Preflight uses the same guards as the actual facade writes. */
+    public static void requireActionPosition(EntityRef target) {
+        TransformFacadeImpl.requirePhysicsMutationAllowed(actionTransform(target).handle);
+    }
+
+    /** INTERNAL. */
+    public static void requireActionRotation(EntityRef target, float angle) {
+        actionTransform(target).requireRotation(angle);
+    }
+
+    /** INTERNAL. */
+    public static void requireActionScale(EntityRef target, float sx, float sy) {
+        actionTransform(target).requireScale(sx, sy);
+    }
+
+    private static WorldTransformState publishedPose(World world, int id) {
+        GameObjectHierarchySystem hierarchy = world.getSystem(GameObjectHierarchySystem.class);
+        WorldTransformState poses = hierarchy == null ? null : hierarchy.worldTransforms();
+        return poses != null && poses.isResolved(id) ? poses : null;
+    }
+
+    private static boolean needsPublishedPose(World world, int id) {
+        return world.getMapper(GameObjectMemberComponent.class).has(id)
+                || world.getMapper(PhysicsRuntimeBodyComponent.class).has(id);
     }
 
     static final class TransformFacadeImpl implements TransformFacade {
@@ -1311,33 +1466,59 @@ public final class PixscapeApiImpl implements PixscapeAPI {
             return t != null ? out.set(t.x, t.y) : out.set(0f, 0f);
         }
 
-        private final com.badlogic.gdx.math.Affine2 coordinateFrame = new com.badlogic.gdx.math.Affine2();
-
-        private void readCoordinateFrame() {
-            World world = handle.world();
-            TransformComponent transform = t(false);
-            if (world == null || transform == null) {
+        private WorldTransformState pose(TransformComponent transform) {
+            if (transform == null) {
                 throw new IllegalStateException("Coordinate conversion requires a live entity with a transform.");
             }
-            GameObjectHierarchySystem hierarchy = world.getSystem(GameObjectHierarchySystem.class);
-            games.pixscape.runtime.hierarchy.WorldTransformState poses = hierarchy == null
-                    ? null : hierarchy.worldTransforms();
-            int id = handle.entityId;
-            if (poses != null && poses.isResolved(id)) {
-                coordinateFrame.m00 = poses.m00[id];
-                coordinateFrame.m01 = poses.m01[id];
-                coordinateFrame.m02 = poses.m02[id];
-                coordinateFrame.m10 = poses.m10[id];
-                coordinateFrame.m11 = poses.m11[id];
-                coordinateFrame.m12 = poses.m12[id];
-            } else {
-                if (world.getMapper(GameObjectMemberComponent.class).has(id)
-                        || world.getMapper(PhysicsRuntimeBodyComponent.class).has(id)) {
-                    throw new IllegalStateException("Entity pose has not been resolved yet.");
-                }
-                games.pixscape.runtime.hierarchy.GameObjectTransformMath.toMemberFrame(transform,
-                        world.getMapper(GameObjectComponent.class).has(id), coordinateFrame);
+            World world = handle.world();
+            WorldTransformState poses = publishedPose(world, handle.entityId);
+            if (poses == null && needsPublishedPose(world, handle.entityId)) {
+                throw new IllegalStateException("Entity pose has not been resolved yet.");
             }
+            return poses;
+        }
+
+        private Vector2 convert(float x, float y, Vector2 out, boolean inverse, boolean vector) {
+            TransformComponent transform = t(false);
+            WorldTransformState poses = pose(transform);
+            int id = handle.entityId;
+            float m00, m01, m02, m10, m11, m12;
+            if (poses != null) {
+                m00 = poses.m00[id];
+                m01 = poses.m01[id];
+                m02 = poses.m02[id];
+                m10 = poses.m10[id];
+                m11 = poses.m11[id];
+                m12 = poses.m12[id];
+            } else {
+                // Match GameObjectTransformMath.toMemberFrame before the first published pose.
+                boolean gameObject = handle.world().getMapper(GameObjectComponent.class).has(id);
+                float cos = (float) Math.cos(transform.rotationRad);
+                float sin = (float) Math.sin(transform.rotationRad);
+                m00 = cos * transform.scaleX;
+                m01 = -sin * transform.scaleY;
+                m10 = sin * transform.scaleX;
+                m11 = cos * transform.scaleY;
+                m02 = transform.x;
+                m12 = transform.y;
+                if (gameObject) {
+                    m02 = transform.x + transform.originX - m00 * transform.originX - m01 * transform.originY;
+                    m12 = transform.y + transform.originY - m10 * transform.originX - m11 * transform.originY;
+                }
+            }
+
+            if (!inverse) {
+                float tx = m00 * x + m01 * y;
+                float ty = m10 * x + m11 * y;
+                return vector ? out.set(tx, ty) : out.set(tx + m02, ty + m12);
+            }
+            float determinant = m00 * m11 - m01 * m10;
+            if (!Float.isFinite(determinant) || Math.abs(determinant) <= 0.000001f) {
+                throw new IllegalStateException("Entity frame is not invertible.");
+            }
+            float dx = vector ? x : x - m02;
+            float dy = vector ? y : y - m12;
+            return out.set((m11 * dx - m01 * dy) / determinant, (m00 * dy - m10 * dx) / determinant);
         }
 
         @Override
@@ -1346,9 +1527,7 @@ public final class PixscapeApiImpl implements PixscapeAPI {
                 throw new IllegalArgumentException("out must not be null");
             }
             requireFinite("Local point", x, y);
-            readCoordinateFrame();
-            return out.set(coordinateFrame.m00 * x + coordinateFrame.m01 * y + coordinateFrame.m02,
-                    coordinateFrame.m10 * x + coordinateFrame.m11 * y + coordinateFrame.m12);
+            return convert(x, y, out, false, false);
         }
 
         @Override
@@ -1357,19 +1536,7 @@ public final class PixscapeApiImpl implements PixscapeAPI {
                 throw new IllegalArgumentException("out must not be null");
             }
             requireFinite("World point", x, y);
-            readCoordinateFrame();
-            float determinant = requireInvertibleFrame();
-            float dx = x - coordinateFrame.m02, dy = y - coordinateFrame.m12;
-            return out.set((coordinateFrame.m11 * dx - coordinateFrame.m01 * dy) / determinant,
-                    (coordinateFrame.m00 * dy - coordinateFrame.m10 * dx) / determinant);
-        }
-
-        private float requireInvertibleFrame() {
-            float determinant = coordinateFrame.m00 * coordinateFrame.m11 - coordinateFrame.m01 * coordinateFrame.m10;
-            if (!Float.isFinite(determinant) || Math.abs(determinant) <= 0.000001f) {
-                throw new IllegalStateException("Entity frame is not invertible.");
-            }
-            return determinant;
+            return convert(x, y, out, true, false);
         }
 
         @Override
@@ -1378,9 +1545,7 @@ public final class PixscapeApiImpl implements PixscapeAPI {
                 throw new IllegalArgumentException("out must not be null");
             }
             requireFinite("Local vector", x, y);
-            readCoordinateFrame();
-            return out.set(coordinateFrame.m00 * x + coordinateFrame.m01 * y,
-                    coordinateFrame.m10 * x + coordinateFrame.m11 * y);
+            return convert(x, y, out, false, true);
         }
 
         @Override
@@ -1389,10 +1554,7 @@ public final class PixscapeApiImpl implements PixscapeAPI {
                 throw new IllegalArgumentException("out must not be null");
             }
             requireFinite("World vector", x, y);
-            readCoordinateFrame();
-            float determinant = requireInvertibleFrame();
-            return out.set((coordinateFrame.m11 * x - coordinateFrame.m01 * y) / determinant,
-                    (coordinateFrame.m00 * y - coordinateFrame.m10 * x) / determinant);
+            return convert(x, y, out, true, true);
         }
 
         @Override
@@ -1425,6 +1587,125 @@ public final class PixscapeApiImpl implements PixscapeAPI {
             return t != null ? t.scaleY : 1f;
         }
 
+        private DimensionsComponent dimensions() {
+            World world = handle.world();
+            DimensionsComponent d = world == null ? null
+                    : world.getMapper(DimensionsComponent.class).getSafe(handle.entityId, null);
+            if (d == null) {
+                throw new IllegalStateException("Expected logical image dimensions.");
+            }
+            return d;
+        }
+
+        @Override
+        public Vector2 origin(Vector2 out) {
+            if (out == null) {
+                throw new IllegalArgumentException("Expected an output vector");
+            }
+            TransformComponent t = t(false);
+            WorldTransformState poses = pose(t);
+            int id = handle.entityId;
+            return poses == null ? out.set(t.x, t.y) : out.set(poses.x[id], poses.y[id]);
+        }
+
+        @Override
+        public Vector2 imageToWorld(float x, float y, Vector2 out) {
+            if (out == null) {
+                throw new IllegalArgumentException("Expected an output vector");
+            }
+            requireFinite("Image point", x, y);
+            TransformComponent t = t(false);
+            WorldTransformState poses = pose(t);
+            int id = handle.entityId;
+            float dx = x - t.originX, dy = y - t.originY;
+            if (poses != null) {
+                return out.set(poses.m00[id] * dx + poses.m01[id] * dy + poses.x[id],
+                        poses.m10[id] * dx + poses.m11[id] * dy + poses.y[id]);
+            }
+            return localVectorToWorld(dx, dy, out).add(t.x, t.y);
+        }
+
+        @Override
+        public Vector2 center(Vector2 out) {
+            DimensionsComponent d = dimensions();
+            return imageToWorld(d.width * .5f, d.height * .5f, out);
+        }
+
+        @Override
+        public Vector2 bottomCenter(Vector2 out) {
+            return imageToWorld(dimensions().width * .5f, 0f, out);
+        }
+
+        @Override
+        public Rectangle bounds(Rectangle out) {
+            if (out == null) {
+                throw new IllegalArgumentException("Expected an output rectangle");
+            }
+            DimensionsComponent d = dimensions();
+            TransformComponent t = t(false);
+            WorldTransformState poses = pose(t);
+            int id = handle.entityId;
+            float x = poses == null ? t.x : poses.x[id], y = poses == null ? t.y : poses.y[id];
+            float a, b, c, e;
+            if (poses != null) {
+                a = poses.m00[id];
+                b = poses.m01[id];
+                c = poses.m10[id];
+                e = poses.m11[id];
+            } else {
+                float cos = (float) Math.cos(t.rotationRad), sin = (float) Math.sin(t.rotationRad);
+                a = cos * t.scaleX;
+                b = -sin * t.scaleY;
+                c = sin * t.scaleX;
+                e = cos * t.scaleY;
+            }
+            // Each axis is the sum of two independent projected intervals.
+            float left = -t.originX, right = d.width - t.originX;
+            float bottom = -t.originY, top = d.height - t.originY;
+            float minX = Math.min(a * left, a * right) + Math.min(b * bottom, b * top) + x;
+            float minY = Math.min(c * left, c * right) + Math.min(e * bottom, e * top) + y;
+            float maxX = Math.max(a * left, a * right) + Math.max(b * bottom, b * top) + x;
+            float maxY = Math.max(c * left, c * right) + Math.max(e * bottom, e * top) + y;
+            return out.set(minX, minY, maxX - minX, maxY - minY);
+        }
+
+        @Override
+        public float scaledRectangleRadiusFromOrigin() {
+            DimensionsComponent d = dimensions();
+            TransformComponent t = t(false);
+            WorldTransformState poses = pose(t);
+            int id = handle.entityId;
+            float sx = poses == null ? t.scaleX : poses.scaleX[id];
+            float sy = poses == null ? t.scaleY : poses.scaleY[id];
+            float dx = Math.max(Math.abs(t.originX), Math.abs(d.width - t.originX)) * Math.abs(sx);
+            float dy = Math.max(Math.abs(t.originY), Math.abs(d.height - t.originY)) * Math.abs(sy);
+            return (float) Math.sqrt(dx * dx + dy * dy);
+        }
+
+        @Override
+        public TransformFacade setPose(float x, float y, float radians) {
+            if (handle.world() == null) {
+                return this;
+            }
+            requireFinite("Transform position", x, y);
+            requireRotation(radians);
+            TransformComponent t = t(true);
+            int changed = GeometryDirty.NONE;
+            if (t.x != x || t.y != y) {
+                t.x = x;
+                t.y = y;
+                changed = GeometryDirty.POSITION;
+            }
+            if (t.rotationRad != radians) {
+                t.rotationRad = radians;
+                changed |= GeometryDirty.ROTATION;
+            }
+            if (changed != GeometryDirty.NONE) {
+                markGeometry(changed);
+            }
+            return this;
+        }
+
         @Override
         public TransformFacade setPosition(float x, float y) {
             if (handle.world() == null) return this;
@@ -1432,12 +1713,19 @@ public final class PixscapeApiImpl implements PixscapeAPI {
             requirePhysicsMutationAllowed(handle);
             TransformComponent t = t(true);
             if (t == null) return this;
+            position(handle.world(), handle.entityId, t, x, y);
+            return this;
+        }
+
+        private static void position(World world, int id, TransformComponent t, float x, float y) {
             if (t.x != x || t.y != y) {
                 t.x = x;
                 t.y = y;
-                markGeometry(GeometryDirty.POSITION);
+                DirtyTrackerSystem dirty = world.getSystem(DirtyTrackerSystem.class);
+                if (dirty != null) {
+                    dirty.geometry(id, GeometryDirty.POSITION);
+                }
             }
-            return this;
         }
 
         @Override
@@ -1485,14 +1773,20 @@ public final class PixscapeApiImpl implements PixscapeAPI {
             return this;
         }
 
-        @Override
-        public TransformFacade setRotationRad(float radians) {
-            if (handle.world() == null) return this;
+        private void requireRotation(float radians) {
             requireFinite("Transform rotation", radians);
             TransformComponent current = t(false);
             TiledEntityRole.requireTransform(handle.world(), handle.entityId,
                     radians, scaleX(), scaleY(), current == null ? 0f : current.originX, current == null ? 0f : current.originY);
             requirePhysicsMutationAllowed(handle);
+        }
+
+        @Override
+        public TransformFacade setRotationRad(float radians) {
+            if (handle.world() == null) {
+                return this;
+            }
+            requireRotation(radians);
             TransformComponent t = t(true);
             if (t != null && t.rotationRad != radians) {
                 t.rotationRad = radians;
@@ -1527,14 +1821,20 @@ public final class PixscapeApiImpl implements PixscapeAPI {
             return setScale(uniform, uniform);
         }
 
-        @Override
-        public TransformFacade setScale(float sx, float sy) {
-            if (handle.world() == null) return this;
+        private void requireScale(float sx, float sy) {
             requireFinite("Transform scale", sx, sy);
             TransformComponent current = t(false);
             TiledEntityRole.requireTransform(handle.world(), handle.entityId,
                     rotationRad(), sx, sy, current == null ? 0f : current.originX, current == null ? 0f : current.originY);
             requireScaleMutationAllowed(sx, sy);
+        }
+
+        @Override
+        public TransformFacade setScale(float sx, float sy) {
+            if (handle.world() == null) {
+                return this;
+            }
+            requireScale(sx, sy);
             TransformComponent t = t(true);
             if (t != null && (t.scaleX != sx || t.scaleY != sy)) {
                 t.scaleX = sx;
@@ -1625,13 +1925,16 @@ public final class PixscapeApiImpl implements PixscapeAPI {
         }
 
         private static void requirePhysicsMutationAllowed(EntityHandle handle) {
-            World world = handle.world();
+            requirePhysicsMutationAllowed(handle.world(), handle.entityId);
+        }
+
+        private static void requirePhysicsMutationAllowed(World world, int id) {
             if (world == null) return;
             PhysicsPoseAuthority authority = world.getSystem(PhysicsPoseAuthority.class);
             if (authority == null || !authority.isRuntimePhysics()) return;
 
             PhysicsRuntimeBodyComponent runtime = world.getMapper(PhysicsRuntimeBodyComponent.class)
-                    .getSafe(handle.entityId, null);
+                    .getSafe(id, null);
             if (runtime != null && runtime.body != null) {
                 throw new IllegalStateException(
                         "Transform mutation is not allowed while Runtime Physics owns this realized Body.");
@@ -1676,6 +1979,25 @@ public final class PixscapeApiImpl implements PixscapeAPI {
         }
 
         @Override
+        public boolean center(Vector2 out) {
+            if (out == null) {
+                throw new IllegalArgumentException("Expected an output vector");
+            }
+            EntityRef owner = resolvedOwner();
+            if (owner == null) {
+                return false;
+            }
+            World world = handle.world();
+            int id = owner.entityId();
+            WorldTransformState poses = publishedPose(world, id);
+            if (poses == null && needsPublishedPose(world, id)) {
+                return false;
+            }
+            return SpatialActorPose.center(id, world.getMapper(TransformComponent.class).getSafe(id, null),
+                    world.getMapper(SpatialFootprintComponent.class).getSafe(id, null), poses, out);
+        }
+
+        @Override
         public SpatialEntityFacade addFootprint() {
             if (handle.world() != null && !hasOwnFootprint()) {
                 footprint(true);
@@ -1688,7 +2010,7 @@ public final class PixscapeApiImpl implements PixscapeAPI {
         public SpatialEntityFacade removeFootprint() {
             World world = handle.world();
             if (world != null && hasOwnFootprint()) {
-                requireFootprintPublication(world);
+                validateFootprintChange(world, false);
                 world.getMapper(games.pixscape.runtime.component.spatial.SpatialFootprintComponent.class)
                         .remove(handle.entityId);
                 publishFootprintOwnership(world);
@@ -1799,10 +2121,11 @@ public final class PixscapeApiImpl implements PixscapeAPI {
             if (width <= 0f || height <= 0f) {
                 throw new IllegalArgumentException("Normalized Spatial rectangle dimensions must remain strictly positive.");
             }
-            games.pixscape.runtime.spatial.ActorSpatialRectangleData rectangle = activeRectangle(comp(true), true);
-            if (rectangle.x == x && rectangle.y == y && rectangle.width == width && rectangle.height == height) {
+            games.pixscape.runtime.spatial.ActorSpatialRectangleData rectangle = activeRectangle(comp(false), false);
+            if (rectangle != null && rectangle.x == x && rectangle.y == y && rectangle.width == width && rectangle.height == height) {
                 return this;
             }
+            rectangle = activeRectangle(comp(true), true);
             rectangle.x = x;
             rectangle.y = y;
             rectangle.width = width;
@@ -1814,8 +2137,11 @@ public final class PixscapeApiImpl implements PixscapeAPI {
         public SpatialEntityFacade setShadowPivot(float x, float y) {
             if (handle.world() == null) return this;
             requireFinite("Spatial shadow pivot", x, y);
-            games.pixscape.runtime.spatial.ActorSpatialRectangleData rectangle = activeRectangle(comp(true), true);
-            if (rectangle.pivotX == x && rectangle.pivotY == y) return this;
+            games.pixscape.runtime.spatial.ActorSpatialRectangleData rectangle = activeRectangle(comp(false), false);
+            if (rectangle != null && rectangle.pivotX == x && rectangle.pivotY == y) {
+                return this;
+            }
+            rectangle = activeRectangle(comp(true), true);
             rectangle.pivotX = x;
             rectangle.pivotY = y;
             return this;
@@ -1839,12 +2165,18 @@ public final class PixscapeApiImpl implements PixscapeAPI {
             AssetRefComponent asset = world.getMapper(AssetRefComponent.class).getSafe(handle.entityId, null);
             String clip = animation == null ? null : animation.currentClip;
             int assetId = asset == null ? 0 : asset.assetId;
-            if (c.rectangles == null && create)
+            if (!create) {
+                return c.rectangles == null ? null : c.rectangles.resolve(assetId, clip);
+            }
+            if (c.rectangles == null) {
                 c.rectangles = new games.pixscape.runtime.spatial.ActorSpatialRectangles();
-            games.pixscape.runtime.spatial.ActorSpatialRectangleData rectangle = c.rectangles == null ? null : c.rectangles.get(assetId, clip);
-            if (rectangle == null && create) {
-                rectangle = new games.pixscape.runtime.spatial.ActorSpatialRectangleData();
+            }
+            games.pixscape.runtime.spatial.ActorSpatialRectangleData rectangle = c.rectangles.get(assetId, clip);
+            if (rectangle == null) {
+                games.pixscape.runtime.spatial.ActorSpatialRectangleData inherited = c.rectangles.resolve(assetId, clip);
+                rectangle = inherited == null ? new games.pixscape.runtime.spatial.ActorSpatialRectangleData() : inherited.copy();
                 c.rectangles.put(assetId, clip, rectangle);
+                c.rectangles.bindInitial(assetId, clip);
             }
             return rectangle;
         }
@@ -1860,11 +2192,10 @@ public final class PixscapeApiImpl implements PixscapeAPI {
             ComponentMapper<games.pixscape.runtime.component.spatial.SpatialFootprintComponent> mapper =
                     world.getMapper(games.pixscape.runtime.component.spatial.SpatialFootprintComponent.class);
             if (create && !mapper.has(handle.entityId)) {
-                requireFootprintPublication(world);
-                GameObjectHierarchySystem hierarchy = world.getSystem(GameObjectHierarchySystem.class);
+                GameObjectTopologyState topology = validateFootprintChange(world, true);
                 games.pixscape.runtime.service.SpatialRepresentationAuthoring.PreparedSubtree representations =
                         games.pixscape.runtime.service.SpatialRepresentationAuthoring.prepareSubtree(world, handle.entityId,
-                                hierarchy == null ? null : hierarchy.topologyForRemoval());
+                                topology);
                 games.pixscape.runtime.component.spatial.SpatialFootprintComponent result = mapper.create(handle.entityId);
                 representations.apply();
                 publishFootprintOwnership(world);
@@ -1873,11 +2204,14 @@ public final class PixscapeApiImpl implements PixscapeAPI {
             return mapper.getSafe(handle.entityId, null);
         }
 
-        private void requireFootprintPublication(World world) {
+        private GameObjectTopologyState validateFootprintChange(World world, boolean adding) {
             GameObjectHierarchySystem hierarchy = world.getSystem(GameObjectHierarchySystem.class);
-            if (hierarchy != null) {
-                hierarchy.topologyForRemoval();
-            }
+            GameObjectTopologyState topology = hierarchy == null ? null : hierarchy.topologyForRemoval();
+            int entity = handle.entityId;
+            int parent = topology != null && entity < topology.getEntityCapacity() ? topology.parentEntityId[entity] : -1;
+            GameObjectHierarchyValidator.validateLightingChange(world, topology, entity, parent, adding,
+                    adding ? "add footprint" : "remove footprint");
+            return topology;
         }
 
         private void publishFootprintOwnership(World world) {
@@ -2010,6 +2344,37 @@ public final class PixscapeApiImpl implements PixscapeAPI {
                 d.width = width;
                 d.height = height;
                 markGeometry(GeometryDirty.SIZE);
+            }
+            return this;
+        }
+
+        @Override
+        public float altitude() {
+            World world = spriteCapabilityWorld(handle);
+            if (world == null) {
+                return 0f;
+            }
+            int e = handle.entityId;
+            SurfaceLightingComponent surface = world.getMapper(SurfaceLightingComponent.class).getSafe(e, null);
+            return surface != null && SpriteSurfaceSupport.usesSpriteAltitude(world, e, surface) ? surface.altitude : 0f;
+        }
+
+        @Override
+        public SpriteFacade setAltitude(float altitude) {
+            World world = spriteCapabilityWorld(handle);
+            if (world == null) {
+                return this;
+            }
+            requireFinite("Sprite altitude", altitude);
+            int e = handle.entityId;
+            ComponentMapper<SurfaceLightingComponent> surfaces = world.getMapper(SurfaceLightingComponent.class);
+            SurfaceLightingComponent surface = surfaces.getSafe(e, null);
+            if (!SpriteSurfaceSupport.usesSpriteAltitude(world, e, surface)) {
+                throw new IllegalStateException("Entity " + e + " requires a classic non-Spatial sprite for sprite altitude.");
+            }
+            if ((surface == null ? 0f : surface.altitude) != altitude) {
+                surfaces.create(e).altitude = altitude;
+                markGeometry(GeometryDirty.POSITION);
             }
             return this;
         }
@@ -2480,6 +2845,10 @@ public final class PixscapeApiImpl implements PixscapeAPI {
         private final PixscapeEngine engine;
         private final EntityHandle handle;
 
+        // A frame is a texture-free publication witness. The facade already owns the entity handle.
+        private AtlasRegionMetadata validatedFrame;
+        private int validatedAssetId;
+
         AnimationFacadeImpl(PixscapeEngine engine, EntityHandle handle) {
             this.engine = engine;
             this.handle = handle;
@@ -2501,6 +2870,56 @@ public final class PixscapeApiImpl implements PixscapeAPI {
             if (anim() == null) return false;
             AnimationDef def = activeDef();
             return def != null && def.clip(clipName) != null;
+        }
+
+        @Override
+        public boolean hasAnimation(int animationAssetId, String clipName) {
+            return canPlay(engine.getAnimationRegistry().getByAssetId(animationAssetId), clipName);
+        }
+
+        @Override
+        public boolean hasAnimation(String animationName, String clipName) {
+            return canPlay(engine.getAnimationRegistry().getByName(animationName), clipName);
+        }
+
+        @Override
+        public AnimationFacade addAnimation(int animationAssetId) {
+            World world = animationCapabilityWorld(handle);
+            return world == null ? this : addAnimation(world, requireDefinition(animationAssetId));
+        }
+
+        @Override
+        public AnimationFacade addAnimation(String animationName) {
+            World world = animationCapabilityWorld(handle);
+            return world == null ? this : addAnimation(world, requireDefinition(animationName));
+        }
+
+        private AnimationFacade addAnimation(World world, AnimationDef def) {
+            int id = def.assetId();
+            AssetRefComponent asset = world.getMapper(AssetRefComponent.class).get(handle.entityId);
+            requireSpriteBinding(engine, id, asset.atlasTag);
+            AnimationComponent animation = world.getMapper(AnimationComponent.class).get(handle.entityId);
+            if (!animation.animationAssetIds.contains(id)) {
+                animation.animationAssetIds.add(id);
+            }
+            return this;
+        }
+
+        private boolean canPlay(AnimationDef def, String requestedClip) {
+            World world = animationCapabilityWorld(handle);
+            if (world == null || def == null) {
+                return false;
+            }
+            AnimationComponent animation = world.getMapper(AnimationComponent.class).get(handle.entityId);
+            if (!animation.animationAssetIds.contains(def.assetId())) {
+                return false;
+            }
+            String clipName = requestedClip != null ? requestedClip : def.currentClip();
+            if (def.clip(clipName) == null) {
+                return false;
+            }
+            AssetRefComponent assetRef = world.getMapper(AssetRefComponent.class).get(handle.entityId);
+            return findSpriteBinding(engine, def.assetId(), assetRef.atlasTag) != null;
         }
 
         @Override
@@ -2535,6 +2954,7 @@ public final class PixscapeApiImpl implements PixscapeAPI {
             if (a != null) {
                 a.playing = false;
                 a.stateTime = 0f;
+                a.manualFrame = -1;
                 a.frame = -1;
                 markMaterial();
             }
@@ -2546,6 +2966,7 @@ public final class PixscapeApiImpl implements PixscapeAPI {
             AnimationComponent a = anim();
             if (a != null) {
                 a.stateTime = 0f;
+                a.manualFrame = -1;
                 a.frame = -1;
                 a.playing = true;
                 markMaterial();
@@ -2611,6 +3032,10 @@ public final class PixscapeApiImpl implements PixscapeAPI {
                 throw new IllegalArgumentException(
                         "Animation fps must be finite and >= 0, got " + fps + ".");
             }
+            if (a.fps == 0f && fps > 0f && a.manualFrame >= 0 && a.stateTime == 0d) {
+                int local = Math.abs(a.manualFrame - requireClip(activeDef(), a.currentClip).start());
+                a.stateTime = frameStart(local, fps);
+            }
             a.fps = fps;
             return this;
         }
@@ -2621,6 +3046,7 @@ public final class PixscapeApiImpl implements PixscapeAPI {
             if (a != null) {
                 requireFinite("Animation state time", stateTime);
                 a.stateTime = Math.max(0f, stateTime);
+                a.manualFrame = -1;
                 a.frame = -1;
                 markMaterial();
             }
@@ -2652,10 +3078,7 @@ public final class PixscapeApiImpl implements PixscapeAPI {
             AnimationDef def = activeDef();
             AnimationClipDef clip = def != null ? def.clip(a.currentClip) : null;
             if (clip == null) return false;
-            int start = Math.max(0, clip.start());
-            int end = Math.max(0, clip.end());
-            int count = Math.abs(end - start) + 1;
-            return count > 0 && a.stateTime >= count / a.fps;
+            return a.stateTime >= clip.frameCount() / a.fps;
         }
 
         private AnimationComponent anim() {
@@ -2694,8 +3117,20 @@ public final class PixscapeApiImpl implements PixscapeAPI {
             World world = animationCapabilityWorld(handle);
             if (world == null) return this;
 
-            AnimationComponent animation = world.getMapper(AnimationComponent.class)
-                    .get(handle.entityId);
+            AnimationComponent animation = world.getMapper(AnimationComponent.class).get(handle.entityId);
+            AssetRefComponent asset = world.getMapper(AssetRefComponent.class).get(handle.entityId);
+            AnimationClipDef clip = requireSelection(animation, asset, def, requestedClip);
+            asset.assetId = def.assetId();
+            animation.fps = def.fps();
+            selectClip(animation, clip.name());
+            if (startPlaying) {
+                animation.playing = true;
+            }
+            return this;
+        }
+
+        private AnimationClipDef requireSelection(AnimationComponent animation, AssetRefComponent asset,
+                                                  AnimationDef def, String requestedClip) {
             if (!animation.animationAssetIds.contains(def.assetId())) {
                 throw new IllegalArgumentException(
                         "Animation entity " + handle.entityId + " does not own Animation asset #"
@@ -2703,31 +3138,88 @@ public final class PixscapeApiImpl implements PixscapeAPI {
             }
 
             String clipName = requestedClip != null ? requestedClip : def.currentClip();
-            requireClip(def, clipName);
+            AnimationClipDef clip = requireClip(def, clipName);
+            int assetId = def.assetId();
+            AtlasRuntimeService atlas = engine.getAtlasRuntimeService();
+            // Unloading can retire a publication without advancing its revision.
+            if (atlas == null || atlas.publicationReadStamp() == 0) {
+                validatedFrame = null;
+                requireSpriteBinding(engine, assetId, asset.atlasTag);
+            } else if (validatedAssetId != assetId || validatedFrame == null
+                    || !atlas.isCurrent(asset.atlasTag, validatedFrame)) {
+                validatedFrame = requireSpriteBinding(engine, assetId, asset.atlasTag).metadata();
+                validatedAssetId = assetId;
+            }
+            return clip;
+        }
 
-            AssetRefComponent assetRef = world.getMapper(AssetRefComponent.class)
-                    .get(handle.entityId);
-            requireSpriteBinding(engine, def.assetId(), assetRef.atlasTag);
+        private static AnimationClipDef requireClip(AnimationDef def, String clipName) {
+            AnimationClipDef clip = def == null ? null : def.clip(clipName);
+            if (clip == null) {
+                throw new IllegalArgumentException("Unknown or blank animation clip: '" + clipName + "'.");
+            }
+            return clip;
+        }
 
-            assetRef.assetId = def.assetId();
-            animation.currentClip = clipName;
-            animation.fps = def.fps();
-            animation.stateTime = 0f;
-            animation.frame = -1;
-            if (startPlaying) animation.playing = true;
-            markMaterial();
+        private static double frameStart(int frame, float fps) {
+            // Use the automatic clock's rounded interval. Zero FPS has no time axis.
+            return frame == 0 || fps == 0f ? 0d : frame * (double) (1f / fps);
+        }
+
+        @Override
+        public AnimationFacade setLocalFrame(int frame) {
+            AnimationComponent a = anim();
+            if (a == null) {
+                return this;
+            }
+            AnimationClipDef clip = requireClip(activeDef(), a.currentClip);
+            if (frame < 0 || frame >= clip.frameCount()) {
+                throw new IllegalArgumentException("Local frame " + frame + " outside clip '" + a.currentClip + "'.");
+            }
+            a.stateTime = frameStart(frame, a.fps);
+            a.manualFrame = AnimationGeometry.globalFrame(clip.start(), clip.end(), frame);
             return this;
         }
 
-        private static void requireClip(AnimationDef def, String clipName) {
-            if (def == null || def.clip(clipName) == null) {
-                throw new IllegalArgumentException(
-                        "Unknown or blank animation clip: '" + clipName + "'.");
+        @Override
+        public AnimationFacade sampleClip(int assetId, String clipName, float elapsed, Playback playback) {
+            AnimationComponent a = anim();
+            if (a == null) {
+                return this;
             }
+            requireFinite("Clip time", elapsed);
+            if (playback == null) {
+                throw new IllegalArgumentException("Expected a clip playback mode.");
+            }
+            AnimationDef def = requireDefinition(assetId);
+            AssetRefComponent asset = handle.world().getMapper(AssetRefComponent.class).get(handle.entityId);
+            AnimationClipDef clip = requireSelection(a, asset, def, clipName);
+            boolean loop = playback == Playback.LOOP;
+            float time = Math.max(0f, elapsed);
+            if (!loop) {
+                time = Math.min(time, clip.duration());
+            }
+            int frame = AnimationGeometry.sample(clip, def.fps(), time, loop);
+            if (asset.assetId != assetId || !clip.name().equals(a.currentClip)) {
+                asset.assetId = assetId;
+                a.currentClip = clip.name();
+                a.frame = -1;
+                markMaterial();
+            } else if (a.manualFrame == frame && a.stateTime == time && !a.playing
+                    && a.loop == loop && a.fps == def.fps()) {
+                return this;
+            }
+            a.fps = def.fps();
+            a.loop = loop;
+            a.playing = false;
+            a.stateTime = time;
+            a.manualFrame = frame;
+            return this;
         }
 
         private void selectClip(AnimationComponent animation, String clipName) {
             animation.currentClip = clipName;
+            animation.manualFrame = -1;
             animation.frame = -1;
             animation.stateTime = 0f;
             markMaterial();
@@ -2750,6 +3242,19 @@ public final class PixscapeApiImpl implements PixscapeAPI {
         @Override
         public boolean exists() {
             return emitter(false) != null;
+        }
+
+        @Override
+        public ParticleEffect prepareEffect() {
+            World world = handle.world();
+            if (world == null) {
+                return null;
+            }
+            RenderParticleSyncSystem particles = world.getSystem(RenderParticleSyncSystem.class);
+            if (particles == null) {
+                throw new IllegalStateException("Required Runtime particle system is missing.");
+            }
+            return particles.prepareEffect(handle.entityId);
         }
 
         @Override
@@ -2846,7 +3351,11 @@ public final class PixscapeApiImpl implements PixscapeAPI {
 
         @Override
         public ParticleFacade complete() {
-            ParticleEmitterComponent c = emitter(false);
+            requestCompletion(emitter(false));
+            return this;
+        }
+
+        private static void requestCompletion(ParticleEmitterComponent c) {
             if (c != null) {
                 c.looping = false;
                 c.autoRemoveWhenComplete = true;
@@ -2855,7 +3364,6 @@ public final class PixscapeApiImpl implements PixscapeAPI {
                 c.restartRequested = false;
                 c.completionRequested = true;
             }
-            return this;
         }
 
         @Override
@@ -3367,12 +3875,22 @@ public final class PixscapeApiImpl implements PixscapeAPI {
 
         @Override
         public AssetRegionRef region(String name) {
-            return new AssetRegionRefImpl(requireByName(name));
+            return requireByName(name).reference(0);
         }
 
         @Override
         public AssetRegionRef region(int assetId) {
-            return new AssetRegionRefImpl(requireById(assetId));
+            return region(assetId, 0);
+        }
+
+        @Override
+        public AssetRegionRef region(int assetId, int frameIndex) {
+            return requireById(assetId).reference(frameIndex);
+        }
+
+        @Override
+        public Pixmap createPixmap(AssetRegionRef region) {
+            return ((SceneDrawing) engine.api().render()).copyPixels(region);
         }
 
         @Override
@@ -3423,47 +3941,6 @@ public final class PixscapeApiImpl implements PixscapeAPI {
         }
     }
 
-    static final class AssetRegionRefImpl implements AssetRegionRef {
-        private final int assetId;
-        private final String name;
-        private final TextureRegion region;
-        private final float width;
-        private final float height;
-
-        AssetRegionRefImpl(AtlasAssetBinding binding) {
-            this.assetId = binding.assetId();
-            this.name = normalizedName(binding.regionGroup());
-            this.region = new TextureRegion(binding.firstRegion());
-            this.width = binding.metadata().pixelWidth();
-            this.height = binding.metadata().pixelHeight();
-        }
-
-        @Override
-        public int assetId() {
-            return assetId;
-        }
-
-        @Override
-        public String name() {
-            return name;
-        }
-
-        @Override
-        public TextureRegion region() {
-            return region;
-        }
-
-        @Override
-        public float width() {
-            return width;
-        }
-
-        @Override
-        public float height() {
-            return height;
-        }
-    }
-
     static final class SpritesApiImpl implements SpritesAPI {
         private final PixscapeEngine engine;
         private final EntitiesAPI entities;
@@ -3486,13 +3963,17 @@ public final class PixscapeApiImpl implements PixscapeAPI {
         }
 
         SpriteRef spawn(AtlasAssetBinding binding, float x, float y) {
+            return new SpriteRefImpl(spawnEntity(binding, x, y));
+        }
+
+        EntityRef spawnEntity(AtlasAssetBinding binding, float x, float y) {
             int entityId = createSpriteEntity(
                     engine,
                     binding,
                     currentAtlasTag(engine),
                     x,
                     y);
-            return new SpriteRefImpl(entities.ofEntityId(entityId));
+            return entities.ofEntityId(entityId);
         }
     }
 
@@ -3576,7 +4057,7 @@ public final class PixscapeApiImpl implements PixscapeAPI {
         }
     }
 
-    static final class AnimationsApiImpl implements AnimationsAPI {
+    final class AnimationsApiImpl implements AnimationsAPI {
         private final PixscapeEngine engine;
         private final EntitiesAPI entities;
         private final AssetsApiImpl assets;
@@ -3614,6 +4095,80 @@ public final class PixscapeApiImpl implements PixscapeAPI {
         }
 
         @Override
+        public Effect prepareEffect(String name, int layer, int order, float originX, float originY, float scale) {
+            sceneLayers.requireLayerIndex(layer);
+            requireFinite("Effect origin", originX, originY);
+            requireFinite("Effect scale", scale);
+            AnimationDef def = (AnimationDef) definition(name);
+            AtlasAssetBinding binding = assets.requireById(def.assetId());
+            AnimationClipDef clip = def.clip(def.currentClip());
+            AtlasRegionMetadata first = binding.frameAt(Math.min(clip.start(), binding.regionCount() - 1));
+            AnimationReference reference = AnimationGeometry.reference(
+                    first, 0, 0, clip.anchorX(), clip.anchorY(), clip.flipX());
+            ActionsAPI clock = actions();
+            return new Effect() {
+                private final EntityHandle slot = entityReferences.capture(-1);
+                private final EntityRef actor = new EntityRefImpl(engine, ecs, sceneLayers, slot);
+                private long tracking;
+
+                @Override
+                public long start(ActionDefinition attachment) {
+                    stop();
+                    entityReferences.bindCurrentWorld();
+                    if (slot.worldGeneration != entityReferences.worldGeneration || clock != actions()) {
+                        throw new IllegalStateException("Prepared animation belongs to a previous scene.");
+                    }
+                    int id = createSpriteEntity(engine, binding, currentAtlasTag(engine), 0, 0);
+                    slot.entityId = id;
+                    slot.entityGeneration = entityReferences.generation(id);
+                    try {
+                        configureAnimationFromDef(engine, id, def, binding, reference);
+                        actor.renderOrder().set(layer, order);
+                        actor.transform().setOrigin(originX, originY).setScale(scale);
+                        actor.animation().pause();
+                        tracking = clock.start(actor, attachment);
+                        return tracking;
+                    } catch (RuntimeException | Error failure) {
+                        stop();
+                        throw failure;
+                    }
+                }
+
+                @Override
+                public boolean sync() {
+                    return tracking != 0 && clock.sync(tracking);
+                }
+
+                @Override
+                public void time(float seconds) {
+                    if (slot.exists()) {
+                        actor.animation().setStateTime(seconds);
+                    }
+                }
+
+                @Override
+                public int entityId() {
+                    return slot.exists() ? slot.entityId : -1;
+                }
+
+                @Override
+                public void stop() {
+                    if (slot.entityId >= 0) {
+                        if (tracking != 0) {
+                            clock.cancel(tracking);
+                            tracking = 0;
+                        }
+                        if (slot.exists()) {
+                            actor.remove();
+                        }
+                        slot.entityId = -1;
+                        slot.entityGeneration = 0;
+                    }
+                }
+            };
+        }
+
+        @Override
         public AnimationRef spawn(int assetId, float x, float y) {
             AnimationDef def = engine.getAnimationRegistry().getByAssetId(assetId);
             if (def == null) {
@@ -3621,9 +4176,9 @@ public final class PixscapeApiImpl implements PixscapeAPI {
                         "Unknown Animation asset id: " + assetId + ".");
             }
             AtlasAssetBinding binding = assets.requireById(def.assetId());
-            SpriteRef sprite = sprites.spawn(binding, x, y);
-            configureAnimationFromDef(engine, sprite.entityId(), def);
-            return new AnimationRefImpl(sprite.entity());
+            EntityRef entity = sprites.spawnEntity(binding, x, y);
+            configureAnimationFromDef(engine, entity.entityId(), def, binding);
+            return new AnimationRefImpl(entity);
         }
 
         @Override
@@ -3639,9 +4194,9 @@ public final class PixscapeApiImpl implements PixscapeAPI {
                         "Animation '" + name + "' is not available in current scene atlas. Add it to Runtime Availability before export."
                 );
             }
-            SpriteRef sprite = sprites.spawn(binding, x, y);
-            configureAnimationFromDef(engine, sprite.entityId(), def);
-            return new AnimationRefImpl(sprite.entity());
+            EntityRef entity = sprites.spawnEntity(binding, x, y);
+            configureAnimationFromDef(engine, entity.entityId(), def, binding);
+            return new AnimationRefImpl(entity);
         }
 
         @Override
@@ -3730,13 +4285,537 @@ public final class PixscapeApiImpl implements PixscapeAPI {
         }
     }
 
-    static final class ParticlesApiImpl implements ParticlesAPI {
-        private final PixscapeEngine engine;
-        private final EntitiesAPI entities;
+    /**
+     * INTERNAL scene load step after simulation preparation. Visit the authored particle
+     * subscription and the declarations once, never during source lookup or playback.
+     */
+    public void prepareParticleControls(String atlas, Array<String> paths, ObjectIntMap<String> reserves) {
+        World world = requireWorld(engine);
+        String tag = isBlank(atlas) ? "main" : atlas.trim();
+        IntBag ids = world.getAspectSubscriptionManager().get(
+                Aspect.all(ParticleEmitterComponent.class, TransformComponent.class)).getEntities();
+        ComponentMapper<ParticleEmitterComponent> emitters = world.getMapper(ParticleEmitterComponent.class);
+        for (int i = 0; i < ids.size(); i++) {
+            ParticleEmitterComponent emitter = emitters.get(ids.get(i));
+            if (emitter != null && emitter.effectPath != null && !emitter.effectPath.isEmpty()
+                    && emitter.atlasTag != null && tag.equals(emitter.atlasTag.trim())) {
+                String path = normalizeEffectPath(emitter.effectPath);
+                emissions(world).controls(tag, path, reserves.get(path, 1));
+            }
+        }
+        if (paths != null) {
+            for (int i = 0; i < paths.size; i++) {
+                String path = normalizeEffectPath(paths.get(i));
+                emissions(world).controls(tag, path, reserves.get(path, 1));
+            }
+        }
+    }
 
-        ParticlesApiImpl(PixscapeEngine engine, EntitiesAPI entities) {
-            this.engine = engine;
-            this.entities = entities;
+    private Emissions emissions(World world) {
+        entityReferences.bind(world);
+        if (entityReferences.emissions == null) {
+            entityReferences.emissions = new Emissions(this);
+        }
+        return entityReferences.emissions;
+    }
+
+    // The tracker owns this index only until World retirement. A retained source cannot
+    // retain the engine, World, native effects or user initializers through it afterwards.
+    private static final class Emissions {
+        PixscapeApiImpl api;
+        final IntMap<Emission> byEntity;
+        final LongMap<Emission> byToken;
+        private final ObjectMap<String, ObjectMap<String, Controls>> atlases = new ObjectMap<>(1);
+        private int reserved;
+
+        Emissions(PixscapeApiImpl api) {
+            this.api = api;
+            byEntity = new IntMap<>(4);
+            byToken = new LongMap<>(4);
+        }
+
+        // The same normalized keys as ParticleRuntimeAvailability. Repeated declarations
+        // and additional sources never add another reserve. Authoring can publish late.
+        Controls controls(String tag, String path, int capacity) {
+            ObjectMap<String, Controls> resources = atlases.get(tag);
+            if (resources == null) {
+                resources = new ObjectMap<>(4);
+                atlases.put(tag, resources);
+            }
+            Controls pool = resources.get(path);
+            if (pool == null) {
+                reserve(capacity);
+                pool = new Controls(capacity);
+                resources.put(path, pool);
+            }
+            return pool;
+        }
+
+        private void reserve(int capacity) {
+            int used = Math.max(reserved, byEntity.size);
+            if (capacity > (1 << 29) - used) {
+                throw new IllegalArgumentException("Particle control index too large");
+            }
+            int total = used + capacity;
+            byEntity.ensureCapacity(total + 1 - byEntity.size);
+            byToken.ensureCapacity(total + 1 - byToken.size);
+            reserved = total;
+        }
+
+        void removed(int id) {
+            Emission entry = byEntity.remove(id);
+            if (entry != null) {
+                byToken.remove(entry.token);
+                entry.detach();
+                Controls controls = entry.source.controls;
+                entry.source = null;
+                controls.free(entry);
+            }
+        }
+
+        void retire() {
+            api = null;
+            byEntity.clear();
+            byToken.clear();
+            atlases.clear();
+        }
+    }
+
+    private static final class Controls extends Pool<Emission> {
+        Controls(int capacity) {
+            super(capacity);
+            fill(capacity);
+        }
+
+        @Override
+        protected Emission newObject() {
+            return new Emission();
+        }
+    }
+
+    /** INTERNAL. Only the scene clock receives this pooled capability, never application code. */
+    public static final class Emission implements ActionTarget.Position, ActionTarget.LayerPoint,
+            ActionTarget.Rotation, ActionTarget.Scale, ActionTarget.Removable {
+        private Source source;
+        private long token;
+        private long follow;
+        private int id, generation, layer;
+        private boolean stopped, whole;
+        private float rotation, sx, sy;
+        private java.util.function.Consumer<Object> cancel;
+
+        private Emission() {
+        }
+
+        public void detachOnStop(java.util.function.Consumer<Object> cancel) {
+            this.cancel = cancel;
+        }
+
+        private void detach() {
+            follow = 0;
+            stopped = true;
+            if (cancel != null) {
+                cancel.accept(this);
+                cancel = null;
+            }
+        }
+
+        @Override
+        public boolean alive() {
+            return !stopped && source != null && source.entityId(token) == id;
+        }
+
+        @Override
+        public int layer() {
+            return layer;
+        }
+
+        private TransformComponent transform() {
+            return source.scope.api.entityReferences.world.getMapper(TransformComponent.class).get(id);
+        }
+
+        @Override
+        public float x() {
+            return transform().x;
+        }
+
+        @Override
+        public float y() {
+            return transform().y;
+        }
+
+        @Override
+        public void setPosition(float x, float y) {
+            source.setPosition(token, x, y);
+        }
+
+        @Override
+        public float rotationRad() {
+            return rotation;
+        }
+
+        @Override
+        public void setRotationRad(float radians) {
+            source.directionRad(token, radians);
+        }
+
+        @Override
+        public float scaleX() {
+            return sx;
+        }
+
+        @Override
+        public float scaleY() {
+            return sy;
+        }
+
+        @Override
+        public void setScale(float x, float y) {
+            requireFinite("Particle scale", x, y);
+            sx = Math.abs(x);
+            sy = Math.abs(y);
+            effect().size(sx, sy);
+        }
+
+        @Override
+        public void remove() {
+            source.remove(token);
+        }
+
+        private PooledEffect effect() {
+            return (PooledEffect) source.scope.api.entityReferences.world
+                    .getSystem(RenderParticleSyncSystem.class).prepareEffect(id);
+        }
+    }
+
+    /** INTERNAL. Route the borrow directly to its owning clock without returning a pooled alias. */
+    public static long startEmission(ActionsAPI clock, ParticleSource source, long token, ActionDefinition action) {
+        if (source instanceof Source) {
+            Source owner = (Source) source;
+            Emission entry = owner.active(token);
+            if (entry != null && owner.scope.api.actions() == clock) {
+                return clock.start(entry, action);
+            }
+        }
+        throw new IllegalArgumentException("Expected a live emission of this scene and source.");
+    }
+
+    private static final class Source implements ParticleSource {
+        // A single scalar allocator across engines prevents collisions even for copied tokens.
+        // Never wrap, including after World replacement.
+        private static long lastToken;
+
+        private static synchronized long nextToken() {
+            // Action tokens are positive. Crossing the two opaque handles must be harmless.
+            if (lastToken == Long.MIN_VALUE) {
+                throw new IllegalStateException("Particle emission tokens exhausted");
+            }
+            return --lastToken;
+        }
+
+        private final Emissions scope;
+        private final String path;
+        private final String atlas;
+        private final Controls controls;
+        private int layer;
+        private int order;
+        private float size = 1f;
+        private boolean ignoreAmbient;
+        private boolean loop;
+
+        Source(Emissions scope, String path, String atlas) {
+            this.scope = scope;
+            this.path = path;
+            this.atlas = atlas;
+            controls = scope.controls(atlas, path, 1);
+        }
+
+        private PixscapeApiImpl owner() {
+            PixscapeApiImpl api = scope.api;
+            if (api == null || api.entityReferences.world != api.engine.getWorld()) {
+                throw new IllegalStateException("Particle source belongs to a retired World");
+            }
+            return api;
+        }
+
+        @Override
+        public ParticleSource layer(String name) {
+            layer = owner().sceneLayers.requireIndex(name);
+            return this;
+        }
+
+        @Override
+        public ParticleSource layer(int index) {
+            layer = owner().sceneLayers.requireLayerIndex(index);
+            return this;
+        }
+
+        @Override
+        public ParticleSource order(int zIndex) {
+            RenderOrderFacadeImpl.validateZIndex(zIndex, "particle source");
+            order = zIndex;
+            return this;
+        }
+
+        @Override
+        public ParticleSource size(float multiplier) {
+            if (multiplier < 0f || !isFinite(multiplier)) {
+                throw new IllegalArgumentException("Invalid particle size " + multiplier);
+            }
+            size = multiplier;
+            return this;
+        }
+
+        @Override
+        public ParticleSource ignoreAmbientLighting(boolean ignore) {
+            ignoreAmbient = ignore;
+            return this;
+        }
+
+        @Override
+        public ParticleSource loop(boolean looping) {
+            loop = looping;
+            return this;
+        }
+
+        @Override
+        public long play(float x, float y) {
+            return play(x, y, null);
+        }
+
+        @Override
+        public long play(float x, float y, Initializer initializer) {
+            return start(x, y, loop, initializer);
+        }
+
+        @Override
+        public long playFollowing(ActionDefinition follow) {
+            if (!(follow instanceof Motion)) {
+                throw new IllegalArgumentException("Expected a direct follow motion.");
+            }
+            ActionsAPI clock = owner().actions();
+            long token = play(0, 0);
+            try {
+                Emission entry = scope.byToken.get(token);
+                entry.follow = clock.start(this, token, follow);
+                if (!clock.sync(entry.follow)) {
+                    throw new IllegalStateException("Could not place the new particle emission.");
+                }
+                return token;
+            } catch (RuntimeException | Error failure) {
+                remove(token);
+                throw failure;
+            }
+        }
+
+        @Override
+        public boolean sync(long token) {
+            Emission entry = active(token);
+            return entry != null && entry.follow != 0 && scope.api.actions().sync(entry.follow);
+        }
+
+        @Override
+        public void cancelFollow(long token) {
+            Emission entry = active(token);
+            if (entry != null && entry.follow != 0) {
+                scope.api.actions().cancel(entry.follow);
+                entry.follow = 0;
+            }
+        }
+
+        @Override
+        public long oneshot(float x, float y) {
+            return oneshot(x, y, null);
+        }
+
+        @Override
+        public long oneshot(float x, float y, Initializer initializer) {
+            return start(x, y, false, initializer);
+        }
+
+        private long start(float x, float y, boolean looping, Initializer initializer) {
+            PixscapeApiImpl api = owner();
+            World world = api.entityReferences.world;
+            requireFinite("Particle position", x, y);
+            api.sceneLayers.requireLayerIndex(layer);
+            requirePreparedParticle(world, path, atlas);
+            long token = nextToken();
+            int id = world.create();
+            try {
+                initializeParticle(world, id, path, atlas, x, y, looping);
+                EntityIndexComponent index = world.getMapper(EntityIndexComponent.class).get(id);
+                RenderOrderFacadeImpl.apply(world, id, index, layer, order);
+                ParticleEmitterComponent emitter = world.getMapper(ParticleEmitterComponent.class).get(id);
+                emitter.ignoreAmbientLighting = ignoreAmbient;
+                emitter.restartRequested = !looping;
+                if (size != 1f) {
+                    world.getMapper(ParticleOverridesComponent.class).create(id).sizeMul = size;
+                }
+                if (initializer != null) {
+                    initializer.configure(world.getSystem(RenderParticleSyncSystem.class).prepareEffect(id));
+                }
+                Emission entry = controls.obtain();
+                entry.layer = layer;
+                entry.rotation = 0;
+                entry.sx = entry.sy = 1;
+                entry.stopped = entry.whole = false;
+                entry.source = this;
+                entry.token = token;
+                entry.id = id;
+                entry.generation = api.entityReferences.generation(id);
+                scope.byEntity.put(id, entry);
+                scope.byToken.put(token, entry);
+                return token;
+            } catch (RuntimeException | Error failure) {
+                // RenderParticleSyncSystem owns even a loan made before Artemis insertion.
+                world.delete(id);
+                throw failure;
+            }
+        }
+
+        @Override
+        public int entityId(long token) {
+            return entityId(scope.byToken.get(token));
+        }
+
+        private int entityId(Emission entry) {
+            if (entry == null || entry.source != this || scope.api == null) {
+                return -1;
+            }
+            EntityReferenceTracker tracker = scope.api.entityReferences;
+            int id = entry.id;
+            return tracker.world == tracker.engine.getWorld()
+                    && tracker.entityGenerations[id] == entry.generation
+                    && EntityReferenceTracker.isActive(tracker.world, id) ? id : -1;
+        }
+
+        @Override
+        public boolean isActive(long token) {
+            return entityId(token) >= 0;
+        }
+
+        private Emission active(long token) {
+            Emission entry = scope.byToken.get(token);
+            return entry != null && !entry.stopped && entityId(entry) >= 0 ? entry : null;
+        }
+
+        @Override
+        public void moveWholeEffect(long token, boolean enabled) {
+            Emission entry = active(token);
+            if (entry != null) {
+                entry.whole = enabled;
+            }
+        }
+
+        @Override
+        public void directionDeg(long token, float degrees, boolean mirrorX) {
+            Emission entry = active(token);
+            if (entry != null) {
+                requireFinite("Particle direction", degrees);
+                entry.effect().direction(degrees, mirrorX);
+                entry.rotation = degrees * com.badlogic.gdx.math.MathUtils.degreesToRadians;
+            }
+        }
+
+        @Override
+        public void set(long token, int emitter, Parameter parameter, float multiplier) {
+            Emission entry = active(token);
+            if (entry != null) {
+                if (parameter == null || !Float.isFinite(multiplier) || multiplier < 0) {
+                    throw new IllegalArgumentException("Expected a valid particle multiplier.");
+                }
+                entry.effect().control(emitter, parameter, multiplier, -1);
+                if (parameter == Parameter.SIZE && emitter == -1) {
+                    entry.sx = entry.sy = multiplier;
+                }
+            }
+        }
+
+        @Override
+        public void tint(long token, int emitter, int rgba) {
+            Emission entry = active(token);
+            if (entry != null) {
+                entry.effect().control(emitter, null, 0, rgba);
+            }
+        }
+
+        @Override
+        public void setPosition(long token, float x, float y) {
+            Emission entry = active(token);
+            if (entry != null) {
+                int id = entry.id;
+                World world = scope.api.entityReferences.world;
+                requireFinite("Transform position", x, y);
+                TransformFacadeImpl.requirePhysicsMutationAllowed(world, id);
+                TransformComponent t = world.getMapper(TransformComponent.class).getSafe(id, null);
+                if (t != null) {
+                    if (entry.whole) {
+                        entry.effect().moveWhole(x, y);
+                    }
+                    TransformFacadeImpl.position(world, id, t, x, y);
+                }
+            }
+        }
+
+        @Override
+        public void complete(long token) {
+            Emission entry = active(token);
+            if (entry != null) {
+                int id = entry.id;
+                entry.detach();
+                ParticleFacadeImpl.requestCompletion(scope.api.entityReferences.world
+                        .getMapper(ParticleEmitterComponent.class).getSafe(id, null));
+            }
+        }
+
+        @Override
+        public void remove(long token) {
+            int id = entityId(token);
+            if (id >= 0) {
+                scope.byToken.get(token).detach();
+                EntityReferenceTracker tracker = scope.api.entityReferences;
+                tracker.removals.schedule(tracker.world, id);
+            }
+        }
+    }
+
+    final class ParticlesApiImpl implements ParticlesAPI {
+        @Override
+        public ParticleSource createSource(String effectPath) {
+            World world = requireWorld(engine);
+            String path = normalizeEffectPath(effectPath);
+            String tag = currentAtlasTag(engine).trim();
+            requirePreparedParticle(world, path, tag);
+            sceneLayers.bind(world);
+            return new Source(emissions(world), path, tag);
+        }
+
+        private final Object owner = new Object();
+
+        private SceneDrawing scene() {
+            return (SceneDrawing) engine.api().render();
+        }
+
+        @Override
+        public ParticleEffect copyPrepared(String effectName) {
+            return scene().acquire(owner, effectName);
+        }
+
+        @Override
+        public void releaseCopy(ParticleEffect copy) {
+            if (!ParticleCopies.released(owner, copy)) {
+                scene().release(copy);
+            }
+        }
+
+        @Override
+        public int ageMillis(Particle particle) {
+            return scene().particles().age(particle);
+        }
+
+        @Override
+        public AssetRegionRef copyQuad(Particle particle, Quad out) {
+            return scene().copyQuad(particle, out);
         }
 
         @Override
@@ -4748,6 +5827,29 @@ public final class PixscapeApiImpl implements PixscapeAPI {
 
         GameObjectsApiImpl(PixscapeEngine engine) {
             this.engine = engine;
+        }
+
+        @Override
+        public EntityRef[] findRoots(String asset) {
+            String source = GameObjectAssetId.normalize(asset);
+            World world = engine.getWorld();
+            if (world == null) {
+                throw new IllegalStateException("Game Object queries require an active World.");
+            }
+
+            IntBag ids = world.getAspectSubscriptionManager().get(Aspect.all(GameObjectComponent.class)).getEntities();
+            ComponentMapper<GameObjectComponent> objects = world.getMapper(GameObjectComponent.class);
+            EntitiesAPI entities = engine.api().entities();
+            // Callers may remove roots while iterating, so keep the live subscription private.
+            java.util.ArrayList<EntityRef> matches = new java.util.ArrayList<>();
+            for (int i = 0, n = ids.size(); i < n; i++) {
+                int id = ids.get(i);
+                GameObjectComponent root = objects.getSafe(id, null);
+                if (root != null && source.equals(root.sourceAssetId) && entities.existsEntityId(id)) {
+                    matches.add(entities.ofEntityId(id));
+                }
+            }
+            return matches.toArray(new EntityRef[matches.size()]);
         }
 
         @Override

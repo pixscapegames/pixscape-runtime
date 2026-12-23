@@ -1,0 +1,82 @@
+apply plugin: 'maven-publish'
+apply plugin: 'signing'
+
+group = 'games.pixscape'
+version = appVersion
+
+def runtimeJavaRelease = providers.gradleProperty('javaVersion').get().toInteger()
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(runtimeJavaRelease)
+    sourceCompatibility = JavaVersion.toVersion(runtimeJavaRelease)
+    targetCompatibility = JavaVersion.toVersion(runtimeJavaRelease)
+    withSourcesJar()
+    withJavadocJar()
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.release = runtimeJavaRelease
+}
+
+tasks.named('javadoc', Javadoc) {
+    options.addStringOption('Xdoclint:none', '-quiet')
+    options.encoding = 'UTF-8'
+    options.charSet = 'UTF-8'
+}
+
+publishing {
+    publications {
+        mavenJava(MavenPublication) {
+            from components.java
+            artifactId = project.name
+            pom {
+                name = project.name
+                description = project.description
+                url = 'https://github.com/pixscapegames/pixscape-runtime'
+                properties = ['maven.compiler.release': runtimeJavaRelease.toString()]
+                licenses {
+                    license {
+                        name = 'Apache License, Version 2.0'
+                        url = 'https://www.apache.org/licenses/LICENSE-2.0.txt'
+                    }
+                }
+                developers {
+                    developer {
+                        id = 'laurent'
+                        name = 'Laurent'
+                    }
+                }
+                scm {
+                    url = 'https://github.com/pixscapegames/pixscape-runtime'
+                    connection = 'scm:git:https://github.com/pixscapegames/pixscape-runtime.git'
+                    developerConnection = 'scm:git:ssh://git@github.com/pixscapegames/pixscape-runtime.git'
+                }
+            }
+        }
+    }
+    repositories {
+        maven {
+            name = 'centralBundle'
+            url = rootProject.layout.buildDirectory.dir('central-bundle')
+        }
+    }
+}
+
+// Inspect the resolved tasks, including qualified, abbreviated and mixed requests.
+def centralTasks = tasks.withType(PublishToMavenRepository)
+signing {
+    useGpgCmd()
+    sign publishing.publications.mavenJava
+}
+def signPublication = tasks.named('signMavenJavaPublication')
+signPublication.configure {
+    onlyIf { centralTasks.any { gradle.taskGraph.hasTask(it) } }
+}
+centralTasks.configureEach {
+    dependsOn rootProject.tasks.named('checkCentralRelease')
+    doFirst {
+        def signingState = signPublication.get().state
+        if (!signingState.executed || (signingState.skipped && !signingState.upToDate)) {
+            throw new GradleException('Central publication requires signed artifacts.')
+        }
+    }
+}

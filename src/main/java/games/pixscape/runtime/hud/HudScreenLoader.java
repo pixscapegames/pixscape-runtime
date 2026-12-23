@@ -1,8 +1,8 @@
 package games.pixscape.runtime.hud;
 
-import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.graphics.glutils.ShaderProgram;
+import games.pixscape.runtime.configuration.AtlasFilter;
 import games.pixscape.runtime.hud.document.HudDocumentCodec;
 import games.pixscape.runtime.hud.document.HudDocumentV1;
 import games.pixscape.runtime.hud.document.HudDocumentValidator;
@@ -14,17 +14,23 @@ import games.pixscape.runtime.hud.document.HudValidationResult;
 public final class HudScreenLoader {
     private final FileHandle runtimeProjectDir;
     private final ShaderProgram hudShader;
+    private final AtlasFilter.Pair filter;
     private final HudScreenAssetLoader assetLoader = new HudScreenAssetLoader();
     private final HudDocumentCodec documentCodec = new HudDocumentCodec();
     private final HudDocumentValidator validator = new HudDocumentValidator();
     private final HudMaterializer materializer = new HudMaterializer();
 
     public HudScreenLoader(FileHandle runtimeProjectDir, ShaderProgram hudShader) {
+        this(runtimeProjectDir, hudShader, AtlasFilter.Pair.LINEAR_LINEAR);
+    }
+
+    public HudScreenLoader(FileHandle runtimeProjectDir, ShaderProgram hudShader, AtlasFilter.Pair filter) {
         if (runtimeProjectDir == null) {
             throw new IllegalArgumentException("Runtime project directory is required.");
         }
         this.runtimeProjectDir = runtimeProjectDir;
         this.hudShader = hudShader;
+        this.filter = filter;
     }
 
     /**
@@ -64,6 +70,7 @@ public final class HudScreenLoader {
         try {
             if (ownership == ActiveHudScreen.ResourceOwnership.OWNED) {
                 resources = HudResources.prepareStandalone(asset, runtimeProjectDir, requirements);
+                resources.setAtlasFilter(filter);
             }
             HudSelectedResources selected = resources.select(
                     requirements.requiresSkin() ? requireSkinId(asset, logicalId) : null);
@@ -87,31 +94,32 @@ public final class HudScreenLoader {
             session.install(hud);
             return new ActiveHudScreen(logicalId, asset, resources, hud, session, ownership);
         } catch (RuntimeException failure) {
-            RuntimeException cleanupFailure = null;
             if (session != null) {
                 try {
                     session.dispose();
                 } catch (RuntimeException disposalFailure) {
-                    cleanupFailure = disposalFailure;
+                    if (disposalFailure != failure) {
+                        failure.addSuppressed(disposalFailure);
+                    }
                 }
             }
             if (hud != null) {
                 try {
                     hud.dispose();
                 } catch (RuntimeException disposalFailure) {
-                    if (cleanupFailure == null) cleanupFailure = disposalFailure;
+                    if (disposalFailure != failure) {
+                        failure.addSuppressed(disposalFailure);
+                    }
                 }
             }
             if (ownership == ActiveHudScreen.ResourceOwnership.OWNED && resources != null) {
                 try {
                     resources.dispose();
                 } catch (RuntimeException disposalFailure) {
-                    if (cleanupFailure == null) cleanupFailure = disposalFailure;
+                    if (disposalFailure != failure) {
+                        failure.addSuppressed(disposalFailure);
+                    }
                 }
-            }
-            if (cleanupFailure != null && Gdx.app != null) {
-                Gdx.app.error("PixscapeHud", "HUD candidate cleanup failed for "
-                        + logicalId + ".", cleanupFailure);
             }
             throw failure;
         }

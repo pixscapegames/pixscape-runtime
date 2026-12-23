@@ -1,5 +1,6 @@
 package games.pixscape.runtime.system;
 
+import games.pixscape.runtime.service.TextureRegistry;
 import com.artemis.Aspect;
 import com.artemis.ComponentMapper;
 import com.artemis.annotations.All;
@@ -11,6 +12,8 @@ import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.OrthographicCamera;
 import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.math.Vector2;
+import com.badlogic.gdx.utils.IntIntMap;
+import com.badlogic.gdx.utils.IntMap;
 import com.badlogic.gdx.utils.IntSet;
 import games.pixscape.runtime.component.EntityIndexComponent;
 import games.pixscape.runtime.component.LayerComponent;
@@ -23,6 +26,7 @@ import games.pixscape.runtime.profiling.SystemProfiler;
 import games.pixscape.runtime.profiling.SystemProfilers;
 import games.pixscape.runtime.render.*;
 import games.pixscape.runtime.render.lighting.LightingAdmissionException;
+import games.pixscape.runtime.render.lighting.LightingSurface;
 import games.pixscape.runtime.render.lighting.TiledLayerLightingGeometry;
 import games.pixscape.runtime.render.lighting.TileSurfaceDescription;
 import games.pixscape.runtime.service.AtlasAssetBinding;
@@ -48,6 +52,7 @@ import games.pixscape.runtime.tiled.profile.TileProfilePlacement;
 public final class RenderTiledSyncSystem extends IteratingSystem implements ProfiledSystem {
     @Override
     protected void removed(int entityId) {
+        discardAnimations(entityId);
         spatialRuntimeRegistry.remove(entityId);
         if (currentMapEntity == entityId) {
             currentRenderOrder = null;
@@ -65,6 +70,9 @@ public final class RenderTiledSyncSystem extends IteratingSystem implements Prof
         currentRenderOrder = null;
         currentFaces = null;
         currentTileOrder = null;
+        animatedCorners.clear();
+        varyingCasters.clear();
+        casterVariants.clear();
         spatialRuntimeRegistry.clear();
     }
 
@@ -82,6 +90,9 @@ public final class RenderTiledSyncSystem extends IteratingSystem implements Prof
     @Override
     protected void initialize() {
         lightingDirty = world.getSystem(DirtyTrackerSystem.class);
+        CullingSystem culling = world.getSystem(CullingSystem.class);
+        captureOwnView = culling == null;
+        view = captureOwnView ? new WorldRenderView() : culling.frameView();
     }
 
     private final OrthographicCamera camera;
@@ -106,7 +117,7 @@ public final class RenderTiledSyncSystem extends IteratingSystem implements Prof
         }
 
         public boolean resolveFrame(TiledLayerData map, TileChunk chunk, int cell, int frame, float[] quad) {
-            return resolveLightingQuad(map, chunk, cell, frame, quad, true);
+            return resolveLightingQuad(map, chunk, cell, frame, quad, false);
         }
     };
 
@@ -146,7 +157,8 @@ public final class RenderTiledSyncSystem extends IteratingSystem implements Prof
                 atlasRuntimeService.publicationRevision(tiled.atlasTag));
     }
 
-    private final Rectangle viewBounds = new Rectangle();
+    private WorldRenderView view;
+    private boolean captureOwnView;
     private final Rectangle mapViewBounds = new Rectangle();
     private final Vector2 mapDisplayOffset = new Vector2();
     private final float[] tmpQuad = new float[8];
@@ -245,7 +257,9 @@ public final class RenderTiledSyncSystem extends IteratingSystem implements Prof
         if (profiling) {
             profileStartNs = profiler.begin(SystemProfilePhases.RENDER_TILED_SYNC);
         }
-        computeViewBounds();
+        if (captureOwnView) {
+            view.capture(camera);
+        }
         tiledState.clearVisibleSlots();
         testedChunkCount = 0;
         visibleChunkCount = 0;
@@ -259,6 +273,7 @@ public final class RenderTiledSyncSystem extends IteratingSystem implements Prof
     protected void process(int e) {
         TiledLayerComponent tiled = mTiled.get(e);
         if (tiled == null || tiled.data == null) {
+            discardAnimations(e);
             spatialRuntimeRegistry.remove(e);
             tiledState.removeOrderForLayer(e);
             currentRenderOrder = null;
@@ -284,6 +299,7 @@ public final class RenderTiledSyncSystem extends IteratingSystem implements Prof
                     && tiled.lightingDescriptions.size > 0) lighting.invalidate();
             lightingChanged = ensureLighting(lighting, tiled, mSpatialBlocks.getSafe(e, null));
             if (lightingChanged) {
+                discardAnimations(e);
                 tiledState.lightingRevision++;
                 // Geometry changed: refresh image/receiver registration through the existing chunk boundary.
                 for (TileChunk chunk : map.getChunks()) chunk.dirtyState = TileChunk.DirtyState.FULL;
@@ -383,19 +399,18 @@ public final class RenderTiledSyncSystem extends IteratingSystem implements Prof
         if (visibleRefCount > 0) {
             // Texture handle zero is an explicit sentinel: tile materials are internal to the
             // group and must not participate in global composition ordering.
-            long compositionKey = SortKey64.packForBlend(
+            long localKey = SortKey64.packLocalForBlend(
                     defaultShaderIdx,
                     BlendMode.ALPHA.id,
-                    0,
                     index.layerIndex,
                     index.zIndex,
                     e
             );
-            tiledState.addPreparedVisibleTileLayer(
+            tiledState.addPreparedLocalTileLayer(
                     e,
                     index.layerIndex,
                     index.zIndex,
-                    compositionKey,
+                    localKey,
                     visibleRefStart,
                     visibleRefCount,
                     currentRenderOrder
@@ -443,11 +458,24 @@ public final class RenderTiledSyncSystem extends IteratingSystem implements Prof
         for (TiledLayerLightingGeometry geometry : tiledState.lightingMaps.values()) geometry.invalidate();
     }
 
+    int preparedTileCount;
+    int largestLayer;
+    int largestAnchorCount;
+
     public void prepareRuntimeAvailability() {
+        preparedTileCount = largestLayer = largestAnchorCount = 0;
         preparedPersistentChunkCount = 0;
         IntBag entities = world.getAspectSubscriptionManager()
                 .get(Aspect.all(EntityIndexComponent.class, TiledLayerComponent.class))
                 .getEntities();
+        // Resolve the mapper used by the offset resolver without invoking a camera callback.
+        if (entities.size() > 0) {
+            if (world.getSystem(GameObjectCompositionSystem.class) == null) {
+                world.getMapper(games.pixscape.runtime.component.physics.PhysicsBodyComponent.class);
+            } else {
+                world.getMapper(games.pixscape.runtime.component.LayerParallaxComponent.class);
+            }
+        }
         int[] data = entities.getData();
         for (int i = 0, n = entities.size(); i < n; i++) {
             int entityId = data[i];
@@ -458,6 +486,7 @@ public final class RenderTiledSyncSystem extends IteratingSystem implements Prof
             TiledLayerData map = tiled.data;
             currentRenderOrder = tiledState.prepareOrderForLayer(entityId, map);
             currentMapEntity = entityId;
+            int layerSize = 0;
             if (tiledState.lightingEnabled) {
                 games.pixscape.runtime.render.lighting.TiledLayerLightingGeometry lighting = tiledState.lightingMaps.get(entityId);
                 if (lighting == null) {
@@ -466,6 +495,7 @@ public final class RenderTiledSyncSystem extends IteratingSystem implements Prof
                 }
                 lighting.descriptions(tiled.lightingDescriptions);
                 if (ensureLighting(lighting, tiled, mSpatialBlocks.getSafe(entityId, null))) {
+                    discardAnimations(entityId);
                     tiledState.lightingRevision++;
                     for (TileChunk chunk : map.getChunks()) chunk.dirtyState = TileChunk.DirtyState.FULL;
                 }
@@ -494,12 +524,82 @@ public final class RenderTiledSyncSystem extends IteratingSystem implements Prof
                 } else if (chunk.renderMetadataDirty) {
                     recomputeChunkVisualBounds(chunk);
                 }
+                layerSize += chunk.getRenderableRefCount();
+                prepareVariants(map, chunk, tiled.atlasTag);
                 preparedPersistentChunkCount++;
             }
             if (currentTileOrder != null && currentTileOrder.needsKeyRefresh()) {
                 refreshTileKeys(map, index.layerIndex, currentTileOrder);
             }
             currentRenderOrder.prepare(tiledState);
+            preparedTileCount += layerSize;
+            largestLayer = Math.max(largestLayer, layerSize);
+            if (currentFaces != null) {
+                largestAnchorCount = Math.max(largestAnchorCount, currentFaces.anchorCount);
+            }
+        }
+        // Each split contributes a second draw. A currently unsplit image can split later.
+        preparedTileCount += tiledState.cornerSplits.size;
+        cornerKeys.reset();
+        while (cornerKeys.hasNext) {
+            if (!tiledState.cornerSplits.containsKey(cornerKeys.next())) {
+                preparedTileCount++;
+            }
+        }
+        tiledState.cornerSplits.ensureCapacity(animatedCorners.size);
+    }
+
+    // Visit declared images without touching playback, visibility, dirty lists or published UVs.
+    private void prepareVariants(TiledLayerData map, TileChunk chunk, String tag) {
+        TiledLayerLightingGeometry lighting = tiledState.lightingEnabled ? tiledState.lightingMaps.get(currentMapEntity) : null;
+        for (int i = 0; i < chunk.getRenderableRefCount(); i++) {
+            int local = chunk.renderableLocalIndices.get(i);
+            int asset = chunk.assetIds[local];
+            int frames = TileAnimationResolver.frameCount(asset, tileAnimationLookup);
+            if (frames <= 1) continue;
+            int ref = chunk.renderRefStartIndex + local;
+            int gx = chunk.chunkX * map.chunkSize + local % chunk.chunkWidth;
+            int gy = chunk.chunkY * map.chunkSize + local / chunk.chunkWidth;
+            byte flags = chunk.transformFlags[local];
+            int anchor = currentFaces == null ? -1 : currentFaces.anchorForCell(gx, gy);
+            int front = anchor < 0 ? -1 : currentFaces.frontCornerFace(anchor);
+            CornerFrames cache = front >= 0 && flags == 0 ? cornerFrames(ref, frames) : null;
+            if (lighting == null && cache == null) continue;
+            LightingSurface displayed = lighting == null ? null : tiledState.lightingSurfaces.get(ref);
+            LightingSurface[] variants = null;
+            int current = TileAnimationResolver.clampFrameIndex(chunk.getAnimFrameIndex(local), frames);
+            // Visit the displayed image last: identical quads can share a receiver but differ in normals.
+            for (int step = 1; step <= frames; step++) {
+                int slot = (current + step) % frames;
+                int visual = TileAnimationResolver.resolveVisualAssetId(asset, slot, tileAnimationLookup);
+                AtlasAssetBinding binding = atlasRuntimeService.resolveBinding(visual, tag);
+                RuntimeTilesetProfile profile = tilesetProfiles.profileForTileAsset(visual);
+                if (binding == null || profile == null) continue;
+                AtlasRegionMetadata image = binding.metadata();
+                TileQuadTransforms.buildSpriteQuad(map, gx, gy, image.pixelWidth(), image.pixelHeight(), profile, flags, tmpQuad);
+                LightingSurface surface = null;
+                if (lighting != null) {
+                    surface = lighting.receiver(map, gx, gy, asset, flags, tmpQuad);
+                    surface.ownerEntity = currentMapEntity;
+                    surface.normalMap = atlasRuntimeService.resolveNormal(visual, tag);
+                    if (surface != displayed && (surface.shadowCaster || displayed.shadowCaster)) {
+                        if (variants == null) variants = new LightingSurface[frames];
+                        variants[slot] = surface;
+                    }
+                }
+                if (cache != null) {
+                    cache.resolve(slot, currentFaces, front, tmpQuad, image, surface);
+                }
+            }
+            if (variants != null) {
+                variants[current] = displayed;
+                casterVariants.put(ref, variants);
+                if (!varyingCasters.containsKey(ref)) tiledState.lightingRevision++;
+                varyingCasters.put(ref, currentMapEntity);
+            } else {
+                casterVariants.remove(ref);
+                if (varyingCasters.remove(ref, -1) >= 0) tiledState.lightingRevision++;
+            }
         }
     }
 
@@ -566,29 +666,17 @@ public final class RenderTiledSyncSystem extends IteratingSystem implements Prof
         }
     }
 
-    private void computeViewBounds() {
-        float w = camera.viewportWidth * camera.zoom;
-        float h = camera.viewportHeight * camera.zoom;
-
-        viewBounds.set(
-                camera.position.x - w * 0.5f,
-                camera.position.y - h * 0.5f,
-                w,
-                h
-        );
-    }
-
     private void computeMapViewBounds(int layerIndex) {
         displayOffsetResolver.resolveEntity(world, currentMapEntity, layerIndex, mapDisplayOffset);
         // Tile refs remain in authored map space until frame extraction shifts
         // the atomic Map group into display space. Invert that one group offset
         // once to query authored chunks against the display camera viewport.
-        mapViewBounds.set(
-                viewBounds.x - mapDisplayOffset.x,
-                viewBounds.y - mapDisplayOffset.y,
-                viewBounds.width,
-                viewBounds.height
-        );
+        if (!view.bounded) {
+            mapViewBounds.set(-Float.MAX_VALUE, -Float.MAX_VALUE, Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY);
+            return;
+        }
+        mapViewBounds.set(view.minX - mapDisplayOffset.x, view.minY - mapDisplayOffset.y,
+                view.maxX - view.minX, view.maxY - view.minY);
     }
 
     private void hideChunksOutsideCurrentWindow(TiledLayerData map,
@@ -621,6 +709,12 @@ public final class RenderTiledSyncSystem extends IteratingSystem implements Prof
     }
 
     private void computeChunkWindow(TiledLayerData map, int[] outWindow) {
+        if (!view.bounded) {
+            outWindow[0] = outWindow[2] = 0;
+            outWindow[1] = map.getChunksX() - 1;
+            outWindow[3] = map.getChunksY() - 1;
+            return;
+        }
         int minTx = Integer.MAX_VALUE;
         int maxTx = Integer.MIN_VALUE;
         int minTy = Integer.MAX_VALUE;
@@ -954,6 +1048,9 @@ public final class RenderTiledSyncSystem extends IteratingSystem implements Prof
 
         if (assetId <= 0) {
             if (tiledState.enabled[tiledRenderRef]) currentRenderOrder.invalidate();
+            animatedCorners.remove(tiledRenderRef);
+            varyingCasters.remove(tiledRenderRef, -1);
+            casterVariants.remove(tiledRenderRef);
             tiledState.disableRef(tiledRenderRef);
             chunk.setRenderableLocalIndex(localIndex, false);
             return;
@@ -972,6 +1069,9 @@ public final class RenderTiledSyncSystem extends IteratingSystem implements Prof
 
         if (binding == null) {
             if (tiledState.enabled[tiledRenderRef]) currentRenderOrder.invalidate();
+            animatedCorners.remove(tiledRenderRef);
+            varyingCasters.remove(tiledRenderRef, -1);
+            casterVariants.remove(tiledRenderRef);
             tiledState.disableRef(tiledRenderRef);
             chunk.setRenderableLocalIndex(localIndex, false);
             return;
@@ -982,6 +1082,9 @@ public final class RenderTiledSyncSystem extends IteratingSystem implements Prof
         if (profile == null) {
             if (tiledState.enabled[tiledRenderRef]) currentRenderOrder.invalidate();
             reportMissingProfileOnce(visualAssetId, assetId, atlasTag);
+            animatedCorners.remove(tiledRenderRef);
+            varyingCasters.remove(tiledRenderRef, -1);
+            casterVariants.remove(tiledRenderRef);
             tiledState.disableRef(tiledRenderRef);
             chunk.setRenderableLocalIndex(localIndex, false);
             return;
@@ -1013,23 +1116,23 @@ public final class RenderTiledSyncSystem extends IteratingSystem implements Prof
             int rank = currentTileOrder.rank(gx, gy);
             if (rank < 0) throw missingRequiredRank(map, gx, gy, assetId, layerIndex,
                     "missing-during-slot-write");
-            sortKey = SortKey64.packForBlendOrder30(defaultShaderIdx, BlendMode.ALPHA.id,
-                    metadata.textureHandle(), layerIndex, rank);
+            sortKey = SortKey64.packLocalForBlendOrder30(defaultShaderIdx, BlendMode.ALPHA.id, layerIndex, rank);
         } else {
-            sortKey = SortKey64.packForBlend(defaultShaderIdx, BlendMode.ALPHA.id,
-                    metadata.textureHandle(), layerIndex, z, tie);
+            sortKey = SortKey64.packLocalForBlend(defaultShaderIdx, BlendMode.ALPHA.id, layerIndex, z, tie);
         }
 
         // Admission must complete before publishing any quad, binding or renderable flag.
         TiledLayerLightingGeometry lighting = tiledState.lightingEnabled ? tiledState.lightingMaps.get(currentMapEntity) : null;
-        games.pixscape.runtime.render.lighting.LightingSurface surface = lighting == null ? null
+        LightingSurface surface = lighting == null ? null
                 : lighting.receiver(map, gx, gy, assetId, transformFlags, tmpQuad);
         games.pixscape.runtime.service.NormalMapBinding normal = lighting == null ? null
                 : atlasRuntimeService.resolveNormal(visualAssetId, atlasTag);
-        if (!tiledState.enabled[tiledRenderRef] || tiledState.sortKey[tiledRenderRef] != sortKey) {
+        if (!tiledState.enabled[tiledRenderRef] || tiledState.textureHandle[tiledRenderRef] != metadata.textureHandle()
+                || tiledState.layerIndex[tiledRenderRef] != layerIndex
+                || tiledState.sortKey[tiledRenderRef] != sortKey) {
             currentRenderOrder.invalidate();
         }
-        tiledState.setRenderDataForRef(
+        tiledState.setLocalRenderDataForRef(
                 tiledRenderRef,
                 metadata.textureHandle(),
                 defaultShaderIdx,
@@ -1060,16 +1163,136 @@ public final class RenderTiledSyncSystem extends IteratingSystem implements Prof
             surface.normalMap = normal;
         }
         int front = anchor < 0 ? -1 : currentFaces.frontCornerFace(anchor);
-        TileCornerSplit split = front < 0 || transformFlags != 0 ? null
-                : TileCornerSplit.prepare(currentFaces, front, tmpQuad, metadata.v1(), metadata.v2(), surface);
-        if (split == null) tiledState.cornerSplits.remove(tiledRenderRef);
-        else tiledState.cornerSplits.put(tiledRenderRef, split);
+        int frames = TileAnimationResolver.frameCount(assetId, tileAnimationLookup);
+        TileCornerSplit split = null;
+        if (front >= 0 && transformFlags == 0 && frames > 1) {
+            CornerFrames cache = cornerFrames(tiledRenderRef, frames);
+            int slot = TileAnimationResolver.clampFrameIndex(frameIndex, frames);
+            split = cache.resolve(slot, currentFaces, front, tmpQuad, metadata, surface);
+        } else {
+            animatedCorners.remove(tiledRenderRef);
+            if (front >= 0 && transformFlags == 0) {
+                split = TileCornerSplit.prepare(currentFaces, front, tmpQuad, metadata.v1(), metadata.v2(), surface);
+            }
+        }
+        if (split == null) {
+            tiledState.cornerSplits.remove(tiledRenderRef);
+        } else {
+            tiledState.cornerSplits.put(tiledRenderRef, split);
+        }
         chunk.setRenderableLocalIndex(localIndex, true);
         if (lighting != null) {
-            if (tiledState.lightingSurfaces.get(tiledRenderRef) != surface) tiledState.lightingRevision++;
-            tiledState.lightingSurfaces.put(tiledRenderRef, surface);
+            LightingSurface previous = tiledState.lightingSurfaces.put(tiledRenderRef, surface);
+            if (frames <= 1) {
+                casterVariants.remove(tiledRenderRef);
+                if (varyingCasters.remove(tiledRenderRef, -1) >= 0 || previous != surface) {
+                    tiledState.lightingRevision++;
+                }
+            } else if (previous == null || previous.ownerEntity != currentMapEntity) {
+                tiledState.lightingRevision++;
+            } else if (previous != surface && (previous.shadowCaster || surface.shadowCaster)
+                    && !varyingCasters.containsKey(tiledRenderRef)) {
+                // Only changing silhouettes leave the static broad phase. UV-only changes
+                // keep the same physical receiver and the same indexed caster.
+                varyingCasters.put(tiledRenderRef, currentMapEntity);
+                tiledState.lightingRevision++;
+            }
         }
         chunk.markRenderMetadataDirty();
+    }
+
+    private CornerFrames cornerFrames(int ref, int frames) {
+        CornerFrames cache = animatedCorners.get(ref);
+        if (cache == null || cache.owner != currentMapEntity || cache.slots.length != frames) {
+            cache = new CornerFrames(currentMapEntity, frames);
+            animatedCorners.put(ref, cache);
+        }
+        return cache;
+    }
+
+    private final IntMap<LightingSurface[]> casterVariants = new IntMap<>();
+
+    LightingSurface[] casterVariants(int ref) {
+        return casterVariants.get(ref);
+    }
+
+    private final IntMap<CornerFrames> animatedCorners = new IntMap<>();
+    // A cached Entries iterator would keep its last CornerFrames alive after removal.
+    private final IntMap.Keys cornerKeys = new IntMap.Keys(animatedCorners);
+    private final IntIntMap varyingCasters = new IntIntMap();
+
+    boolean hasVaryingCaster(int ref) {
+        return varyingCasters.containsKey(ref);
+    }
+
+    // Cold layer removal. Render refs are local to the lifetime of the tiled domain.
+    private void discardAnimations(int owner) {
+        cornerKeys.reset();
+        while (cornerKeys.hasNext) {
+            if (animatedCorners.get(cornerKeys.next()).owner == owner) {
+                cornerKeys.remove();
+            }
+        }
+        IntIntMap.Entries casters = varyingCasters.entries();
+        while (casters.hasNext()) {
+            IntIntMap.Entry caster = casters.next();
+            if (caster.value == owner) {
+                casterVariants.remove(caster.key);
+                casters.remove();
+            }
+        }
+    }
+
+    /** One replaceable result per declared frame. No history of edits or atlas publications. */
+    private static final class CornerFrames {
+        final int owner;
+        final Corner[] slots;
+
+        CornerFrames(int owner, int count) {
+            this.owner = owner;
+            slots = new Corner[count];
+        }
+
+        TileCornerSplit resolve(int slot, games.pixscape.runtime.spatial.SpatialProjectedFaceCache faces,
+                                int front, float[] quad, AtlasRegionMetadata image, LightingSurface surface) {
+            Corner entry = slots[slot];
+            float slope = faces.slope[front];
+            float top = faces.intercept[front] + faces.faceHeight[front];
+            // U is taken directly from the current native quad. Only V is baked into the pieces.
+            if (entry == null || entry.surface != surface || entry.slope != slope || entry.top != top
+                    || entry.v1 != image.v1() || entry.v2 != image.v2() || !entry.matches(quad)) {
+                entry = new Corner();
+                entry.surface = surface;
+                entry.slope = slope;
+                entry.top = top;
+                entry.v1 = image.v1();
+                entry.v2 = image.v2();
+                System.arraycopy(quad, 0, entry.quad, 0, 8);
+                entry.split = TileCornerSplit.prepare(faces, front, quad, entry.v1, entry.v2, surface);
+                slots[slot] = entry;
+            }
+            if (entry.split != null && surface != null) {
+                entry.split.front.receiver.normalMap = surface.normalMap;
+                entry.split.back.receiver.normalMap = surface.normalMap;
+            }
+            return entry.split;
+        }
+    }
+
+    private static final class Corner {
+        final float[] quad = new float[8];
+        float slope, top, v1, v2;
+        LightingSurface surface;
+        TileCornerSplit split;
+
+        boolean matches(float[] other) {
+            for (int i = 0; i < 8; i++) {
+                if (quad[i] != other[i]) {
+                    return false;
+                }
+            }
+            return true;
+        }
     }
 
     private void reportMissingProfileOnce(int visualAssetId, int logicalAssetId, String atlasTag) {
@@ -1096,7 +1319,7 @@ public final class RenderTiledSyncSystem extends IteratingSystem implements Prof
 
     private static int clampSortTie(int value) {
         if (value < 0) return 0;
-        return Math.min(value, SortKey64.MAX_TIE);
+        return value;
     }
 
     private void refreshTileKeys(TiledLayerData map, int layerIndex, SpatialTileOrderCache order) {
@@ -1114,10 +1337,14 @@ public final class RenderTiledSyncSystem extends IteratingSystem implements Prof
                     throw missingRequiredRank(map, gx, gy, chunk.assetIds[local], layerIndex,
                             "missing-during-key-refresh");
                 }
-                long key = SortKey64.packForBlendOrder30(
-                        tiledState.shader[ref], tiledState.blend[ref], tiledState.textureHandle[ref],
+                TextureRegistry.checkHandleRange(tiledState.textureHandle[ref]);
+                long key = SortKey64.packLocalForBlendOrder30(
+                        tiledState.shader[ref], tiledState.blend[ref],
                         layerIndex, rank);
-                if (key != tiledState.sortKey[ref]) currentRenderOrder.invalidate();
+                if (key != tiledState.sortKey[ref] || layerIndex != tiledState.layerIndex[ref]) {
+                    currentRenderOrder.invalidate();
+                }
+                tiledState.layerIndex[ref] = layerIndex;
                 tiledState.sortKey[ref] = key;
             }
         }

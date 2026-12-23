@@ -46,6 +46,12 @@
                 },
                 "flipX": {
                   "type": "boolean"
+                },
+                "anchorX": {
+                  "type": "number"
+                },
+                "anchorY": {
+                  "type": "number"
                 }
               }
             }

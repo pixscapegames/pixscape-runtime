@@ -8,6 +8,11 @@ public final class LocalSurfaceCompiler {
     }
 
     public static LightingSurface compile(LocalSurfaceDescription d, float x, float y, float z) {
+        return compile(d, x, y, z, null, new TilePartition());
+    }
+
+    static LightingSurface compile(LocalSurfaceDescription d, float x, float y, float z,
+                                   ForwardTopology.Workspace workspace, TilePartition partition) {
         d.validate();
         float[] vertices = new float[d.triangles.length * 8];
         for (int i = 0; i < d.triangles.length; i++) {
@@ -19,7 +24,7 @@ public final class LocalSurfaceCompiler {
             vertices[o + 4] = d.uv[index * 2 + 1];
             System.arraycopy(d.normals, index * 3, vertices, o + 5, 3);
         }
-        LightingSurface s = new LightingSurface(TiledLayerLightingGeometry.completeLocal(vertices));
+        LightingSurface s = new LightingSurface(partition.completeLocal(vertices), workspace);
         s.receiveLight = d.receiveLight;
         s.receiverVertices = TiledLayerLightingGeometry.completeReceiverVertices(s.vertices, null, 0);
         s.shadowCaster = d.shadowCaster;

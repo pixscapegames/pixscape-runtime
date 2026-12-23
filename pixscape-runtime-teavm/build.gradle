@@ -1,0 +1,22 @@
+plugins {
+    id 'java-library'
+}
+
+description = 'Pixscape runtime integration for TeaVM and WebGL2'
+apply from: rootProject.file('gradle/publishing.gradle')
+
+dependencies {
+    implementation 'org.ow2.asm:asm-tree:9.9'
+    api(project(parent.path)) {
+        exclude group: 'com.badlogicgames.gdx', module: 'gdx-box2d'
+    }
+    api("com.badlogicgames.gdx:gdx-box2d-gwt:${gdxVersion}") {
+        transitive = false
+    }
+    compileOnly 'com.github.xpenatan.gdx-teavm:backend-web:1.7.1'
+    compileOnly 'org.teavm:teavm-extension-spi:0.17.1'
+    compileOnly 'org.teavm:teavm-core:0.17.1'
+
+    testImplementation "junit:junit:${junitVersion}"
+    testImplementation 'org.teavm:teavm-core:0.17.1'
+}

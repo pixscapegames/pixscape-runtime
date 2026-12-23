@@ -105,7 +105,7 @@ final class SpatialSharedSearchFixture implements AutoCloseable {
             ecs.runtimeOrder[slot] = a;
             ecs.x2[slot] = ecs.x3[slot] = ecs.y3[slot] = ecs.y4[slot] = 1;
             ecs.a[slot] = 1;
-            ecs.sortKey[slot] = SortKey64.packForBlend(1, BlendMode.ALPHA.id, 1, count, 0, a);
+            ecs.sortKey[slot] = SortKey64.packLocalForBlend(1, BlendMode.ALPHA.id, count, 0, a);
         }
         move(0);
         world.process();

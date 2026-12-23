@@ -17,13 +17,13 @@ public class RenderSortSystemTest {
         int tiledRef = tiledState.registerRef();
 
         int ecsSlot = ecsState.acquireSlotForEntity(120);
-        ecsState.sortKey[ecsSlot] = 30L;
-        tiledState.setRenderDataForRef(tiledRef, 1, 1, 1, 0, 0, 0, 10L,
+        ecsState.sortKey[ecsSlot] = SortKey64.packLocalForBlend(1, 1, 0, 0, 30);
+        tiledState.setLocalRenderDataForRef(tiledRef, 1, 1, 1, 0, 0, 0, SortKey64.packLocalForBlend(1, 1, 0, 0, 10),
                 0f, 0f, 1f, 0f, 1f, 1f, 0f, 1f,
                 0f, 0f, 1f, 1f, 1f, 1f, (byte) 0);
-        vfxState.addParticleQuad(1, 1, 1, 0, 0, 0, 0, 20L,
+        vfxState.addParticleQuad(1, 1, 1, 0, 0, 0, 0, 20,
                 0f, 0f, 1f, 0f, 1f, 1f, 0f, 1f,
-                0f, 0f, 1f, 1f, 1f, (byte) 0, -1);
+                0f, 0f, 1f, 1f, 1f, (byte) 0, -1, games.pixscape.runtime.render.VfxAdmission.Priority.EXPLICIT);
 
         drawList.addEcsSlot(ecsSlot);
         drawList.addTiledSlot(tiledRef);

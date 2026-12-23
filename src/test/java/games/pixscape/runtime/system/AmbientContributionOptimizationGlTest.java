@@ -61,10 +61,15 @@ public class AmbientContributionOptimizationGlTest {
         pixels.setColor(Color.WHITE);
         pixels.fill();
         Texture white = new Texture(pixels);
-        pixels.dispose();
         Array<Texture> pages = new Array<>();
         pages.add(white);
-        AtlasRuntimeService.TextureArrayBundle bundle = AtlasRuntimeService.buildTextureArrayFromTextures(pages, 1, 1, GLCaps.detect());
+        AtlasRuntimeService.TextureArrayBundle bundle;
+        try {
+            // PixmapTextureData borrows the pixels through the array upload.
+            bundle = AtlasRuntimeService.buildTextureArrayFromTextures(pages, 1, 1, GLCaps.detect());
+        } finally {
+            pixels.dispose();
+        }
         TextureArrayMeshBatch batch = new TextureArrayMeshBatch(64);
         batch.setTextureArrayBundle(bundle);
         FrameRenderQueue q = new FrameRenderQueue();

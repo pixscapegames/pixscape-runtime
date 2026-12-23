@@ -14,6 +14,43 @@ import org.junit.Test;
 public class GameObjectRenderCompositionTest {
 
     @Test
+    public void appendedTileRefsStayInOneSortedGroupWithAndWithoutHierarchy() {
+        for (boolean nested : new boolean[]{false, true}) {
+            Fixture f = new Fixture(32);
+            try {
+                if (nested) {
+                    f.gameObject(10, -1, 0, 0);
+                }
+                int firstLayer = f.baseEntity(11, 0, 0);
+                int secondLayer = f.baseEntity(12, 0, 1);
+                if (nested) {
+                    f.world.getMapper(GameObjectMemberComponent.class).create(firstLayer).parentStableId = 10;
+                    f.world.getMapper(GameObjectMemberComponent.class).create(secondLayer).parentStableId = 10;
+                }
+                int originalRef = f.tiledMap(firstLayer, 0, 0, 20L)[0];
+                int otherLayerRef = f.tiledMap(secondLayer, 0, 1, 30L)[0];
+                int addedRef = f.tiledState.registerRef();
+                f.tiledState.setLocalRenderDataForRef(addedRef, 3, 0, BlendMode.ALPHA.id,
+                        0, 0, 0, 10L, 0, 0, 1, 0, 1, 1, 0, 1,
+                        0, 0, 1, 1, 1, 1, RenderRepeatFlags.NONE);
+                int start = f.tiledState.getVisibleRefCount();
+                f.tiledState.addVisibleRef(addedRef);
+                f.tiledState.appendVisibleTileLayerRefs(firstLayer, start, 1);
+
+                f.process();
+
+                Assert.assertEquals(2, f.tiledState.getVisibleTileLayerCount());
+                Assert.assertEquals(3, f.drawList.size);
+                f.assertEntry(0, RenderSourceDomain.SOURCE_TILED, addedRef);
+                f.assertEntry(1, RenderSourceDomain.SOURCE_TILED, originalRef);
+                f.assertEntry(2, RenderSourceDomain.SOURCE_TILED, otherLayerRef);
+            } finally {
+                f.world.dispose();
+            }
+        }
+    }
+
+    @Test
     public void sessionVisibilityRestrictsCompositionWithoutChangingAuthoredFlags() {
         Fixture f = new Fixture(32);
         try {
@@ -475,17 +512,16 @@ public class GameObjectRenderCompositionTest {
             ecsState.z[slot] = z;
             ecsState.blend[slot] = BlendMode.ALPHA.id;
             ecsState.textureHandle[slot] = tie;
-            ecsState.sortKey[slot] = SortKey64.packOrdered(
-                    BlendMode.PASS_ORDERED, 0, 0, 0, layer, z, tie);
+            ecsState.sortKey[slot] = SortKey64.packLocalOrdered(
+                    BlendMode.PASS_ORDERED, 0, 0, layer, z, tie);
             return slot;
         }
 
         int vfx(int layer, int z) {
             return vfxState.addParticleQuad(1, 0, BlendMode.ALPHA.id, layer, z,
-                    0, 0, SortKey64.packOrdered(BlendMode.PASS_ORDERED, 0, 0, 0,
-                            layer, z, 1),
+                    0, 0, 1,
                     0, 0, 1, 0, 1, 1, 0, 1,
-                    0, 0, 1, 1, 1, RenderRepeatFlags.NONE, 0);
+                    0, 0, 1, 1, 1, RenderRepeatFlags.NONE, 0, games.pixscape.runtime.render.VfxAdmission.Priority.EXPLICIT);
         }
 
         int[] tiledMap(int entityId, int layer, int z, long... internalKeys) {
@@ -494,15 +530,15 @@ public class GameObjectRenderCompositionTest {
             for (int i = 0; i < refs.length; i++) {
                 int ref = tiledState.registerRef();
                 refs[i] = ref;
-                tiledState.setRenderDataForRef(ref, i + 1, 0, BlendMode.ALPHA.id,
+                tiledState.setLocalRenderDataForRef(ref, i + 1, 0, BlendMode.ALPHA.id,
                         0, 0, 0, internalKeys[i],
                         0, 0, 1, 0, 1, 1, 0, 1,
                         0, 0, 1, 1, 1, 1, RenderRepeatFlags.NONE);
                 tiledState.addVisibleRef(ref);
             }
-            long key = SortKey64.packOrdered(BlendMode.PASS_ORDERED, 0, 0, 0,
+            long key = SortKey64.packLocalOrdered(BlendMode.PASS_ORDERED, 0, 0,
                     layer, z, entityId);
-            tiledState.addVisibleTileLayer(entityId, layer, z, key, start, refs.length);
+            tiledState.addLocalTileLayer(entityId, layer, z, key, start, refs.length);
             return refs;
         }
 

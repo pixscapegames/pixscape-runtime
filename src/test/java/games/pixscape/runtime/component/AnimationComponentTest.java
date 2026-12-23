@@ -6,6 +6,16 @@ import org.junit.Test;
 public class AnimationComponentTest {
 
     @Test
+    public void onlyVisualGeometryIsTransientAmongTheAnimationFields() throws Exception {
+        var reference = AnimationComponent.class.getField("reference");
+        var visual = AnimationComponent.class.getField("visual");
+        Assert.assertEquals(games.pixscape.runtime.animation.AnimationReference.class, reference.getType());
+        Assert.assertEquals(games.pixscape.runtime.animation.AnimationGeometry.class, visual.getType());
+        Assert.assertFalse(java.lang.reflect.Modifier.isTransient(reference.getModifiers()));
+        Assert.assertTrue(java.lang.reflect.Modifier.isTransient(visual.getModifiers()));
+    }
+
+    @Test
     public void resetClearsAvailableAssetsAndPlaybackState() {
         ResettableAnimationComponent animation = new ResettableAnimationComponent();
         animation.animationAssetIds.add(12);

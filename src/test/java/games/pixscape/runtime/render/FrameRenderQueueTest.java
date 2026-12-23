@@ -5,6 +5,37 @@ import org.junit.Test;
 
 public class FrameRenderQueueTest {
     @Test
+    public void arbitraryCornersFollowSourceSlotsAndSurviveProducerReuse() {
+        VfxRenderState vfx = new VfxRenderState(1);
+        FrameRenderQueue q = new FrameRenderQueue(1);
+        float[] vertices = new float[20];
+        for (int i = 0; i < 2; i++) {
+            vfx.addParticleQuad(1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 1, 1, 1, (byte) 0, -1, games.pixscape.runtime.render.VfxAdmission.Priority.EXPLICIT);
+            for (int k = 0; k < 4; k++) {
+                vertices[k * 5 + 3] = (2 * k + i) / 8f;
+                vertices[k * 5 + 4] = (7 - k - i) / 8f;
+            }
+            vfx.uvs.set(i, vertices);
+            q.addQuad(1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 1, 1, 1, (byte) 0, FrameRenderQueue.SOURCE_VFX, i, -1);
+        }
+        q.snapshotVfxUvs(vfx);
+        vfx.clearFrame();
+        vfx.uvs.set(0, new float[20]);
+        q.swap(0, 1);
+        q.ensureCapacity(100);
+        for (int i = 0; i < 2; i++) {
+            for (int k = 0; k < 4; k++) {
+                Assert.assertEquals((2 * k + 1 - i) / 8f, q.drawU(i, k), 0f);
+                Assert.assertEquals((6 - k + i) / 8f, q.drawV(i, k), 0f);
+            }
+        }
+        q.clear();
+        q.addQuad(1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 1, 1, 1, (byte) 0, FrameRenderQueue.SOURCE_VFX, 0, -1);
+        Assert.assertEquals(0f, q.drawU(0, 0), 0f);
+        Assert.assertEquals(1f, q.drawV(0, 0), 0f);
+    }
+
+    @Test
     public void participationFollowsQueueSwapsGrowthAndSlotReuse() {
         FrameRenderQueue q = new FrameRenderQueue(1);
         q.addQuad(1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 1, 1, 1, (byte) 0, FrameRenderQueue.SOURCE_VFX, 0, -1);

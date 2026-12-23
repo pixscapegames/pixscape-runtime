@@ -3,15 +3,19 @@ package games.pixscape.runtime.gameobject;
 import com.artemis.World;
 import com.artemis.utils.IntBag;
 import com.badlogic.gdx.files.FileHandle;
+import com.badlogic.gdx.math.Affine2;
 import com.badlogic.gdx.utils.Array;
 import com.badlogic.gdx.utils.IntArray;
 import com.badlogic.gdx.utils.IntIntMap;
 import com.badlogic.gdx.utils.IntMap;
 import com.badlogic.gdx.utils.ObjectIntMap;
+import games.pixscape.runtime.api.GameObjectFactory.Footprints;
+import games.pixscape.runtime.api.MemberPlacement;
 import games.pixscape.runtime.component.*;
 import games.pixscape.runtime.component.light.ConeLightComponent;
 import games.pixscape.runtime.component.light.PointLightComponent;
 import games.pixscape.runtime.component.physics.*;
+import games.pixscape.runtime.component.spatial.SpatialFootprintComponent;
 import games.pixscape.runtime.component.spatial.SpatialRepresentationComponent;
 import games.pixscape.runtime.loading.SceneMetaRuntime;
 import games.pixscape.runtime.physics.CompiledFixtureData;
@@ -22,6 +26,7 @@ import games.pixscape.runtime.property.PropertySet;
 import games.pixscape.runtime.render.DirtyBits;
 import games.pixscape.runtime.render.JointDirtyBits;
 import games.pixscape.runtime.service.*;
+import games.pixscape.runtime.system.AnimationSystem;
 import games.pixscape.runtime.system.Box2dSyncSystem;
 import games.pixscape.runtime.system.DirtyTrackerSystem;
 import games.pixscape.runtime.system.GameObjectHierarchySystem;
@@ -36,6 +41,7 @@ public final class GameObjectRuntimeFragmentSpawner {
     private final SceneMetaRuntime sceneMeta;
     private final AtlasRuntimeService atlasRuntimeService;
     // Owned by the scene spawner, never by a shared immutable definition or a static pool.
+    private final Affine2 scaledFrame = new Affine2();
     private final IntIntMap sourceToStable = new IntIntMap();
     private final IntIntMap sourceToEntity = new IntIntMap();
     private final IntIntMap localJointToEntity = new IntIntMap();
@@ -66,7 +72,14 @@ public final class GameObjectRuntimeFragmentSpawner {
     public SpawnResult spawnAsset(
             World world, GameObjectAsset asset, String sourceAssetId,
             float rootWorldX, float rootWorldY) {
-        new GameObjectAssetLoader().validate(asset, null);
+        try {
+            new GameObjectAssetLoader().validate(asset, null);
+        } catch (IllegalArgumentException ex) {
+            if (sourceAssetId == null || sourceAssetId.isEmpty()) {
+                throw ex;
+            }
+            throw new IllegalArgumentException("Cannot spawn Game Object '" + sourceAssetId + "': " + ex.getMessage(), ex);
+        }
         return spawnPrepared(world, prepareValidated(asset, sourceAssetId), rootWorldX, rootWorldY);
     }
 
@@ -75,6 +88,10 @@ public final class GameObjectRuntimeFragmentSpawner {
      */
     public PreparedGameObject prepare(FileHandle file, String sourceAssetId) {
         return prepareValidated(new GameObjectAssetLoader().load(file), sourceAssetId);
+    }
+
+    public PreparedGameObject bindDefinition(GameObjectAssetLoader.Source source, String sourceAssetId) {
+        return prepareValidated(source.validated(), sourceAssetId);
     }
 
     private PreparedGameObject prepareValidated(GameObjectAsset asset, String sourceAssetId) {
@@ -100,7 +117,7 @@ public final class GameObjectRuntimeFragmentSpawner {
      */
     public SpawnResult spawnPrepared(World world, PreparedGameObject prepared,
                                      float rootWorldX, float rootWorldY) {
-        return spawnPrepared(world, prepared, rootWorldX, rootWorldY, 0, false);
+        return spawnPrepared(world, prepared, rootWorldX, rootWorldY, 0, false, 1f, Footprints.KEEP_AUTHORED);
     }
 
     /**
@@ -114,11 +131,17 @@ public final class GameObjectRuntimeFragmentSpawner {
     /** Destination is prevalidated by the Runtime API before instance allocation. */
     public SpawnResult spawnPreparedRuntime(World world, PreparedGameObject prepared,
                                             float rootWorldX, float rootWorldY, int layerIndex) {
-        return spawnPrepared(world, prepared, rootWorldX, rootWorldY, layerIndex, true);
+        return spawnPreparedRuntime(world, prepared, rootWorldX, rootWorldY, layerIndex, 1f, Footprints.KEEP_AUTHORED);
+    }
+
+    public SpawnResult spawnPreparedRuntime(World world, PreparedGameObject prepared,
+            float rootWorldX, float rootWorldY, int layerIndex, float size, Footprints footprints) {
+        return spawnPrepared(world, prepared, rootWorldX, rootWorldY, layerIndex, true, size, footprints);
     }
 
     private SpawnResult spawnPrepared(World world, PreparedGameObject prepared,
-                                      float rootWorldX, float rootWorldY, int layerIndex, boolean completeRuntime) {
+                                      float rootWorldX, float rootWorldY, int layerIndex, boolean completeRuntime,
+                                      float size, Footprints footprints) {
         if (spawning) {
             throw new IllegalStateException("Game Object spawning is not reentrant.");
         }
@@ -127,6 +150,14 @@ public final class GameObjectRuntimeFragmentSpawner {
         if (completeRuntime && (Float.isNaN(rootWorldX) || Float.isInfinite(rootWorldX)
                 || Float.isNaN(rootWorldY) || Float.isInfinite(rootWorldY))) {
             throw new IllegalArgumentException("Game Object spawn position must be finite.");
+        }
+        if (footprints == null) {
+            throw new IllegalArgumentException("Expected a footprint policy.");
+        }
+        float footprintScale = footprints == Footprints.SCALE_AUTHORED ? size : 1f;
+        if (size != 1f) {
+            prepared.requireSize(size);
+            prepared.placements.validateScale(size, footprintScale, rootWorldX, rootWorldY, scaledFrame);
         }
         if (sceneMeta != null && !sceneMeta.physicsEnabled && prepared.hasPhysics) {
             throw new IllegalStateException(
@@ -158,7 +189,8 @@ public final class GameObjectRuntimeFragmentSpawner {
                 sourceToEntity.put(data.sourceEntityId, entityId);
                 apply(world, entityId, data, asset.rootSourceEntityId,
                         prepared.sourceAssetId, sourceToStable, prepared.bindings.get(data.sourceEntityId),
-                        prepared.physics.get(data.sourceEntityId), shapeIds, rootWorldX, rootWorldY, layerIndex);
+                        prepared.physics.get(data.sourceEntityId), shapeIds, rootWorldX, rootWorldY,
+                        layerIndex, size, footprintScale);
                 identityRegistry.indexEntityImmediately(entityId);
                 if (data.sourceEntityId == asset.rootSourceEntityId) rootEntityId = entityId;
             }
@@ -423,21 +455,31 @@ public final class GameObjectRuntimeFragmentSpawner {
         return ordered;
     }
 
+    static void copyTransform(GameObjectAsset.TransformData data, TransformComponent value) {
+        value.x = data.x;
+        value.y = data.y;
+        value.rotationRad = data.rotationRad;
+        value.scaleX = data.scaleX;
+        value.scaleY = data.scaleY;
+        value.originX = data.originX;
+        value.originY = data.originY;
+    }
+
     private static void apply(
             World world, int entityId, GameObjectAsset.GameObjectEntityData data,
             int rootSourceId, String sourceAssetId, IntIntMap sourceToStable,
             PreparedAssetBinding preparedBinding, PreparedPhysics preparedPhysics,
             PhysicsShapeIdAllocator shapeIds,
-            float rootWorldX, float rootWorldY, int layerIndex) {
+            float rootWorldX, float rootWorldY, int layerIndex, float size, float footprintScale) {
         if (data.transform != null) {
             TransformComponent value = world.getMapper(TransformComponent.class).create(entityId);
-            value.x = data.sourceEntityId == rootSourceId ? rootWorldX : data.transform.x;
-            value.y = data.sourceEntityId == rootSourceId ? rootWorldY : data.transform.y;
-            value.rotationRad = data.transform.rotationRad;
-            value.scaleX = data.transform.scaleX;
-            value.scaleY = data.transform.scaleY;
-            value.originX = data.transform.originX;
-            value.originY = data.transform.originY;
+            copyTransform(data.transform, value);
+            if (data.sourceEntityId == rootSourceId) {
+                value.x = rootWorldX;
+                value.y = rootWorldY;
+                value.scaleX *= size;
+                value.scaleY *= size;
+            }
             value.refreshCaches();
         }
         EntityIndexComponent index = world.getMapper(EntityIndexComponent.class).create(entityId);
@@ -509,6 +551,7 @@ public final class GameObjectRuntimeFragmentSpawner {
         if (data.tint != null) world.getMapper(TintComponent.class).create(entityId).rgba = data.tint.rgba;
         if (data.animation != null) {
             AnimationComponent animation = world.getMapper(AnimationComponent.class).create(entityId);
+            animation.reference = games.pixscape.runtime.animation.AnimationReference.copy(data.animation.reference);
             animation.animationAssetIds.addAll(data.animation.animationAssetIds);
             animation.fps = data.animation.fps;
             animation.playing = data.animation.playing;
@@ -516,6 +559,10 @@ public final class GameObjectRuntimeFragmentSpawner {
             animation.stateTime = data.animation.stateTime;
             animation.frame = data.animation.frame;
             animation.currentClip = data.animation.currentClip != null ? data.animation.currentClip : "";
+            AnimationSystem playback = world.getSystem(AnimationSystem.class);
+            if (playback != null && preparedBinding != null && material != null) {
+                playback.resolveFrame(entityId, 0f);
+            }
         }
         if (data.shaderParams != null) {
             ShaderParamsComponent params = world.getMapper(ShaderParamsComponent.class).create(entityId);
@@ -529,17 +576,7 @@ public final class GameObjectRuntimeFragmentSpawner {
             repeat.repeatY = data.repeat.repeatY;
         }
         if (data.surfaceLighting != null) {
-            games.pixscape.runtime.component.SurfaceLightingComponent source = data.surfaceLighting;
-            games.pixscape.runtime.component.SurfaceLightingComponent target = world.getMapper(games.pixscape.runtime.component.SurfaceLightingComponent.class).create(entityId);
-            target.receiveLight = source.receiveLight;
-            target.shadowCaster = source.shadowCaster;
-            target.altitude = source.altitude;
-            target.anchorU = source.anchorU;
-            target.anchorV = source.anchorV;
-            target.directionX = source.directionX;
-            target.directionY = source.directionY;
-            target.alphaThreshold = source.alphaThreshold;
-            target.description = source.description == null ? null : source.description.copy();
+            world.getMapper(SurfaceLightingComponent.class).create(entityId).set(data.surfaceLighting);
         }
         if (data.pointLight != null) {
             PointLightComponent light = world.getMapper(PointLightComponent.class).create(entityId);
@@ -572,12 +609,18 @@ public final class GameObjectRuntimeFragmentSpawner {
             light.shadowResolution = data.coneLight.shadowResolution;
         }
         if (data.spatialFootprint != null) {
-            world.getMapper(games.pixscape.runtime.component.spatial.SpatialFootprintComponent.class)
-                    .create(entityId).set(data.spatialFootprint);
+            SpatialFootprintComponent footprint = world.getMapper(SpatialFootprintComponent.class).create(entityId);
+            footprint.set(data.spatialFootprint);
+            footprint.localOffsetXPx *= footprintScale;
+            footprint.localOffsetYPx *= footprintScale;
+            footprint.radiusPx *= footprintScale;
         }
         if (data.spatialRepresentation != null) {
             SpatialRepresentationComponent height = world.getMapper(SpatialRepresentationComponent.class).create(entityId);
             height.rectangles = data.spatialRepresentation.rectangles == null ? null : data.spatialRepresentation.rectangles.copy();
+            if (height.rectangles != null && data.animation != null && data.assetRef != null) {
+                height.rectangles.bindInitial(data.assetRef.assetId, data.animation.currentClip);
+            }
         }
         if (preparedPhysics != null) {
             PhysicsBodyComponent body = world.getMapper(PhysicsBodyComponent.class).create(entityId);
@@ -763,6 +806,7 @@ public final class GameObjectRuntimeFragmentSpawner {
     public static final class PreparedGameObject {
         private final Object preparationIdentity = new Object();
         private final PreparedMemberNames memberNames;
+        private final PreparedMemberPlacements placements;
         private final GameObjectAsset asset;
         private final String sourceAssetId;
         private final Array<GameObjectAsset.GameObjectEntityData> ordered;
@@ -786,6 +830,24 @@ public final class GameObjectRuntimeFragmentSpawner {
             return memberNames;
         }
 
+        public boolean hasAnimation(int memberIndex, int animationId) {
+            return placements.hasAnimation(memberIndex, animationId);
+        }
+
+        public void copyPlacement(int memberIndex, float size, MemberPlacement out) {
+            requireSize(size);
+            placements.copy(memberIndex, size, out);
+        }
+
+        private void requireSize(float size) {
+            if (!Float.isFinite(size) || size <= 0f) {
+                throw new IllegalArgumentException("Expected a positive finite root multiplier.");
+            }
+            if (hasPhysics && size != 1f) {
+                throw new IllegalArgumentException("Cannot resize a Game Object with authored Physics.");
+            }
+        }
+
         public int nodeCount() {
             return ordered.size;
         }
@@ -800,6 +862,7 @@ public final class GameObjectRuntimeFragmentSpawner {
                                    IntMap<PreparedPhysics> physics, boolean hasPhysics) {
             this.asset = asset;
             this.memberNames = new PreparedMemberNames(ordered, asset.rootSourceEntityId);
+            this.placements = new PreparedMemberPlacements(ordered);
             this.sourceAssetId = sourceAssetId;
             this.ordered = ordered;
             this.bindings = bindings;

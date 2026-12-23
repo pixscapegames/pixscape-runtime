@@ -10,7 +10,9 @@ package games.pixscape.runtime.loading;
  *
  * <p>{@link SceneLoadPhase#READY READY} means the requested scene is active and every known
  * dependency and explicitly declared Runtime Availability resource has completed acquisition and
- * heavyweight preparation. After READY, normal gameplay uses that prepared state and does not
+ * heavyweight preparation. A declared default HUD is already materialized and attached to its
+ * Stage. No update or render is required to access its borrowed actors. A scene without a default
+ * starts without a HUD. After READY, normal gameplay uses that prepared state and does not
  * implicitly load or prepare scene resources.</p>
  *
  * <p>Initial composition targets, lighting shaders and batches are prepared before READY,
@@ -19,7 +21,8 @@ package games.pixscape.runtime.loading;
  *
  * <p>On failure, {@link #failure()} retains the original throwable, progress remains below one,
  * and later {@code update()} calls have no effect. A failure before scene construction leaves an
- * existing active scene untouched; a failure after construction begins leaves no active scene.</p>
+ * existing active scene untouched. A failure after construction begins, including failed default
+ * HUD activation, leaves no active scene. A new load may be started on the same engine.</p>
  */
 public interface SceneLoadHandle {
     /**

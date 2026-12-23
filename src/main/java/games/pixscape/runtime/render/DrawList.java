@@ -96,8 +96,8 @@ public final class DrawList {
      * world.getEntityManager().getCapacity().
      */
     public void setCapacity(int capacity) {
-        if (capacity <= 0) {
-            throw new IllegalArgumentException("DrawList capacity must be > 0");
+        if (capacity <= 0 || capacity > (1 << 27)) {
+            throw new IllegalArgumentException("DrawList capacity outside supported range");
         }
         sourceDomain = new byte[capacity];
         sourceSlot = new int[capacity];
@@ -106,6 +106,9 @@ public final class DrawList {
     }
 
     public void ensureCapacity(int required) {
+        if (required < 0 || required > (1 << 27)) {
+            throw new IllegalArgumentException("Unsafe column growth " + required);
+        }
         if (sourceSlot == null || sourceDomain == null) {
             throw new IllegalStateException(
                     "DrawList capacity not initialized. " +

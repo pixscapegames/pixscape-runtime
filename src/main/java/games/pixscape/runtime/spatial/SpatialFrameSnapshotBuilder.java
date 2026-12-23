@@ -19,6 +19,7 @@ public final class SpatialFrameSnapshotBuilder {
     private int[] actorIndexBySlot = new int[0];
     private int[] previousActorSlots = new int[0];
     private int previousActorCount;
+    private com.badlogic.gdx.utils.IntIntMap actorByVfx;
     private int lastClearedActorSlotCount;
 
     public void build(DrawList drawList,
@@ -58,8 +59,18 @@ public final class SpatialFrameSnapshotBuilder {
             actorIndexBySlot[slot] = -1;
         }
         previousActorCount = 0;
+        if (actorByVfx != null && actorByVfx.size != 0) {
+            actorByVfx.clear();
+        }
         for (int actor = 0; actor < actors.actorCount; actor++) {
             int slot = actors.actorSlot[actor];
+            if (actors.isJava(actor)) {
+                if (actorByVfx == null) {
+                    actorByVfx = new com.badlogic.gdx.utils.IntIntMap();
+                }
+                actorByVfx.put(slot, actor);
+                continue;
+            }
             if (slot >= 0 && slot < actorSlotMask.length) {
                 actorSlotMask[slot] = true;
                 actorIndexBySlot[slot] = actor;
@@ -73,7 +84,7 @@ public final class SpatialFrameSnapshotBuilder {
             byte domain = sourceDomains[drawIndex];
             drawIndexToBucketBefore[drawIndex] = nonActorCount;
             if (isActorEntry(domain, slot)) {
-                int actor = actorIndexForSlot(slot);
+                int actor = domain == RenderSourceDomain.SOURCE_VFX ? actorByVfx.get(slot, -1) : actorIndexForSlot(slot);
                 if (actor >= 0) actorOriginalBucket[actor] = nonActorCount;
             } else {
                 nonActorDomains[nonActorCount] = domain;
@@ -89,7 +100,8 @@ public final class SpatialFrameSnapshotBuilder {
     }
 
     public boolean isActorEntry(byte domain, int slot) {
-        return domain == RenderSourceDomain.SOURCE_ECS && isActorSlot(slot);
+        return domain == RenderSourceDomain.SOURCE_ECS && isActorSlot(slot)
+                || domain == RenderSourceDomain.SOURCE_VFX && actorByVfx != null && actorByVfx.containsKey(slot);
     }
 
     private int actorIndexForSlot(int slot) {
@@ -101,7 +113,7 @@ public final class SpatialFrameSnapshotBuilder {
         return lastClearedActorSlotCount;
     }
 
-    private void ensureCapacity(int slotCapacity, int drawCapacity, int actorCapacity) {
+    void ensureCapacity(int slotCapacity, int drawCapacity, int actorCapacity) {
         if (slotCapacity > actorSlotMask.length) {
             int oldCapacity = actorSlotMask.length;
             int next = Math.max(8, actorSlotMask.length);

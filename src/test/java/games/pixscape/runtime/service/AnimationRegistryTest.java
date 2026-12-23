@@ -1,9 +1,12 @@
 package games.pixscape.runtime.service;
 
+import games.pixscape.runtime.AllocationCounter;
 import games.pixscape.runtime.animation.AnimationClipDef;
 import games.pixscape.runtime.animation.AnimationClipDefData;
 import games.pixscape.runtime.animation.AnimationDef;
 import games.pixscape.runtime.animation.AnimationDefData;
+import games.pixscape.runtime.api.AnimationClipInfo;
+import games.pixscape.runtime.api.AnimationDefinition;
 import org.junit.Assert;
 import org.junit.Test;
 
@@ -36,6 +39,84 @@ public class AnimationRegistryTest {
         Assert.assertEquals("attack", def.clip("attack").name());
         Assert.assertNull(def.clip("missing"));
         Assert.assertNull(def.clip(null));
+    }
+
+    @Test
+    public void publicClipsPreserveExactKeysOrderFlipAndProjectOwnership() {
+        AnimationDefData data = definition(1, "hero");
+        data.fps = 12.5f;
+        data.frameCount = 10;
+        data.clips.add(clip("still", 6, 6));
+        AnimationClipDefData reverse = clip(" Reverse ", 9, 7);
+        reverse.flipX = true;
+        data.clips.add(reverse);
+        AnimationRegistry registry = new AnimationRegistry();
+        registry.put(data);
+        AnimationDefinition asset = registry.getByName("hero");
+        AnimationClipInfo idle = asset.defaultClipInfo();
+        Assert.assertEquals(10, asset.frameCount());
+        Assert.assertSame(asset.clipInfo("default"), idle);
+        Assert.assertSame(registry.getByAssetId(1).clip("default"), idle);
+        Assert.assertEquals(4, idle.frameCount());
+        Assert.assertEquals(4 / 12.5f, idle.duration(), 0f);
+        Assert.assertFalse(idle.flipX());
+        AnimationClipInfo still = asset.clipInfo("still");
+        Assert.assertEquals(1, still.frameCount());
+        Assert.assertEquals(1 / 12.5f, still.duration(), 0f);
+        for (String invalid : new String[]{null, "", " ", "\t\n", "missing", "Default", "Reverse", " reverse "}) {
+            Assert.assertNull(asset.clipInfo(invalid));
+        }
+
+        reverse.start = 1;
+        reverse.flipX = false;
+        data.fps = 2f;
+        AnimationClipInfo backwards = asset.clipInfo(" Reverse ");
+        Assert.assertEquals(" Reverse ", backwards.name());
+        Assert.assertEquals(9, backwards.start());
+        Assert.assertEquals(7, backwards.end());
+        Assert.assertEquals(3, backwards.frameCount());
+        Assert.assertEquals(3 / 12.5f, backwards.duration(), 0f);
+        Assert.assertTrue(backwards.flipX());
+        registry.clear();
+        registry.put(data);
+        AnimationDefinition next = registry.getByName("hero");
+        Assert.assertNotSame(idle, next.defaultClipInfo());
+        Assert.assertEquals(2f, next.defaultClipInfo().duration(), 0f);
+        Assert.assertFalse(next.clipInfo(" Reverse ").flipX());
+    }
+
+    @Test
+    public void repeatedClipReadsReusePublishedObjectsWithoutAllocations() {
+        AnimationDefData data = definition(1, "hero");
+        data.clips.add(clip("back", 3, 1));
+        AnimationDefinition def = new AnimationDef(data);
+        AnimationClipInfo backwards = def.clipInfo("back");
+        AnimationClipInfo idle = def.defaultClipInfo();
+        AllocationCounter counter = new AllocationCounter();
+        // Warm the same loop and both resolution paths before measuring a complete window.
+        for (int i = 0; i < 10; i++) {
+            Assert.assertEquals(350000, readClips(def, idle, backwards));
+        }
+        long start = counter.bytes();
+        int sum = readClips(def, idle, backwards);
+        long bytes = counter.bytes() - start;
+        Assert.assertEquals(350000, sum);
+        Assert.assertEquals(0L, bytes);
+    }
+
+    private static int readClips(AnimationDefinition def, AnimationClipInfo idle, AnimationClipInfo backwards) {
+        int count = 0;
+        for (int i = 0; i < 100000; i++) {
+            AnimationClipInfo clip = (i & 1) == 0 ? def.defaultClipInfo() : def.clipInfo("back");
+            if (clip != ((i & 1) == 0 ? idle : backwards) || def.clipInfo("missing") != null
+                    || def.clipInfo(null) != null || def.clipInfo(" ") != null
+                    || clip.duration() <= 0 || clip.name().isEmpty() || clip.flipX()
+                    || clip.frameCount() != Math.abs(clip.end() - clip.start()) + 1) {
+                throw new AssertionError("Unexpected clip metadata");
+            }
+            count += clip.frameCount();
+        }
+        return count;
     }
 
     @Test

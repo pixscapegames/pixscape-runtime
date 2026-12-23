@@ -919,10 +919,18 @@ public final class PhysicsService {
      */
     public static void deleteEntityAndDependentJoints(World world, int entityId) {
         if (entityId < 0 || !world.getEntityManager().isActive(entityId)) return;
-        IntArray affected = collectJointsAffectedByEntityRemoval(
-                world, IntArray.with(entityId), new IntArray(false, 8));
         games.pixscape.runtime.system.Box2dSyncSystem sync =
                 world.getSystem(games.pixscape.runtime.system.Box2dSyncSystem.class);
+        // Completed emitters normally have no physics. Respect both indexed edge types,
+        // including endpoints whose authored body has already been removed.
+        if (sync != null && !world.getMapper(PhysicsJointComponent.class).has(entityId)
+                && sync.jointDependencies().jointsForBody(entityId) == null
+                && sync.jointDependencies().gearsForSource(entityId) == null) {
+            world.delete(entityId);
+            return;
+        }
+        IntArray affected = collectJointsAffectedByEntityRemoval(
+                world, IntArray.with(entityId), new IntArray(false, 8));
         for (int i = 0; i < affected.size; i++) {
             int joint = affected.get(i);
             world.delete(joint);

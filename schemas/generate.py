@@ -106,8 +106,11 @@ common_defs["tileLightingSurface"] = {
         {"required": ["rounded"], "properties": {"rounded": {"$ref": "#/$defs/roundedWall"}, "geometry": {"type": "null"}}},
     ],
 }
-common_defs["actorRectangle"] = obj({"width": {"type": "number", "exclusiveMinimum": 0, "default": 1}, "height": {"type": "number", "exclusiveMinimum": 0, "default": 1}, "x": {"type": "number", "default": 0}, "y": {"type": "number", "default": 0}, "pivotX": N, "pivotY": N}, description="Optional image-local normalized zone with finite, strictly positive configured dimensions, clipped against the native visual triangles after deformation. Missing settings mean the full image. Only the resulting geometry may be empty after clipping or deformation. pivotX/Y are projected pixel offsets from the resolved footprint owner origin, independent of footprint center and image/owner rotation and scale.")
-common_defs["actorRectangles"] = obj({"staticRectangle": {"anyOf": [{"$ref": "#/$defs/actorRectangle"}, {"type": "null"}]}, "clips": {"type": "object", "additionalProperties": {"type": "object", "additionalProperties": {"$ref": "#/$defs/actorRectangle"}}}})
+common_defs["actorRectangle"] = obj({"width": {"type": "number", "exclusiveMinimum": 0, "default": 1}, "height": {"type": "number", "exclusiveMinimum": 0, "default": 1}, "x": {"type": "number", "default": 0}, "y": {"type": "number", "default": 0}, "pivotX": N, "pivotY": N}, description="Optional image-local normalized zone with finite, strictly positive configured dimensions, clipped against the native visual triangles after deformation. Animated visuals can inherit an authored reference pair. Only the resulting geometry may be empty after clipping or deformation. pivotX/Y are projected pixel offsets from the resolved footprint owner origin, independent of footprint center and image/owner rotation and scale.")
+common_defs["actorRectangles"] = obj({
+    "referenceAssetId": {"type": "integer", "minimum": -1, "description": "Positive asset ID of the initial clip, zero for legacy initialization, -1 disables inheritance."},
+    "referenceClip": {"type": ["string", "null"], "minLength": 1},
+    "staticRectangle": {"anyOf": [{"$ref": "#/$defs/actorRectangle"}, {"type": "null"}]}, "clips": {"type": "object", "additionalProperties": {"type": "object", "additionalProperties": {"$ref": "#/$defs/actorRectangle"}}}})
 common_defs["physicsShape"]["not"] = {"anyOf": [{"required": ["spatialFootprint"]}, {"required": ["useSpatialFootprint"]}]}
 common_defs["physicsShape"]["allOf"] = [{
     "if": {"properties": {"spatialBlockId": {"minimum": 1}}, "required": ["spatialBlockId"]},
@@ -220,8 +223,12 @@ components = {
     "PhysicsMotorJointComponent": c({"n": "linearOffsetX linearOffsetY angularOffsetRad maxForce maxTorque correctionFactor"}),
 }
 components["SpatialBlocksComponent"]["properties"]["links"] = {'type': 'array', 'default': [], 'items': {'type': 'object', 'required': ['firstBlockId', 'secondBlockId'], 'properties': {'firstBlockId': {'type': 'integer', 'minimum': 1}, 'secondBlockId': {'type': 'integer', 'minimum': 1}, 'firstFace': {'type': 'integer', 'enum': [0, 1, 2, 4, 8], 'default': 0}, 'secondFace': {'type': 'integer', 'enum': [0, 1, 2, 4, 8], 'default': 0}}}}
+components["AnimationComponent"]["properties"]["reference"] = {"anyOf": [obj({"width": POS, "height": POS, "x": N, "y": N}, ("width", "height")), {"type": "null"}]}
 components["AnimationComponent"]["properties"]["animationAssetIds"] = {"anyOf": [ref(COMMON + "#/$defs/intArray"), {"type": "null"}]}
-components["SurfaceLightingComponent"] = c({"n": "altitude anchorU anchorV directionX directionY alphaThreshold", "b": "receiveLight shadowCaster"}, {"description": {"anyOf": [ref(COMMON + "#/$defs/localLightingSurface"), {"type": "null"}]}})
+components["SurfaceLightingComponent"] = c(
+    {"n": "altitude anchorU anchorV directionX directionY alphaThreshold", "b": "receiveLight shadowCaster"},
+    {"surface": {"enum": ["SPRITE", "GROUND"]},
+     "description": {"anyOf": [ref(COMMON + "#/$defs/localLightingSurface"), {"type": "null"}]}})
 components["TiledLayerComponent"]["properties"]["lightingDescriptions"] = arr(ref(COMMON + "#/$defs/tileLightingSurface"))
 for name in ("PointLightComponent", "ConeLightComponent"):
     components[name]["properties"]["shadowQuality"] = {"type": "integer", "enum": [0, 1, 2], "default": 1}
@@ -233,7 +240,7 @@ components["ConeLightComponent"]["properties"]["inclinationDeg"] = {
 }
 
 component_defaults = {
-    "SurfaceLightingComponent": {"receiveLight": True, "shadowCaster": False, "altitude": 0,
+    "SurfaceLightingComponent": {"surface": "SPRITE", "receiveLight": True, "shadowCaster": False, "altitude": 0,
                                  "anchorU": 0.5, "anchorV": 0, "directionX": 1, "directionY": -1,
                                  "alphaThreshold": 0.5, "description": None},
     "PixscapeIdentityComponent": {"stableId": -1, "name": "unnamed"},
@@ -322,6 +329,10 @@ write("project/1.schema.json", {
                    **{n: {"type": ["string", "null"], "default": n[:-3].lower() if n != "gameObjectsDir" else "gameobjects"}
                       for n in ("scenesDir", "atlasesDir", "effectsDir", "animationsDir", "shadersDir", "audioDir", "gameObjectsDir")},
                    "scenes": {"type": "object", "additionalProperties": SCENE_META},
+                   "sceneAtlasMinFilter": {"type": "string", "enum": ["Linear", "Nearest"], "default": "Linear"},
+                   "sceneAtlasMagFilter": {"type": "string", "enum": ["Linear", "Nearest"], "default": "Linear"},
+                   "hudAtlasMinFilter": {"type": "string", "enum": ["Linear", "Nearest"], "default": "Linear"},
+                   "hudAtlasMagFilter": {"type": "string", "enum": ["Linear", "Nearest"], "default": "Linear"},
                    "currentSceneName": NULLABLE_S, "glSamples": {"type": "integer", "default": 0}},
     "description": "Absent or blank version is normalized to 1 by Runtime; the schema documents the canonical value when present. Export-relative paths resolve beside project.json, not runtimeRootDir. PixscapeEngine.loadProject takes the parent of the pixscape-project directory."
 })
@@ -338,8 +349,11 @@ write("scene/8.schema.json", {
     "description": "Artemis IDs and aliases are local to this file. An archetype supplies effective components even when components omits their default-valued payloads. Run validate.mjs for alias resolution and payload validation."
 })
 
-write("animations/unversioned.schema.json", {"title": "Pixscape sprite animation registry (no in-file version)", **obj({"animations": arr(obj({"assetId": POS, "name": NONS, "fps": N, "currentClip": S, "frameCount": NONNEG, "clips": arr(obj({"name": NONS, "start": NONNEG, "end": NONNEG, "flipX": B}))}))}, ("animations",))})
-write("tiled-animations/1.schema.json", {"title": "Pixscape tiled animation registry 1", **obj({"version": {"const": "1"}, "animations": arr(obj({"id": POS, "name": NONS, "frameAssetIds": arr(POS), "frameDurationsMs": arr(POS)}))}, ("animations",))})
+write("animations/unversioned.schema.json", {"title": "Pixscape sprite animation registry (no in-file version)", **obj({"animations": arr(obj({"assetId": POS, "name": NONS, "fps": N, "currentClip": S, "frameCount": NONNEG, "clips": arr(obj({"name": NONS, "start": NONNEG, "end": NONNEG, "flipX": B, "anchorX": N, "anchorY": N}))}))}, ("animations",))})
+write("tiled-animations/1.schema.json", {"title": "Pixscape tiled animation registry 1", **obj({"version": {"const": "1"}, "animations": arr(obj({
+    "id": POS, "name": NONS, "baseTileAssetId": {**NONNEG, "maximum": 2147483647},
+    "frameAssetIds": arr(POS), "frameDurationsMs": arr(POS),
+}))}, ("animations",))})
 write("tileset-profiles/3.schema.json", {"title": "Pixscape tileset profiles 3", **obj({"format": {"const": "pixscape.tileset-profiles"}, "version": {"const": 3}, "tilesets": arr(obj({"tilesetId": POS, "logicalPath": NONS, "tileWidth": POS, "tileHeight": POS, "referenceCellWidth": POS, "referenceCellHeight": POS, "projection": {"enum": ["orthogonal", "isometric"]}, "anchor": S, "offsetX": N, "offsetY": N, "renderSize": S, "tileAssetIds": arr(POS), "properties": ref(COMMON + "#/$defs/propertySet"), "tiles": arr(obj({"localId": NONNEG, "assetId": POS, "properties": ref(COMMON + "#/$defs/propertySet")}))}, ("properties",)))}, ("format", "version", "tilesets"))})
 
 go_transform = obj({n: {"type": "number", "default": 0} for n in "x y rotationRad scaleX scaleY originX originY".split()})

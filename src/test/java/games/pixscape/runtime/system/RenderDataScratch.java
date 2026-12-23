@@ -67,6 +67,6 @@ final class RenderDataScratch {
         colorPacked[slot] = 1f;
         a[slot] = 1f;
         repeatFlags[slot] = RenderRepeatFlags.NONE;
-        sortKey[slot] = SortKey64.packForBlend(shader[slot], blend[slot], textureHandle[slot], layer, zIndex, order);
+        sortKey[slot] = SortKey64.packLocalForBlend(shader[slot], blend[slot], layer, zIndex, order);
     }
 }

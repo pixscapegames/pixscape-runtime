@@ -29,19 +29,23 @@ import java.util.List;
  * Real framebuffer oracle: disabled maps must equal the existing renderer with absent bindings.
  */
 final class NormalMapsDisabledGlCheck {
-    static void verify(Texture color, Texture belowCutout, Texture aboveCutout, AtlasRuntimeService.TextureArrayBundle bundle) throws Exception {
+    static void verify(Texture color, Texture belowCutout, Texture aboveCutout) throws Exception {
         Pixmap pixels = new Pixmap(1, 1, Pixmap.Format.RGBA8888);
         pixels.setColor(1, .5f, .5f, 1);
         pixels.fill();
         Texture normal = new Texture(pixels);
+        AtlasRuntimeService.TextureArrayBundle mapped = AtlasRuntimeService.buildTextureArrayFromTextures(
+                com.badlogic.gdx.utils.Array.with(color, belowCutout, aboveCutout, normal), 1, 1,
+                games.pixscape.runtime.render.batch.GLCaps.detect());
         pixels.dispose();
         var ctor = NormalMapBinding.class.getDeclaredConstructor(TextureAtlas.AtlasRegion.class, TextureAtlas.AtlasRegion.class);
         ctor.setAccessible(true);
         NormalMapBinding binding = ctor.newInstance(new TextureAtlas.AtlasRegion(color, 0, 0, 1, 1), new TextureAtlas.AtlasRegion(normal, 0, 0, 1, 1));
         try {
             for (boolean forward : new boolean[]{false, true})
-                verifyRenderer(forward, color, belowCutout, aboveCutout, bundle, binding);
+                verifyRenderer(forward, color, belowCutout, aboveCutout, mapped, binding);
         } finally {
+            mapped.textureArray.dispose();
             normal.dispose();
         }
     }

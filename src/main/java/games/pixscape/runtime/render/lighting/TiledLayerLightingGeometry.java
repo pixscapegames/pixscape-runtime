@@ -1,8 +1,10 @@
 package games.pixscape.runtime.render.lighting;
 
 import com.badlogic.gdx.utils.Array;
+import com.badlogic.gdx.utils.FloatArray;
 import com.badlogic.gdx.utils.IntMap;
 import com.badlogic.gdx.utils.LongMap;
+import com.badlogic.gdx.utils.ObjectMap;
 import games.pixscape.runtime.component.spatial.SpatialBlocksComponent;
 import games.pixscape.runtime.spatial.SpatialBlockData;
 import games.pixscape.runtime.tiled.TiledLayerData;
@@ -20,10 +22,43 @@ public final class TiledLayerLightingGeometry {
         byte flags;
         int assetId;
         LightingSurface surface;
+
+        @Override
+        public int hashCode() {
+            int hash = 31 * assetId + flags;
+            for (int i = 0; i < 8; i++) {
+                hash = 31 * hash + Float.floatToIntBits(quad[i] == 0 ? 0 : quad[i]);
+            }
+            return hash;
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            if (!(other instanceof Receiver)) {
+                return false;
+            }
+            Receiver r = (Receiver) other;
+            if (flags != r.flags || assetId != r.assetId) {
+                return false;
+            }
+            for (int i = 0; i < 8; i++) {
+                if (quad[i] != r.quad[i]) {
+                    return false;
+                }
+            }
+            return true;
+        }
     }
 
     private LongMap<Receiver> receivers = new LongMap<Receiver>();
-    private LongMap<Array<Receiver>> receiverVariants = new LongMap<Array<Receiver>>();
+    // Only animated cells need more than the displayed receiver. Keys own their quads,
+    // except for the lookup probe which is never inserted into a map.
+    private LongMap<ObjectMap<Receiver, Receiver>> receiverVariants = new LongMap<>();
+    private final Receiver probe = new Receiver();
+    private final ForwardTopology.Workspace topologyWorkspace;
+    private final TilePartition partition;
+
+    private NativeQuads animationSource;
     private int revision = Integer.MIN_VALUE;
     private TiledLayerData previous;
     private SpatialBlocksComponent previousBlocks;
@@ -39,6 +74,15 @@ public final class TiledLayerLightingGeometry {
     private int contentRevision;
     private int publicationRevision;
     private Preview activePreview;
+
+    public TiledLayerLightingGeometry() {
+        this(new ForwardTopology.Workspace(), new TilePartition());
+    }
+
+    private TiledLayerLightingGeometry(ForwardTopology.Workspace workspace, TilePartition partition) {
+        this.partition = partition;
+        topologyWorkspace = workspace;
+    }
 
     public int publicationRevision() {
         return publicationRevision;
@@ -145,11 +189,12 @@ public final class TiledLayerLightingGeometry {
         if (!needsUpdate(map, blocks) && resourceRevision == resources
                 && (resourceTag == null ? tag == null : resourceTag.equals(tag))) return false;
         if (activePreview != null) activePreview.restore();
-        TiledLayerLightingGeometry next = new TiledLayerLightingGeometry();
+        TiledLayerLightingGeometry next = new TiledLayerLightingGeometry(topologyWorkspace, partition);
         next.authoredDescriptions = authoredDescriptions;
         next.rounded = new RoundedLayerSupport(rounded);
         try {
             next.ensure(map, blocks);
+            next.animationSource = quads;
             // A missing linked cell is not visited by the chunk loop below. Reject it
             // before a detached candidate can replace a live opaque caster.
             for (LongMap.Entry<Array<SpatialBlockData>> entry : next.memberships) {
@@ -174,10 +219,13 @@ public final class TiledLayerLightingGeometry {
                     if (map.projection == TiledProjection.ORTHO && linkedCaster && !explicit.contains(asset)
                             && !quads.resolve(map, chunk, i, quad, false)) continue;
                     boolean required = explicit.contains(asset) || linkedCaster;
-                    if (required) for (int frame = 0, count = quads.frameCount(asset); frame < count; frame++) {
+                    int count = quads.frameCount(asset);
+                    for (int frame = 0; frame < count && (required || count > 1); frame++) {
                         try {
-                            if (!quads.resolveFrame(map, chunk, i, frame, quad))
+                            if (!quads.resolveFrame(map, chunk, i, frame, quad)) {
+                                if (!required) continue;
                                 throw new LightingAdmissionException("Native image unavailable");
+                            }
                             next.receiver(map, gx, gy, asset, chunk.transformFlags[i], quad);
                         } catch (IllegalArgumentException invalid) {
                             throw new LightingAdmissionException("Tile asset " + asset + " at (" + gx + "," + gy + ") frame " + frame + ": " + invalid.getMessage(), invalid);
@@ -198,6 +246,7 @@ public final class TiledLayerLightingGeometry {
         descriptions = next.descriptions;
         receivers = next.receivers;
         receiverVariants = next.receiverVariants;
+        animationSource = quads;
         rounded = next.rounded;
         casters.clear();
         casters.addAll(next.casters);
@@ -286,6 +335,7 @@ public final class TiledLayerLightingGeometry {
         casters.clear();
         receivers.clear();
         receiverVariants.clear();
+        animationSource = null;
         hasRounded = nextHasRounded;
         contentRevision = map.contentRevision();
         // Coplanar overlapping triangles can tie in the depth attachment while their
@@ -308,7 +358,7 @@ public final class TiledLayerLightingGeometry {
         for (int i = 0; i < casterBlocks.size; i++) {
             Array<float[]> faces = faces(map, casterBlocks.get(i), false);
             for (int j = 0; j < faces.size; j++) {
-                float[] triangles = rounded.trim(casterBlocks.get(i).id, triangulate(faces.get(j), null));
+                float[] triangles = rounded.trim(casterBlocks.get(i).id, TilePartition.triangulate(faces.get(j)));
                 if (triangles.length == 0) continue;
                 LightingSurface s = new LightingSurface(triangles);
                 s.shadowCaster = true;
@@ -355,26 +405,35 @@ public final class TiledLayerLightingGeometry {
                                     int assetId, byte flags, float[] quad) {
         long cell = key(gx, gy);
         Receiver cached = receivers.get(cell);
-        // A texture-only animation frame cannot invalidate an automatic physical partition.
-        boolean same = matches(cached, assetId, flags, quad);
-        if (same) return cached.surface;
-        Array<Receiver> variants = receiverVariants.get(cell);
-        if (variants != null) for (Receiver variant : variants)
-            if (matches(variant, assetId, flags, quad)) {
-                receivers.put(cell, variant);
-                return variant.surface;
-            }
+        // Logical assets without local descriptions share the same physical partition.
+        probe.assetId = descriptions.containsKey(assetId) ? assetId : 0;
+        probe.quad = quad;
+        probe.flags = flags;
+        if (probe.equals(cached)) {
+            return cached.surface;
+        }
+        ObjectMap<Receiver, Receiver> variants = receiverVariants.get(cell);
+        Receiver variant = variants == null ? null : variants.get(probe);
+        if (variant != null) {
+            receivers.put(cell, variant);
+            return variant.surface;
+        }
         if (activePreview != null && activePreview.receiver == cached) activePreview.restore();
-        LightingSurface curved = rounded.receiver(gx, gy, quad, casters);
+        LightingSurface curved = rounded.receiver(gx, gy, quad, casters, topologyWorkspace);
         if (curved != null) {
-            cached = new Receiver();
-            cached.quad = LocalSurfaceDescription.copy(quad);
-            cached.flags = flags;
-            cached.assetId = assetId;
-            cached.surface = curved;
-            remember(cell, cached);
+            remember(cell, assetId, curved);
             return curved;
         }
+        TilePartition work = partition.acquire();
+        try {
+            return compileReceiver(map, gx, gy, assetId, flags, quad, cell, work);
+        } finally {
+            work.release();
+        }
+    }
+
+    private LightingSurface compileReceiver(TiledLayerData map, int gx, int gy, int assetId,
+                                            byte flags, float[] quad, long cell, TilePartition work) {
         LocalSurfaceDescription description = descriptions.get(assetId);
         if (description != null) {
             if (map.projection == TiledProjection.ISO && requiresSilhouetteImage(memberships.get(cell)))
@@ -391,21 +450,17 @@ public final class TiledLayerLightingGeometry {
                 if (Math.abs(LightingCoordinates.screenX(x, y) - sx) > .02f || Math.abs(LightingCoordinates.screenY(x, y, z) - sy) > .02f)
                     throw new LightingAdmissionException("Local tile XYZ/UV registration does not match its native image");
             }
-            LightingSurface surface = LocalSurfaceCompiler.compile(description, origin[0], origin[1], origin[2]);
+            LightingSurface surface = LocalSurfaceCompiler.compile(description, origin[0], origin[1], origin[2], topologyWorkspace, work);
             surface.forwardTopology = ForwardTopology.compile(surface, quad);
             ForwardTopology.prepareImmutableAttributes(surface);
-            cached = new Receiver();
-            cached.quad = LocalSurfaceDescription.copy(quad);
-            cached.flags = flags;
-            cached.assetId = assetId;
-            cached.surface = surface;
-            remember(cell, cached);
+            remember(cell, assetId, surface);
             return surface;
         }
         Array<SpatialBlockData> owners = memberships.get(key(gx, gy));
         if (owners != null && flags != 0)
             throw new LightingAdmissionException("Automatic volume receiver does not support transformed tiles; provide local geometry");
-        Array<float[]> polygons = new Array<float[]>();
+        TilePartition.Fragments polygons = work.visible;
+        polygons.size = 0;
         com.badlogic.gdx.utils.IntArray polygonOwners = new com.badlogic.gdx.utils.IntArray();
         com.badlogic.gdx.utils.BooleanArray polygonSpriteShading = new com.badlogic.gdx.utils.BooleanArray();
         Array<ReceiverFace> candidates = owners != null ? new Array<ReceiverFace>() : null;
@@ -417,7 +472,7 @@ public final class TiledLayerLightingGeometry {
                         LightingCoordinates.worldX(quad[i * 2], quad[i * 2 + 1], map.defaultTileAltitude),
                         LightingCoordinates.worldY(quad[i * 2], quad[i * 2 + 1], map.defaultTileAltitude), map.defaultTileAltitude,
                         u[i], v[i], 0, 0, 1);
-            polygons.add(p);
+            polygons.add(p, p.length);
         } else for (int i = 0; i < owners.size; i++) {
             SpatialBlockData b = owners.get(i);
             Array<float[]> fs = faces(map, b, true);
@@ -428,54 +483,40 @@ public final class TiledLayerLightingGeometry {
                     float sy = LightingCoordinates.screenY(p[n], p[n + 1], p[n + 2]);
                     imageUV(quad, sx, sy, p, n + 3);
                 }
-                p = clip(p, 3, 0, true);
-                p = clip(p, 3, 1, false);
-                p = clip(p, 4, 0, true);
-                p = clip(p, 4, 1, false);
-                if (p.length >= 24 && uvArea(p) > .000001f) {
-                    if (candidates != null)
-                        candidates.add(new ReceiverFace(p, quad, usesSilhouette(b) ? b.id : 0, !b.shadeUnlitFaces));
-                    else {
-                        Array<float[]> next = new Array<float[]>();
-                        for (int k = 0; k < polygons.size; k++) subtract(polygons.get(k), p, next);
-                        next.add(p);
-                        polygons = next;
-                    }
+                p = work.clipImage(p);
+                if (p.length >= 24 && TilePartition.uvArea(p, p.length) > .000001f) {
+                    candidates.add(new ReceiverFace(p, quad, usesSilhouette(b) ? b.id : 0, !b.shadeUnlitFaces));
                 }
             }
         }
-        if (candidates != null) polygons = visiblePartition(candidates, polygonOwners, polygonSpriteShading);
-        if (owners != null) {
-            float[] full = new float[32];
-            vertex(full, 0, 0, 0, 0, 0, 0, 0, 0, 0);
-            vertex(full, 8, 0, 0, 0, 0, 1, 0, 0, 0);
-            vertex(full, 16, 0, 0, 0, 1, 1, 0, 0, 0);
-            vertex(full, 24, 0, 0, 0, 1, 0, 0, 0, 0);
-            Array<float[]> missing = new Array<float[]>();
-            missing.add(full);
-            for (int i = 0; i < polygons.size; i++) {
-                Array<float[]> next = new Array<float[]>();
-                for (int j = 0; j < missing.size; j++) subtract(missing.get(j), polygons.get(i), next);
-                missing = next;
-            }
-            polygons.addAll(missing); // Zero normal marks an explicitly undescribed image region.
+        TilePartition.Fragments missing = null;
+        if (candidates != null) {
+            visiblePartition(candidates, polygonOwners, polygonSpriteShading, work);
+            missing = work.missing();
         }
-        int size = 0;
-        for (int i = 0; i < polygons.size; i++) size += (polygons.get(i).length / 8 - 2) * 24;
+        int size = polygons.fanSize(0);
+        if (missing != null) {
+            size = missing.fanSize(size);
+        }
         float[] data = new float[size];
         int offset = 0;
         int[] blockIds = new int[size / 24];
         boolean[] spriteShading = new boolean[size / 24];
         for (int i = 0; i < polygons.size; i++) {
-            float[] t = triangulate(polygons.get(i), null);
+            FloatArray polygon = polygons.get(i);
+            int start = offset;
+            offset = TilePartition.writeFan(polygon.items, polygon.size, data, offset);
             int owner = i < polygonOwners.size ? polygonOwners.get(i) : 0;
-            java.util.Arrays.fill(blockIds, offset / 24, (offset + t.length) / 24, owner);
-            if (i < polygonSpriteShading.size && polygonSpriteShading.get(i))
-                java.util.Arrays.fill(spriteShading, offset / 24, (offset + t.length) / 24, true);
-            System.arraycopy(t, 0, data, offset, t.length);
-            offset += t.length;
+            java.util.Arrays.fill(blockIds, start / 24, offset / 24, owner);
+            if (i < polygonSpriteShading.size && polygonSpriteShading.get(i)) {
+                java.util.Arrays.fill(spriteShading, start / 24, offset / 24, true);
+            }
         }
-        LightingSurface surface = new LightingSurface(data);
+        if (missing != null) {
+            // Zero normals and default owner/shading mark undescribed regions.
+            missing.writeFans(data, offset);
+        }
+        LightingSurface surface = new LightingSurface(data, topologyWorkspace);
         surface.approximate = true;
         surface.receiverBlockIds = blockIds;
         surface.receiverSpriteShading = spriteShading;
@@ -494,30 +535,31 @@ public final class TiledLayerLightingGeometry {
             surface.casterSurface = surface.casterContributions.first();
             surface.pocSourceBlockId = surface.casterSurface.pocSourceBlockId;
         }
-        cached = new Receiver();
-        cached.quad = LocalSurfaceDescription.copy(quad);
-        cached.flags = flags;
-        cached.assetId = assetId;
-        cached.surface = surface;
-        remember(cell, cached);
+        remember(cell, assetId, surface);
         return surface;
     }
 
-    private boolean matches(Receiver cached, int assetId, byte flags, float[] quad) {
-        if (cached == null || cached.flags != flags || cached.assetId != assetId
-                && (descriptions.containsKey(cached.assetId) || descriptions.containsKey(assetId))) return false;
-        for (int i = 0; i < 8; i++) if (cached.quad[i] != quad[i]) return false;
-        return true;
-    }
-
-    private void remember(long cell, Receiver receiver) {
+    private void remember(long cell, int assetId, LightingSurface surface) {
+        Receiver receiver = new Receiver();
+        receiver.quad = LocalSurfaceDescription.copy(probe.quad);
+        receiver.flags = probe.flags;
+        receiver.assetId = probe.assetId;
+        receiver.surface = surface;
         receivers.put(cell, receiver);
-        Array<Receiver> variants = receiverVariants.get(cell);
-        if (variants == null) {
-            variants = new Array<Receiver>();
-            receiverVariants.put(cell, variants);
+        int limit = animationSource == null ? 0 : animationSource.frameCount(assetId);
+        if (limit <= 1) {
+            receiverVariants.remove(cell);
+            return;
         }
-        variants.add(receiver);
+        ObjectMap<Receiver, Receiver> variants = receiverVariants.get(cell);
+        if (variants == null) {
+            variants = new ObjectMap<>(2);
+            receiverVariants.put(cell, variants);
+        } else if (variants.size >= limit) {
+            // New geometry beyond the declared frames replaces a previous edit generation.
+            variants.clear();
+        }
+        variants.put(receiver, receiver);
     }
 
     private static boolean requiresSilhouetteImage(Array<SpatialBlockData> owners) {
@@ -585,33 +627,37 @@ public final class TiledLayerLightingGeometry {
      * Depth on a projected plane is affine in UV, so a crossing requires a line cut,
      * not a global face sort. Casters and authored memberships remain unchanged.
      */
-    private static Array<float[]> visiblePartition(Array<ReceiverFace> faces, com.badlogic.gdx.utils.IntArray owners, com.badlogic.gdx.utils.BooleanArray spriteShading) {
+    private static void visiblePartition(Array<ReceiverFace> faces, com.badlogic.gdx.utils.IntArray owners,
+                                         com.badlogic.gdx.utils.BooleanArray spriteShading, TilePartition work) {
         // Canonical geometry order also fixes triangulation and coverage extrapolation ties.
         faces.sort();
-        Array<float[]> result = new Array<float[]>();
         for (int i = 0; i < faces.size; i++) {
             ReceiverFace face = faces.get(i);
-            if (i > 0 && face.compareTo(faces.get(i - 1)) == 0) continue;
-            Array<float[]> parts = new Array<float[]>();
-            parts.add(face.polygon);
-            for (int j = 0; j < faces.size && parts.size > 0; j++) {
-                if (i == j) continue;
-                ReceiverFace other = faces.get(j);
-                if (face.maxU <= other.minU || other.maxU <= face.minU || face.maxV <= other.minV || other.maxV <= face.minV)
-                    continue;
-                float[] front = other.inFrontOf(face, j < i);
-                if (front == null) continue;
-                Array<float[]> next = new Array<float[]>();
-                for (int k = 0; k < parts.size; k++) subtract(parts.get(k), front, next);
-                parts = next;
+            if (i > 0 && face.compareTo(faces.get(i - 1)) == 0) {
+                continue;
             }
-            result.addAll(parts);
-            for (int k = 0; k < parts.size; k++) {
+            work.start(face.polygon);
+            for (int j = 0; j < faces.size && work.current.size > 0; j++) {
+                if (i == j) {
+                    continue;
+                }
+                ReceiverFace other = faces.get(j);
+                if (face.maxU <= other.minU || other.maxU <= face.minU
+                        || face.maxV <= other.minV || other.maxV <= face.minV) {
+                    continue;
+                }
+                float[] front = other.inFrontOf(face, j < i);
+                if (front == null) {
+                    continue;
+                }
+                work.subtract(front, front.length);
+            }
+            work.visible.append(work.current);
+            for (int k = 0; k < work.current.size; k++) {
                 owners.add(face.owner);
                 spriteShading.add(face.spriteShading);
             }
         }
-        return result;
     }
 
     private static final class ReceiverFace implements Comparable<ReceiverFace> {
@@ -772,58 +818,6 @@ public final class TiledLayerLightingGeometry {
         return x * x + y * y;
     }
 
-    /**
-     * Completes a local image with unlit coverage; overlapping UV triangles are ambiguous.
-     */
-    static float[] completeLocal(float[] vertices) {
-        Array<float[]> polygons = new Array<float[]>();
-        float area = 0;
-        for (int i = 0; i < vertices.length; i += 24) {
-            float[] triangle = new float[24];
-            System.arraycopy(vertices, i, triangle, 0, 24);
-            float a = uvArea(triangle);
-            if (a < .000001f) throw new IllegalArgumentException("Local surface has a degenerate UV triangle");
-            area += a;
-            polygons.add(triangle);
-        }
-        float[] full = new float[32];
-        full[12] = 1;
-        full[19] = full[20] = 1;
-        full[27] = 1;
-        Array<float[]> missing = new Array<float[]>();
-        missing.add(full);
-        for (int i = 0; i < polygons.size; i++) {
-            Array<float[]> next = new Array<float[]>();
-            for (int j = 0; j < missing.size; j++) subtract(missing.get(j), polygons.get(i), next);
-            missing = next;
-        }
-        int length = vertices.length;
-        for (int i = 0; i < missing.size; i++) {
-            area += uvArea(missing.get(i));
-            length += (missing.get(i).length / 8 - 2) * 24;
-        }
-        if (Math.abs(area - 1) > .0001f) throw new IllegalArgumentException("Local surface UV triangles overlap");
-        float[] complete = new float[length];
-        System.arraycopy(vertices, 0, complete, 0, vertices.length);
-        int offset = vertices.length;
-        for (int i = 0; i < missing.size; i++) {
-            float[] part = triangulate(missing.get(i), null);
-            System.arraycopy(part, 0, complete, offset, part.length);
-            offset += part.length;
-        }
-        return complete;
-    }
-
-    private static float uvArea(float[] polygon) {
-        float area = 0;
-        int n = polygon.length / 8;
-        for (int i = 0; i < n; i++) {
-            int j = (i + 1) % n;
-            area += polygon[i * 8 + 3] * polygon[j * 8 + 4] - polygon[j * 8 + 3] * polygon[i * 8 + 4];
-        }
-        return Math.abs(area) * .5f;
-    }
-
     private static Array<float[]> faces(TiledLayerData m, SpatialBlockData b, boolean visible) {
         float x = b.x, y = b.y, a = x + b.width, c = y + b.depth, z = b.altitude, t = z + b.height;
         float[][] cells = {{x, y, z, a, y, z, a, y, t, x, y, t}, {x, c, z, x, y, z, x, y, t, x, c, t},
@@ -868,74 +862,5 @@ public final class TiledLayerLightingGeometry {
         p[o + 5] = nx;
         p[o + 6] = ny;
         p[o + 7] = nz;
-    }
-
-    private static float[] triangulate(float[] p, float[] unused) {
-        int n = p.length / 8;
-        float[] out = new float[Math.max(0, n - 2) * 24];
-        int at = 0;
-        for (int i = 1; i < n - 1; i++)
-            for (int k = 0; k < 3; k++) {
-                int v = k == 0 ? 0 : k == 1 ? i : i + 1;
-                System.arraycopy(p, v * 8, out, at, 8);
-                at += 8;
-            }
-        return out;
-    }
-
-    private static float[] clip(float[] p, int axis, float edge, boolean greater) {
-        return cut(p, axis == 3 ? 1 : 0, axis == 4 ? 1 : 0, -edge, greater);
-    }
-
-    private static float[] cut(float[] p, float a, float b, float c, boolean positive) {
-        int n = p.length / 8;
-        if (n < 3) return new float[0];
-        float[] temp = new float[(n + 2) * 8];
-        int at = 0;
-        for (int i = 0; i < n; i++) {
-            int j = (i + n - 1) % n;
-            float d0 = a * p[j * 8 + 3] + b * p[j * 8 + 4] + c, d1 = a * p[i * 8 + 3] + b * p[i * 8 + 4] + c;
-            if (!positive) {
-                d0 = -d0;
-                d1 = -d1;
-            }
-            boolean in0 = d0 >= -.000001f, in1 = d1 >= -.000001f;
-            if (in0 != in1) {
-                float t = d0 / (d0 - d1);
-                for (int k = 0; k < 8; k++) temp[at++] = p[j * 8 + k] + t * (p[i * 8 + k] - p[j * 8 + k]);
-            }
-            if (in1) {
-                System.arraycopy(p, i * 8, temp, at, 8);
-                at += 8;
-            }
-        }
-        float[] out = new float[at];
-        System.arraycopy(temp, 0, out, 0, at);
-        return out;
-    }
-
-    private static void subtract(float[] subject, float[] mask, Array<float[]> out) {
-        if (subject.length < 24 || uvArea(subject) < .000001f) return;
-        if (mask.length < 24 || uvArea(mask) < .000001f) {
-            out.add(subject);
-            return;
-        }
-        float area = 0;
-        int n = mask.length / 8;
-        for (int i = 0; i < n; i++) {
-            int j = (i + 1) % n;
-            area += mask[i * 8 + 3] * mask[j * 8 + 4] - mask[j * 8 + 3] * mask[i * 8 + 4];
-        }
-        float sign = area >= 0 ? 1 : -1;
-        float[] remaining = subject;
-        for (int i = 0; i < n && remaining.length >= 24 && uvArea(remaining) > .000001f; i++) {
-            int j = (i + 1) % n;
-            float dx = mask[j * 8 + 3] - mask[i * 8 + 3], dy = mask[j * 8 + 4] - mask[i * 8 + 4];
-            float a = -dy * sign, b = dx * sign, c = (dy * mask[i * 8 + 3] - dx * mask[i * 8 + 4]) * sign;
-            if (Math.abs(a) + Math.abs(b) < .000001f) continue;
-            float[] outside = cut(remaining, a, b, c, false);
-            if (outside.length >= 24 && uvArea(outside) > .000001f) out.add(outside);
-            remaining = cut(remaining, a, b, c, true);
-        }
     }
 }

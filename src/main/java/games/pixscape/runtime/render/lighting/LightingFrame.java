@@ -16,11 +16,13 @@ public final class LightingFrame {
         public float x, y, z, r, g, b, intensity, radius, falloff, dx, dy, dz, cosOuter, cosInner;
         public int quality, resolution;
         public boolean cone;
+        boolean arrayShadows;
     }
 
     public static final class Caster {
         public LightingSurface surface;
         public int texture;
+        int preparedTexture, shadowLayer;
         public int tiledRef = -1;
         public float u1, v1, u2, v2;
         public float minX, minY, minZ, maxX, maxY, maxZ;

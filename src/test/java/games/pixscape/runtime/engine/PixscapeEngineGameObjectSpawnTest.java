@@ -5,6 +5,8 @@ import com.artemis.BaseSystem;
 import com.badlogic.gdx.math.MathUtils;
 import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.physics.box2d.*;
+import games.pixscape.runtime.component.SurfaceLightingComponent;
+import games.pixscape.runtime.component.spatial.SpatialRepresentationComponent;
 import games.pixscape.runtime.api.EntityRef;
 import games.pixscape.runtime.api.GameObjectInstance;
 import games.pixscape.runtime.api.GameObjectsAPI;
@@ -28,6 +30,103 @@ import java.util.List;
 import static org.junit.Assert.*;
 
 public class PixscapeEngineGameObjectSpawnTest {
+    @Test
+    public void groundOnSpatialLayerRejectsAllFootprintCreationPathsAndSubsequentAttachment() throws Exception {
+        var definition = asset();
+        var group = entity(6, 1, "group", 0, 0);
+        group.gameObject = new GameObjectAsset.GameObjectData();
+        definition.entities.add(group);
+        definition.entities.add(entity(7, 6, "left", 0, 0));
+        definition.entities.add(entity(8, 6, "right", 0, 0));
+        definition.entities.get(1).animation = new GameObjectAsset.AnimationData();
+        for (int i : new int[]{1, 6, 7}) {
+            var node = definition.entities.get(i);
+            node.surfaceLighting = new SurfaceLightingComponent();
+            node.surfaceLighting.surface = SurfaceLightingComponent.Surface.GROUND;
+            node.visibility = new GameObjectAsset.VisibilityData();
+        }
+        try (Harness h = new Harness(definition)) {
+            h.fixture.sceneA.lightingEnabled = false;
+            h.ready();
+            var world = h.engine.getWorld();
+            int layer = h.engine.api().entities().requireStableId(1).entityId();
+            world.getMapper(LayerComponent.class).get(layer).spatialEnabled = true;
+            var api = h.engine.api().gameObjects();
+            var factory = api.prepare("declared");
+            var instance = factory.spawn(3, 5);
+            var root = instance.root();
+            var visual = instance.requireMember("playerAnimation");
+            var destination = instance.requireMember("visualOnly");
+            var nested = instance.requireMember("group");
+            var representations = world.getMapper(SpatialRepresentationComponent.class);
+            var surfaces = world.getMapper(SurfaceLightingComponent.class);
+            var body = h.body(visual);
+            int next = h.fixture.sceneA.nextEntityStableId;
+            int rebuilds = h.hierarchy().rebuildCount();
+            int queued = h.engine.getFrameQueue().size;
+            float[] pose = authoredPose(h, root);
+            for (Runnable add : new Runnable[]{root.spatial()::addFootprint,
+                    () -> root.spatial().setAltitude(6), () -> root.spatial().setFootprint(1, 2, 4)}) {
+                String error = assertThrows(IllegalArgumentException.class, add::run).getMessage();
+                assertTrue(error, error.contains("playerAnimation") && error.contains("left") && error.contains("right"));
+                assertFalse(root.spatial().hasOwnFootprint());
+                assertNull(visual.spatial().resolvedOwner());
+                assertSame(body, h.body(visual));
+                assertArrayEquals(pose, authoredPose(h, root), 0);
+                assertEquals(next, h.fixture.sceneA.nextEntityStableId);
+                assertEquals(rebuilds, h.hierarchy().rebuildCount());
+                assertEquals(queued, h.engine.getFrameQueue().size);
+                for (var member : instance.members()) {
+                    assertFalse(representations.has(member.entityId()));
+                    assertEquals(member.entityId(), h.engine.findEntityByStableId(member.stableId()));
+                    if (surfaces.has(member.entityId())) {
+                        assertEquals(SurfaceLightingComponent.Surface.GROUND, surfaces.get(member.entityId()).surface);
+                    }
+                }
+            }
+            h.barrier();
+            destination.spatial().addFootprint();
+            int parent = root.entityId();
+            float[] local = authoredPose(h, nested);
+            String message = assertThrows(IllegalArgumentException.class, () -> api.reparent(nested, destination)).getMessage();
+            assertTrue(message, message.contains("left") && message.contains("right") && !message.contains("playerAnimation"));
+            assertEquals(parent, h.hierarchy().topology().parentEntityId[nested.entityId()]);
+            assertArrayEquals(local, authoredPose(h, nested), 0);
+            assertNull(nested.spatial().resolvedOwner());
+            assertTrue(destination.spatial().hasOwnFootprint());
+            destination.spatial().removeFootprint();
+            assertFalse(destination.spatial().hasOwnFootprint());
+            assertEquals(rebuilds, h.hierarchy().rebuildCount());
+        }
+    }
+
+    @Test
+    public void removalChecksRevealedAncestorAndCanRepairAnUnpublishedDirectEdit() throws Exception {
+        try (Harness h = new Harness(asset())) {
+            h.ready();
+            var instance = h.spawn();
+            var root = instance.root();
+            var leaf = instance.requireMember("visualOnly");
+            root.spatial().addFootprint();
+            leaf.spatial().setAltitude(12);
+            var world = h.engine.getWorld();
+            var footprints = world.getMapper(SpatialFootprintComponent.class);
+            var original = footprints.get(leaf.entityId());
+            var raw = world.getMapper(SurfaceLightingComponent.class).create(leaf.entityId());
+            raw.surface = SurfaceLightingComponent.Surface.GROUND;
+            var error = assertThrows(IllegalArgumentException.class, () -> leaf.spatial().removeFootprint());
+            assertTrue(error.getMessage(), error.getMessage().contains("inherited footprint"));
+            assertSame(original, footprints.get(leaf.entityId()));
+            assertEquals(12, leaf.spatial().altitude(), 0);
+            assertEquals(leaf.entityId(), leaf.spatial().resolvedOwner().entityId());
+            assertTrue(root.spatial().hasOwnFootprint());
+            root.spatial().removeFootprint();
+            leaf.spatial().removeFootprint();
+            assertNull(leaf.spatial().resolvedOwner());
+            assertEquals(SurfaceLightingComponent.Surface.GROUND, raw.surface);
+        }
+    }
+
     @Test
     public void detachedLeafCanScaleImmediatelyWithoutLosingPhysicalSubtreeChecks() throws Exception {
         GameObjectAsset definition = asset();
@@ -742,6 +841,28 @@ public class PixscapeEngineGameObjectSpawnTest {
     @Test
     public void jointFailureRollsBackEarlierJointAndAllBodiesAndCanRetry() throws Exception {
         failureAndRetry(3);
+    }
+
+    @Test
+    public void scaledFactoryRejectsPhysicalResizeAndRollsBackPartialUnitSpawn() throws Exception {
+        try (Harness h = new Harness(asset())) {
+            h.ready();
+            var factory = h.engine.api().gameObjects().prepare("declared");
+            var policy = games.pixscape.runtime.api.GameObjectFactory.Footprints.SCALE_AUTHORED;
+            GameObjectInstance existing = h.spawn();
+            Body body = h.player(existing);
+            int traversal = h.hierarchy().topology().traversalSize;
+            assertThrows(IllegalArgumentException.class, () -> factory.spawnScaled(100, 200, 0, .9f, policy));
+            SpawnPhysicsProbe probe = new SpawnPhysicsProbe(h.engine.getBox2dSyncSystem());
+            probe.failJoint = 2;
+            assertThrows(IllegalStateException.class, () -> factory.spawnScaled(100, 200, 0, 1, policy));
+            assertEquals(traversal, h.hierarchy().topology().traversalSize);
+            assertEquals(2, h.nativeWorld().getBodyCount());
+            assertEquals(2, h.nativeWorld().getJointCount());
+            assertSame(body, h.player(existing));
+            probe.failJoint = 0;
+            h.assertComplete(factory.spawnScaled(100, 200, 0, 1, policy), 4, 4);
+        }
     }
 
     private void failureAndRetry(int kind) throws Exception {

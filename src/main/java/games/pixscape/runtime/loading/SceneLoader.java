@@ -27,8 +27,11 @@ import java.io.InputStream;
 
 public final class SceneLoader {
 
-    private SceneLoader() {
-    }
+    private final FileHandle inFile;
+    private final SceneMetaRuntime sceneMeta;
+    private final SceneMetaRuntime candidateMeta;
+    private final String document;
+    private final boolean checked;
 
     /**
      * Loads a scene from the given file.
@@ -41,6 +44,13 @@ public final class SceneLoader {
                                            FileHandle inFile,
                                            boolean clearContentFirst,
                                            SceneMetaRuntime sceneMeta) {
+        return new SceneLoader(inFile, sceneMeta).loadInto(world, clearContentFirst);
+    }
+
+    /** Snapshot input before scene replacement. Check lighting-bearing archetypes in the temporary World. */
+    public SceneLoader(FileHandle inFile, SceneMetaRuntime sceneMeta) {
+        this.inFile = inFile;
+        this.sceneMeta = sceneMeta;
         if (!inFile.exists()) {
             throw new RuntimeException("Scene file not found: " + inFile.path());
         }
@@ -49,9 +59,20 @@ public final class SceneLoader {
         SceneMetaRuntime.validateSceneSchemaVersion(
                 sceneMeta != null ? sceneMeta.sceneSchemaVersion : -1,
                 sceneMeta != null ? sceneMeta.name : inFile.path());
-        validateMapLightingConvention(serialized, inFile.path());
-        SceneMetaRuntime candidateMeta = new SceneMetaRuntime(sceneMeta);
-        serialized = validateSerializedScene(serialized, candidateMeta, inFile);
+        JsonValue root = new JsonReader().parse(serialized);
+        checked = checkLightingFields(root, inFile.path());
+        JsonValue entities = root.get("entities");
+        int entityCount = entities == null ? 0 : entities.size;
+        candidateMeta = new SceneMetaRuntime(sceneMeta);
+        document = checked ? validateSerializedScene(serialized, candidateMeta, inFile) : serialized;
+        if (sceneMeta != null) {
+            sceneMeta.loadedEntityCount = entityCount;
+        }
+    }
+
+    public SaveFileFormat loadInto(World world, boolean clearContentFirst) {
+        // Preserve the existing validation phase for scenes that cannot carry surface data.
+        String serialized = checked ? document : validateSerializedScene(document, candidateMeta, inFile);
 
         if (clearContentFirst) {
             clearWorldContent(world);
@@ -66,6 +87,7 @@ public final class SceneLoader {
 
         try (InputStream in = new ByteArrayInputStream(serialized.getBytes("UTF-8"))) {
             SaveFileFormat format = wsm.load(in, SaveFileFormat.class);
+            validateActorSpatialRectangles(format, world);
             compactCustomProperties(format, world);
             refreshTransformCaches(format, world);
             sceneMeta.sceneSchemaVersion = candidateMeta.sceneSchemaVersion;
@@ -167,6 +189,13 @@ public final class SceneLoader {
             }
             if (h != null && h.rectangles != null) {
                 h.rectangles.validate();
+                games.pixscape.runtime.component.AnimationComponent animation = world.getMapper(
+                        games.pixscape.runtime.component.AnimationComponent.class).getSafe(e, null);
+                games.pixscape.runtime.component.AssetRefComponent asset = world.getMapper(
+                        games.pixscape.runtime.component.AssetRefComponent.class).getSafe(e, null);
+                if (animation != null && asset != null) {
+                    h.rectangles.bindInitial(asset.assetId, animation.currentClip);
+                }
             }
         }
     }
@@ -428,16 +457,34 @@ public final class SceneLoader {
      * Cold load/export check: feature-era independent planes require explicit conversion.
      */
     public static void validateMapLightingConvention(String serialized, String source) {
-        JsonValue root = new JsonReader().parse(serialized), identifiers = root.get("componentIdentifiers");
+        checkLightingFields(new JsonReader().parse(serialized), source);
+    }
+
+    private static boolean checkLightingFields(JsonValue root, String source) {
+        JsonValue identifiers = root.get("componentIdentifiers");
         JsonValue name = identifiers != null ? identifiers.get(TiledLayerComponent.class.getName()) : null;
         String mapName = name != null ? name.asString() : "TiledLayerComponent";
+        JsonValue alias = identifiers == null ? null : identifiers.get(SurfaceLightingComponent.class.getName());
+        String key = alias == null ? "SurfaceLightingComponent" : alias.asString();
+        boolean lighting = alias != null;
         JsonValue entities = root.get("entities");
         for (JsonValue entity = entities != null ? entities.child : null; entity != null; entity = entity.next) {
             JsonValue components = entity.get("components"), map = components != null ? components.get(mapName) : null;
-            if (map != null && map.has("lightingPlaneAltitude"))
+            if (map != null && map.has("lightingPlaneAltitude")) {
                 throw new IllegalArgumentException(source + " entity=" + entity.name
                         + " contains obsolete lightingPlaneAltitude. Explicitly convert this feature-era scene to the drawn-plane altitude convention before loading/exporting.");
+            }
+            JsonValue surface = components == null ? null : components.get(key);
+            if (surface != null) {
+                lighting = true;
+                JsonValue mode = surface.get("surface");
+                if (mode != null && (!mode.isString() || !SurfaceLightingComponent.Surface.accepts(mode.asString()))) {
+                    throw new IllegalArgumentException(source + " entity=" + entity.name
+                            + " invalid surface " + mode + " (expected SPRITE or GROUND)");
+                }
+            }
         }
+        return lighting;
     }
 
     public static int countTiledLayers(FileHandle sceneFile) {

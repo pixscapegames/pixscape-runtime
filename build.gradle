@@ -1,23 +1,8 @@
 plugins {
   id 'java-library'
-  id 'maven-publish'
-  id 'signing'
 }
 
-group = 'games.pixscape'
-version = appVersion
-
-def runtimeJavaRelease = 8
-
-java {
-  toolchain {
-    languageVersion = JavaLanguageVersion.of(javaVersion as int)
-  }
-  sourceCompatibility = JavaVersion.toVersion(runtimeJavaRelease)
-  targetCompatibility = JavaVersion.toVersion(runtimeJavaRelease)
-  withSourcesJar()
-  withJavadocJar()
-}
+description = 'Pixscape runtime library'
 
 dependencies {
   api "com.badlogicgames.gdx:gdx:${gdxVersion}"
@@ -25,7 +10,7 @@ dependencies {
   api "net.onedaybeard.artemis:artemis-odb:${artemisOdbVersion}"
   api "net.onedaybeard.artemis:artemis-odb-serializer-json-libgdx:${artemisOdbVersion}"
   api "com.badlogicgames.gdx:gdx-box2d:${gdxVersion}"
-  api "com.github.tommyettinger:textratypist:2.5.0"
+  api "com.github.tommyettinger:textratypist:${textraTypistVersion}"
 
   testImplementation "junit:junit:${junitVersion}"
   testImplementation "com.badlogicgames.gdx:gdx-backend-lwjgl3:${gdxVersion}"
@@ -34,8 +19,22 @@ dependencies {
   testRuntimeOnly "com.badlogicgames.gdx:gdx-box2d-platform:${gdxVersion}:natives-desktop"
 }
 
-tasks.named('test', Test).configure {
+// This byte counter is sensitive to the compilation history of unrelated tests.
+// Keep the original assertion and warmup in a dedicated worker, still required by test.
+def placementMeasurement = 'games.pixscape.runtime.engine.PixscapeEngineGameObjectSpawnTest.reservedPlacementHasNoTemporaryJavaAllocationAfterWarmup'
+def reservedPlacementTest = tasks.register('reservedPlacementTest', Test) {
+  description = 'Checks the allocation budget for reserved placement in a fresh JVM.'
+  group = 'verification'
+  testClassesDirs = sourceSets.test.output.classesDirs
+  classpath = sourceSets.test.runtimeClasspath
   useJUnit()
+  filter { includeTestsMatching placementMeasurement }
+}
+
+tasks.named('test', Test).configure {
+  dependsOn reservedPlacementTest
+  useJUnit()
+  filter { excludeTestsMatching placementMeasurement }
   exclude '**/HudMaterializerGlSmokeTest.class'
   exclude '**/TextraHudBatchGlPrototypeTest.class'
   exclude '**/ShaderParameterBatchGlSmokeTest.class'
@@ -71,7 +70,7 @@ tasks.register('lightCompositionGlSmoke', Test) {
 }
 
 tasks.register('textraHudGlPrototype', Test) {
-  description = 'Runs the TextraTypist 2.5.0 prototype through the real desktop HudBatch.'
+  description = 'Runs the TextraTypist prototype through the real desktop HudBatch.'
   group = 'verification'
   testClassesDirs = sourceSets.test.output.classesDirs
   classpath = sourceSets.test.runtimeClasspath
@@ -90,73 +89,67 @@ tasks.register('shaderParameterGlSmoke', Test) {
   shouldRunAfter tasks.named('test')
 }
 
-tasks.named('compileJava', JavaCompile).configure {
-  options.release = runtimeJavaRelease
-}
+def centralRoot = layout.buildDirectory.dir('central-bundle')
+def releaseVersion = appVersion.toString()
+def releaseModules = allprojects.collect { it.name }
+def releasePath = { module -> "games/pixscape/${module}/${releaseVersion}" }
+def releaseZip = "pixscape-runtime-${releaseVersion}-central.zip"
 
-tasks.named('compileTestJava', JavaCompile).configure {
-  options.release = project.property('javaVersion') as int
-}
-
-tasks.named('javadoc', Javadoc).configure {
-  failOnError = false
-  options.addStringOption('Xdoclint:none', '-quiet')
-  options.encoding = 'UTF-8'
-  options.charSet = 'UTF-8'
-}
-
-publishing {
-  publications {
-    create("mavenJava", MavenPublication) {
-      artifactId = "pixscape-runtime"
-      from components.java
-
-      pom {
-        name = "pixscape-runtime"
-        description = "Pixscape runtime library"
-        url = "https://github.com/pixscapegames/pixscape-runtime"
-        properties = [
-                'maven.compiler.release': runtimeJavaRelease.toString()
-        ]
-
-        licenses {
-          license {
-            name = "Apache License, Version 2.0"
-            url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
-          }
+tasks.register('checkCentralRelease') {
+    doLast {
+        if (releaseVersion.toUpperCase(Locale.ROOT).endsWith('SNAPSHOT')) {
+            throw new GradleException('Central requires a non-SNAPSHOT appVersion.')
         }
-
-        developers {
-          developer {
-            id = "laurent"
-            name = "Laurent"
-          }
+        def repository = centralRoot.get().asFile
+        releaseModules.each { module ->
+            def destination = new File(repository, releasePath(module))
+            if (destination.exists()) {
+                throw new GradleException("Preserve the previous release before retrying: $destination")
+            }
         }
-
-        scm {
-          url = "https://github.com/pixscapegames/pixscape-runtime"
-          connection = "scm:git:https://github.com/pixscapegames/pixscape-runtime.git"
-          developerConnection = "scm:git:ssh://git@github.com/pixscapegames/pixscape-runtime.git"
-        }
-      }
     }
-  }
+}
 
-  repositories {
-    maven {
-      name = "centralBundle"
-      url = uri(layout.buildDirectory.dir("central-bundle").get().asFile)
+apply from: 'gradle/publishing.gradle'
+
+// Empty directories left by incremental resource copies must not change the
+// Runtime JAR fingerprint used by Studio's precompiled HTML player.
+tasks.named('jar', Jar) {
+    includeEmptyDirs = false
+}
+
+tasks.named('sourcesJar', Jar) {
+    includeEmptyDirs = false
+}
+
+tasks.register('centralBundleZip', Zip) {
+    group = 'publishing'
+    description = 'Packages both signed Maven publications for manual Central upload.'
+    dependsOn allprojects.collect { it.tasks.withType(PublishToMavenRepository) }
+    destinationDirectory = layout.buildDirectory.dir('distributions')
+    archiveFileName = releaseZip
+    duplicatesStrategy = DuplicatesStrategy.FAIL
+    includeEmptyDirs = false
+
+    // List exact files so repository metadata and other releases stay outside the ZIP.
+    def releaseFiles = []
+    releaseModules.each { module ->
+        def base = "${releasePath(module)}/${module}-${releaseVersion}"
+        ['.pom', '.module', '.jar', '-sources.jar', '-javadoc.jar'].each { artifact ->
+            ['', '.asc', '.md5', '.sha1', '.sha256', '.sha512'].each { suffix ->
+                releaseFiles.add(base + artifact + suffix)
+            }
+        }
     }
-  }
-}
-
-def isMavenLocalPublish = gradle.startParameter.taskNames.any {
-  it.toLowerCase().contains('mavenlocal')
-}
-
-if (!isMavenLocalPublish) {
-  signing {
-    useGpgCmd()
-    sign publishing.publications.mavenJava
-  }
+    from(centralRoot) { include releaseFiles }
+    doFirst {
+        if (archiveFile.get().asFile.exists()) {
+            throw new GradleException("Archive already exists: ${archiveFile.get().asFile}")
+        }
+        releaseFiles.each { path ->
+            if (!new File(centralRoot.get().asFile, path).length()) {
+                throw new GradleException("Missing release file: $path")
+            }
+        }
+    }
 }

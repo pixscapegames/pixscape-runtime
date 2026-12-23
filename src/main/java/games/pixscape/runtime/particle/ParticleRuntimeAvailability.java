@@ -1,8 +1,9 @@
 package games.pixscape.runtime.particle;
 
 import com.badlogic.gdx.files.FileHandle;
-import com.badlogic.gdx.graphics.g2d.TextureAtlas;
+import com.badlogic.gdx.utils.Array;
 import com.badlogic.gdx.utils.ObjectMap;
+import com.badlogic.gdx.utils.ObjectSet;
 import games.pixscape.runtime.service.AtlasRuntimeService;
 
 /**
@@ -11,7 +12,7 @@ import games.pixscape.runtime.service.AtlasRuntimeService;
 public final class ParticleRuntimeAvailability {
     private final AtlasRuntimeService atlasRuntimeService;
     private final FileHandle effectsRoot;
-    private final ObjectMap<String, ParticleEffectPool> pools = new ObjectMap<>();
+    private final ObjectMap<String, ObjectMap<String, ParticleEffectPool>> pools = new ObjectMap<>();
     private int fileParseCount;
     private int templateConstructionCount;
     private int poolConstructionCount;
@@ -39,7 +40,7 @@ public final class ParticleRuntimeAvailability {
         ParticleEffectPool pool = pool(atlasTag, effectPath, initialInstances);
         if (initialInstances > pool.max)
             throw new IllegalStateException("Particle pool was prepared with a smaller retention limit.");
-        pool.fill(Math.max(0, initialInstances - pool.getFree()));
+        pool.reserve(initialInstances);
     }
 
     /**
@@ -48,20 +49,37 @@ public final class ParticleRuntimeAvailability {
     public ParticleEffectPool.PooledEffect obtain(String atlasTag, String effectPath) {
         String normalizedAtlasTag = requireText(atlasTag, "atlasTag");
         String normalizedEffectPath = ParticleEffectPath.normalize(effectPath);
-        ParticleEffectPool prepared = pools.get(key(normalizedAtlasTag, normalizedEffectPath));
+        ParticleEffectPool prepared = preparedPool(normalizedAtlasTag, normalizedEffectPath);
         if (prepared == null) {
             throw new IllegalStateException("Particle effect is not prepared: '"
                     + normalizedEffectPath + "' with atlas '" + normalizedAtlasTag
                     + "'. Add it to Runtime Availability before scene loading.");
         }
         ParticleEffectPool.PooledEffect effect = prepared.obtain();
+        if (effect.pendingStart) {
+            effect.start();
+            effect.pendingStart = false;
+        }
         obtainCount++;
         effect.setEmittersCleanUpBlendFunction(false);
         return effect;
     }
 
+    ParticleEffect preparedTemplate(String tag, String name) {
+        ParticleEffectPool pool = preparedPool(requireText(tag, "atlasTag"), ParticleEffectPath.normalize(name));
+        if (pool == null) {
+            throw new IllegalStateException("Particle effect is not prepared: " + name);
+        }
+        return pool.template();
+    }
+
     public boolean isPrepared(String atlasTag, String effectPath) {
-        return pools.containsKey(key(atlasTag, effectPath));
+        return preparedPool(requireText(atlasTag, "atlasTag"), ParticleEffectPath.normalize(effectPath)) != null;
+    }
+
+    private ParticleEffectPool preparedPool(String tag, String path) {
+        ObjectMap<String, ParticleEffectPool> atlas = pools.get(tag);
+        return atlas == null ? null : atlas.get(path);
     }
 
     int fileParseCount() {
@@ -85,15 +103,72 @@ public final class ParticleRuntimeAvailability {
     }
 
     public void clear() {
-        for (ParticleEffectPool pool : pools.values()) pool.clear();
+        for (ObjectMap<String, ParticleEffectPool> atlas : pools.values()) {
+            for (ParticleEffectPool pool : atlas.values()) {
+                pool.clear();
+            }
+        }
         pools.clear();
+    }
+
+    /** Visits only prepared pools at an explicit atlas publication boundary, never per frame. */
+    public void rebindAtlas(String atlasTag, ObjectSet<String> requiredPaths) {
+        rebindAtlas(atlasTag, requiredPaths, new Array<ParticleEffect>());
+    }
+
+    public static void collectImageNames(ParticleEffect effect, ObjectSet<String> required) {
+        Array<ParticleEmitter> emitters = effect.getEmitters();
+        for (int i = 0; i < emitters.size; i++) {
+            Array<String> paths = emitters.get(i).getImagePaths();
+            for (int k = 0; k < paths.size; k++) {
+                required.add(ParticleImages.imageName(paths.get(k)));
+            }
+        }
+    }
+
+    public void bindImages(String tag, ParticleEffect effect) {
+        new ParticleImages(effect, atlasRuntimeService, tag).apply(effect);
+    }
+
+    /** Resolve every active and retained dependency before changing any emitter. */
+    public void rebindAtlas(String atlasTag, ObjectSet<String> requiredPaths, Array<ParticleEffect> live) {
+        if (!atlasRuntimeService.hasCatalogue(atlasTag)) {
+            return;
+        }
+        ObjectMap<String, ParticleEffectPool> atlas = pools.get(requireText(atlasTag, "atlasTag"));
+        ObjectMap<ParticleEffectPool, ParticleImages> plans = new ObjectMap<>();
+        if (atlas != null) {
+            for (ObjectMap.Entry<String, ParticleEffectPool> entry : atlas) {
+                if (requiredPaths.contains(entry.key)) {
+                    plans.put(entry.value, new ParticleImages(entry.value.template(), atlasRuntimeService, atlasTag));
+                }
+            }
+        }
+        Array<ParticleImages> active = new Array<>(live.size);
+        for (int i = 0; i < live.size; i++) {
+            active.add(new ParticleImages(live.get(i), atlasRuntimeService, atlasTag));
+        }
+        if (atlas != null) {
+            ObjectMap.Entries<String, ParticleEffectPool> entries = atlas.entries();
+            while (entries.hasNext()) {
+                ObjectMap.Entry<String, ParticleEffectPool> entry = entries.next();
+                if (requiredPaths.contains(entry.key)) {
+                    entry.value.publish(plans.get(entry.value));
+                } else {
+                    entry.value.clear();
+                    entries.remove();
+                }
+            }
+        }
+        for (int i = 0; i < live.size; i++) {
+            active.get(i).apply(live.get(i));
+        }
     }
 
     private ParticleEffectPool pool(String atlasTag, String effectPath, int initialInstances) {
         String normalizedAtlasTag = requireText(atlasTag, "atlasTag");
         String normalizedEffectPath = ParticleEffectPath.normalize(effectPath);
-        String key = key(normalizedAtlasTag, normalizedEffectPath);
-        ParticleEffectPool existing = pools.get(key);
+        ParticleEffectPool existing = preparedPool(normalizedAtlasTag, normalizedEffectPath);
         if (existing != null) return existing;
 
         if (effectsRoot == null) {
@@ -107,8 +182,7 @@ public final class ParticleRuntimeAvailability {
             throw new IllegalStateException("Particle effect file is unavailable: "
                     + effectFile.path());
         }
-        TextureAtlas atlas = atlasRuntimeService.getAtlas(normalizedAtlasTag);
-        if (atlas == null) {
+        if (!atlasRuntimeService.hasCatalogue(normalizedAtlasTag)) {
             throw new IllegalStateException("Particle atlas is unavailable: "
                     + normalizedAtlasTag + " (effect " + normalizedEffectPath + ")");
         }
@@ -117,7 +191,8 @@ public final class ParticleRuntimeAvailability {
         templateConstructionCount++;
         try {
             fileParseCount++;
-            template.load(effectFile, atlas);
+            template.loadEmitters(effectFile);
+            bindImages(normalizedAtlasTag, template);
             template.setEmittersCleanUpBlendFunction(false);
             // Pool.max bounds retained free effects, not concurrent effects. Exhaustion grows on demand.
             ParticleEffectPool created = new ParticleEffectPool(template, initialInstances, Math.max(16, initialInstances)) {
@@ -125,14 +200,21 @@ public final class ParticleRuntimeAvailability {
                 protected PooledEffect newObject() {
                     PooledEffect effect = super.newObject();
                     for (ParticleEmitter emitter : effect.getEmitters()) {
-                        if (!emitter.getSprites().isEmpty()) emitter.preAllocateParticles();
+                        if (emitter.imageCount() > 0) {
+                            emitter.preAllocateParticles();
+                        }
                     }
                     effectConstructionCount++;
                     return effect;
                 }
             };
             poolConstructionCount++;
-            pools.put(key, created);
+            ObjectMap<String, ParticleEffectPool> atlas = pools.get(normalizedAtlasTag);
+            if (atlas == null) {
+                atlas = new ObjectMap<>();
+                pools.put(normalizedAtlasTag, atlas);
+            }
+            atlas.put(normalizedEffectPath, created);
             return created;
         } catch (RuntimeException failure) {
             template.dispose();
@@ -140,10 +222,6 @@ public final class ParticleRuntimeAvailability {
                     + normalizedEffectPath + "' with atlas '" + normalizedAtlasTag + "'.",
                     failure);
         }
-    }
-
-    private static String key(String atlasTag, String effectPath) {
-        return requireText(atlasTag, "atlasTag") + "|" + ParticleEffectPath.normalize(effectPath);
     }
 
     private static String requireText(String value, String label) {

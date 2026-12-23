@@ -22,6 +22,62 @@ import static org.junit.Assert.*;
 
 public class GameObjectSpawnDestinationTest {
     @Test
+    public void groundSpawnsOnSpatialLayerButCannotInheritAnActorOrReplaceAReadyFactoryOnInvalidReload() throws Exception {
+        GameObjectAsset definition = asset();
+        var lighting = definition.entities.peek().surfaceLighting = new SurfaceLightingComponent();
+        lighting.surface = SurfaceLightingComponent.Surface.GROUND;
+        lighting.altitude = 2;
+        try (Harness h = new Harness(definition)) {
+            h.ready();
+            layer(h, 23, true);
+            h.frame(0);
+            var api = h.engine.api().gameObjects();
+            var factory = api.prepare("declared");
+            List<GameObjectInstance> instances = new ArrayList<>();
+            instances.add(api.spawn("declared", 20, 10, 23));
+            instances.add(factory.spawn(30, 10, 23));
+            api.spawnDeferred("declared", 40, 10, 23, instances::add, error -> fail(error.toString()));
+            h.frame(0);
+            assertEquals(3, instances.size());
+            var world = h.engine.getWorld();
+            EntityRef visual = instances.get(0).requireMember("visualOnly");
+            EntityRef owner = instances.get(1).requireMember("playerAnimation");
+            owner.spatial().addFootprint();
+            addHeadlessVisual(h, visual);
+            h.frame(0);
+            var state = h.engine.getDynamicEntityRenderState();
+            int id = visual.entityId();
+            int slot = state.entityIdToRenderSlot[id];
+            assertTrue(slot >= 0);
+            var dormant = world.getMapper(SpatialRepresentationComponent.class).get(id).rectangles;
+            int rebuilds = h.hierarchy().rebuildCount();
+            int queue = h.engine.getFrameQueue().size;
+            var failure = assertThrows(IllegalArgumentException.class, () -> api.reparent(visual, owner));
+            assertTrue(failure.getMessage(), failure.getMessage().contains("inherited footprint"));
+            assertEquals(instances.get(0).root().entityId(), h.hierarchy().topology().parentEntityId[id]);
+            assertSame(dormant, world.getMapper(SpatialRepresentationComponent.class).get(id).rectangles);
+            assertEquals(rebuilds, h.hierarchy().rebuildCount());
+            assertEquals(slot, state.entityIdToRenderSlot[id]);
+            assertEquals(queue, h.engine.getFrameQueue().size);
+            var file = h.fixture.projectDir.child("gameobjects/declared.gameobject");
+            file.writeString("{schemaVersion:7,rootSourceEntityId:0,entities:[{sourceEntityId:0,"
+                    + "gameObject:{},transform:{scaleX:1,scaleY:1},surfaceLighting:{surface:GROUND,shadowCaster:true}}]}", false);
+            assertNoAllocation(h, () -> api.prepare("declared", file));
+            assertEquals(slot, state.entityIdToRenderSlot[id]);
+            instances.add(factory.spawn(50, 10, 23));
+            for (var instance : instances) {
+                EntityRef member = instance.requireMember("visualOnly");
+                assertLayer(h, member, 23);
+                assertNull(member.spatial().resolvedOwner());
+                var materialized = world.getMapper(SurfaceLightingComponent.class).get(member.entityId());
+                assertEquals(SurfaceLightingComponent.Surface.GROUND, materialized.surface);
+                assertEquals(2, materialized.altitude, 0);
+                assertFalse(materialized.shadowCaster);
+            }
+        }
+    }
+
+    @Test
     public void directFactoryAndDeferredUseExportedIndexAndPreserveLocalState() throws Exception {
         GameObjectAsset definition = asset();
         definition.entities.get(1).entityIndex.zIndex = 17;

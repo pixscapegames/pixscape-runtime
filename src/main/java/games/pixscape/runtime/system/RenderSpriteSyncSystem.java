@@ -1,5 +1,6 @@
 package games.pixscape.runtime.system;
 
+import games.pixscape.runtime.service.TextureRegistry;
 import com.artemis.Aspect;
 import com.artemis.BaseSystem;
 import com.artemis.ComponentMapper;
@@ -44,6 +45,7 @@ public final class RenderSpriteSyncSystem extends BaseSystem implements Profiled
     private ComponentMapper<TintComponent> mTint;
     private ComponentMapper<RenderRepeatComponent> mRepeat;
     private ComponentMapper<QuadDeformComponent> mQuad;
+    private ComponentMapper<DimensionsComponent> mDimensions;
 
     private ComponentMapper<PointLightComponent> mPointLight;
     private ComponentMapper<ConeLightComponent> mConeLight;
@@ -193,7 +195,9 @@ public final class RenderSpriteSyncSystem extends BaseSystem implements Profiled
 
         for (int i = 0, n = work.size; i < n; i++) {
             int e = work.get(i);
-            if (!world.getEntityManager().isActive(e)) continue;
+            // Removed entities may still have readable components until Artemis purges them.
+            // Never reacquire a released slot from a pending dirty record.
+            if (!spriteSub.getActiveEntityIds().get(e)) continue;
 
             PointLightComponent pointLight = mPointLight.getSafe(e, null);
             ConeLightComponent coneLight = mConeLight.getSafe(e, null);
@@ -230,6 +234,10 @@ public final class RenderSpriteSyncSystem extends BaseSystem implements Profiled
                 continue;
             }
 
+            // The first valid animation frame may arrive after an unbound insertion was flushed.
+            if (mAnimation.has(e) && state.renderSlotForEntity(e) == DynamicEntityRenderState.NO_SLOT) {
+                mask |= DirtyBits.GEOMETRY | DirtyBits.COLOR | DirtyBits.MATERIAL | DirtyBits.ORDER | DirtyBits.LAYER;
+            }
             int renderSlot = state.acquireSlotForEntity(e);
             if (renderSlot == DynamicEntityRenderState.NO_SLOT) {
                 continue;
@@ -257,10 +265,19 @@ public final class RenderSpriteSyncSystem extends BaseSystem implements Profiled
             }
             state.repeatFlags[renderSlot] = RenderRepeatFlags.sanitize(repeatFlags);
 
+            AnimationComponent animation = mAnimation.getSafe(e, null);
+            state.referenceQuad[renderSlot] = animation == null ? null : animation.visual.referenceQuad;
+            boolean rotated = animation != null && animation.visual.rotated;
+            state.rotated[renderSlot] = (byte) (rotated ? 1 : 0);
+
             // --- GEOMETRY: corners ---
             if ((mask & DirtyBits.GEOMETRY) != 0) {
-                QuadGeometryHelper.toWorldCorners(
-                        b, t, mQuad.getSafe(e, null), worldScaleX, worldScaleY, tmpCorners);
+                QuadDeformComponent deform = mQuad.getSafe(e, null);
+                // Animated bounds already carry the size signs. Offsets stay in authored axes.
+                DimensionsComponent size = animation != null && deform != null ? mDimensions.get(e) : null;
+                QuadGeometryHelper.toWorldCorners(b, t, deform,
+                        size != null && size.width < 0f ? -worldScaleX : worldScaleX,
+                        size != null && size.height < 0f ? -worldScaleY : worldScaleY, tmpCorners);
 
                 float blx = tmpCorners[0];
                 float bly = tmpCorners[1];
@@ -311,12 +328,12 @@ public final class RenderSpriteSyncSystem extends BaseSystem implements Profiled
                     boolean flipX = (worldScaleX < 0f) ^ (flip != null && flip.flipX);
                     boolean flipY = (worldScaleY < 0f) ^ (flip != null && flip.flipY);
 
-                    if (flipX) {
+                    if (rotated ? flipY : flipX) {
                         float tmp = u1;
                         u1 = u2;
                         u2 = tmp;
                     }
-                    if (flipY) {
+                    if (rotated ? flipX : flipY) {
                         float tmp = v1;
                         v1 = v2;
                         v2 = tmp;
@@ -374,13 +391,13 @@ public final class RenderSpriteSyncSystem extends BaseSystem implements Profiled
 
                 state.layerIndex[renderSlot] = layerIndex;
                 state.z[renderSlot] = z;
-                state.runtimeOrder[renderSlot] = e; // stable-ish (tie = e & 2047)
+                state.runtimeOrder[renderSlot] = e;
 
                 if (orderDirty || matDirty) {
-                    state.sortKey[renderSlot] = SortKey64.packForBlend(
+                    TextureRegistry.checkHandleRange(state.textureHandle[renderSlot]);
+                    state.sortKey[renderSlot] = SortKey64.packLocalForBlend(
                             state.shader[renderSlot],
                             state.blend[renderSlot],
-                            state.textureHandle[renderSlot],
                             layerIndex,
                             z,
                             state.runtimeOrder[renderSlot]
@@ -396,6 +413,8 @@ public final class RenderSpriteSyncSystem extends BaseSystem implements Profiled
     public void prepareRuntimeAvailability() {
         begin();
         processSystemInternal();
+        RenderSortSystem sort = world.getSystem(RenderSortSystem.class);
+        if (sort != null) sort.prepareRuntimeAvailability();
     }
 
     @Override

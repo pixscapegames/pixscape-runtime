@@ -1,5 +1,6 @@
 package games.pixscape.runtime.render;
 
+import games.pixscape.runtime.render.batch.BatchFactory;
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.graphics.*;
 import com.badlogic.gdx.graphics.glutils.FrameBuffer;
@@ -24,8 +25,8 @@ public final class WorldLightComposition implements Disposable {
     private ShaderProgram shader;
     private Mesh quad;
     private int framebuffer, width, height;
-    private boolean scissor, active, hasAmbientContribution, blend;
-    private int blendSrc, blendDst, blendSrcAlpha, blendDstAlpha, blendEquation, blendEquationAlpha;
+    private boolean scissor, active, hasAmbientContribution;
+    private final DirectWorldPass worldState = new DirectWorldPass();
 
     public void prepare() {
         if (Gdx.gl30 == null)
@@ -47,7 +48,7 @@ public final class WorldLightComposition implements Disposable {
                 shader = new ShaderProgram(version + "in vec2 a_position; in vec2 a_texCoord0; out vec2 uv; void main(){uv=a_texCoord0;gl_Position=vec4(a_position,0.,1.);}",
                         version + "in vec2 uv; uniform sampler2D u_original; uniform sampler2D u_field; uniform sampler2D u_ambientContribution; uniform int u_hasAmbientContribution; uniform vec3 u_ambient; uniform int u_probe; uniform vec4 u_probeColor; out vec4 fragColor; void main(){if(u_probe==1){fragColor=u_probeColor;return;} if(u_probe==2){fragColor=texture(u_field,uv)*.5;return;} vec4 c=texture(u_original,uv);vec3 rgb=c.rgb*(u_ambient+texture(u_field,uv).rgb);if(u_hasAmbientContribution==1)rgb+=texture(u_ambientContribution,uv).rgb;fragColor=vec4(rgb,c.a);}");
                 if (!shader.isCompiled()) throw new IllegalStateException(shader.getLog());
-                quad = new Mesh(true, 4, 6, VertexAttribute.Position(), VertexAttribute.TexCoords(0));
+                quad = new Mesh(BatchFactory.vertexDataType(), true, 4, 6, VertexAttribute.Position(), VertexAttribute.TexCoords(0));
                 // Position() has three components.
                 quad.setVertices(new float[]{-1, -1, 0, 0, 0, -1, 1, 0, 0, 1, 1, 1, 0, 1, 1, 1, -1, 0, 1, 0});
                 quad.setIndices(new short[]{0, 1, 2, 2, 3, 0});
@@ -60,8 +61,7 @@ public final class WorldLightComposition implements Disposable {
             dispose();
             throw failure;
         } finally {
-            restoreTarget();
-            restoreBlend();
+            restoreState();
         }
     }
 
@@ -198,7 +198,7 @@ public final class WorldLightComposition implements Disposable {
         Gdx.gl.glBlendFunc(GL20.GL_ONE, GL20.GL_ONE_MINUS_SRC_ALPHA);
         draw();
         Gdx.gl.glActiveTexture(GL20.GL_TEXTURE0);
-        restoreBlend();
+        worldState.end();
         active = false;
         if (stats != null) {
             stats.drawCalls++;
@@ -234,13 +234,8 @@ public final class WorldLightComposition implements Disposable {
         for (int i = 0; i < 4; i++) viewport[i] = integers.get(i);
         scissor = Gdx.gl.glIsEnabled(GL20.GL_SCISSOR_TEST);
         // Lighting restores the scissor box before returning; this scope owns its enable state.
-        blend = Gdx.gl.glIsEnabled(GL20.GL_BLEND);
-        blendSrc = readInteger(GL20.GL_BLEND_SRC_RGB);
-        blendDst = readInteger(GL20.GL_BLEND_DST_RGB);
-        blendSrcAlpha = readInteger(GL20.GL_BLEND_SRC_ALPHA);
-        blendDstAlpha = readInteger(GL20.GL_BLEND_DST_ALPHA);
-        blendEquation = readInteger(GL20.GL_BLEND_EQUATION_RGB);
-        blendEquationAlpha = readInteger(GL20.GL_BLEND_EQUATION_ALPHA);
+        // Normalize before the original draw. The light field starts too late to protect it.
+        worldState.begin();
     }
 
     private void restoreTarget() {
@@ -250,23 +245,17 @@ public final class WorldLightComposition implements Disposable {
         else Gdx.gl.glDisable(GL20.GL_SCISSOR_TEST);
     }
 
-    private int readInteger(int name) {
-        integers.clear();
-        Gdx.gl.glGetIntegerv(name, integers);
-        return integers.get(0);
-    }
-
-    private void restoreBlend() {
-        Gdx.gl.glBlendEquationSeparate(blendEquation, blendEquationAlpha);
-        Gdx.gl.glBlendFuncSeparate(blendSrc, blendDst, blendSrcAlpha, blendDstAlpha);
-        if (blend) Gdx.gl.glEnable(GL20.GL_BLEND);
-        else Gdx.gl.glDisable(GL20.GL_BLEND);
+    private void restoreState() {
+        try {
+            restoreTarget();
+        } finally {
+            worldState.end();
+        }
     }
 
     public void end() {
         if (active) {
-            restoreTarget();
-            restoreBlend();
+            restoreState();
             active = false;
         }
     }

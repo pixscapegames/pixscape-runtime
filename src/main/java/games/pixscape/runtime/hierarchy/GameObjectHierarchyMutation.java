@@ -7,6 +7,7 @@ import games.pixscape.runtime.component.*;
 import games.pixscape.runtime.component.physics.PhysicsBodyComponent;
 import games.pixscape.runtime.component.physics.PhysicsJointComponent;
 import games.pixscape.runtime.component.spatial.SpatialBlocksComponent;
+import games.pixscape.runtime.component.spatial.SpatialFootprintComponent;
 import games.pixscape.runtime.component.spatial.SpatialShapesComponent;
 import games.pixscape.runtime.system.GameObjectCompositionSystem;
 import games.pixscape.runtime.system.GameObjectHierarchySystem;
@@ -43,6 +44,8 @@ public final class GameObjectHierarchyMutation {
                 throw new IllegalArgumentException("A composition cannot contain a cycle.");
             }
         }
+        int inheritedOwner = GameObjectHierarchyValidator.validateLightingChange(world, topology,
+                child, parent, world.getMapper(SpatialFootprintComponent.class).has(child), "reparent");
         Box2dSyncSystem physics = world.getSystem(Box2dSyncSystem.class);
         if (physics != null && physics.getBox2d() != null && physics.getBox2d().world.isLocked()) {
             throw new IllegalStateException("Reparenting requires an unlocked physics world.");
@@ -83,7 +86,7 @@ public final class GameObjectHierarchyMutation {
         int effectiveLayer = composition == null ? previousLayer
                 : composition.state().effectiveLayer[parent < 0 ? child : parent];
         games.pixscape.runtime.service.SpatialRepresentationAuthoring.PreparedSubtree spatial =
-                parent >= 0 && composition != null && composition.spatialOwner(parent) >= 0
+                inheritedOwner >= 0
                         ? games.pixscape.runtime.service.SpatialRepresentationAuthoring.prepareSubtree(world, child, topology) : null;
         try {
             if (spatial != null) {
@@ -93,7 +96,7 @@ public final class GameObjectHierarchyMutation {
                 world.getMapper(GameObjectComponent.class).create(parent);
                 apply(world.getMapper(TransformComponent.class).get(parent), parentAfter);
             }
-            applyPreparedLocalPose(world, child, parent < 0 ? 0
+            writeLocalPose(world, child, parent < 0 ? 0
                     : world.getMapper(PixscapeIdentityComponent.class).get(parent).stableId, childAfter);
             index.layerIndex = effectiveLayer;
             hierarchy.publishAuthoredHierarchyMutation();
@@ -101,7 +104,7 @@ public final class GameObjectHierarchyMutation {
             if (spatial != null) {
                 spatial.restore();
             }
-            applyPreparedLocalPose(world, child, oldStableParent < 0 ? 0 : oldStableParent, childBefore);
+            writeLocalPose(world, child, oldStableParent < 0 ? 0 : oldStableParent, childBefore);
             index.layerIndex = previousLayer;
             if (promote) {
                 world.getMapper(GameObjectComponent.class).remove(parent);
@@ -165,6 +168,22 @@ public final class GameObjectHierarchyMutation {
      */
     public static void applyPreparedLocalPose(
             World world, int entity, int parentStableId, TransformComponent localPose) {
+        GameObjectHierarchySystem hierarchy = world.getSystem(GameObjectHierarchySystem.class);
+        IdentityRegistry registry = IdentityRegistry.boundTo(world);
+        // A history transaction can also operate on an unpublished graph. Its caller owns
+        // validation of that graph. For a live hierarchy check the indexed subtree before writing.
+        if (hierarchy != null && registry != null) {
+            int parent = parentStableId == 0 ? -1 : registry.findByStableId(parentStableId);
+            GameObjectTopologyState topology = hierarchy.topology();
+            if (parentStableId == 0 || (parent >= 0 && parent < topology.getEntityCapacity())) {
+                GameObjectHierarchyValidator.validateLightingChange(world, topology, entity,
+                        parent, world.getMapper(SpatialFootprintComponent.class).has(entity), "apply prepared local pose");
+            }
+        }
+        writeLocalPose(world, entity, parentStableId, localPose);
+    }
+
+    private static void writeLocalPose(World world, int entity, int parentStableId, TransformComponent localPose) {
         apply(world.getMapper(TransformComponent.class).get(entity), localPose);
         if (parentStableId == 0) {
             world.getMapper(GameObjectMemberComponent.class).remove(entity);

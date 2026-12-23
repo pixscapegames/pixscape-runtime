@@ -1,5 +1,6 @@
 package games.pixscape.runtime.service;
 
+import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.math.MathUtils;
 import games.pixscape.runtime.component.TransformComponent;
 import games.pixscape.runtime.component.spatial.SpatialFootprintComponent;
@@ -24,6 +25,16 @@ public final class SpatialActorPose {
     public static boolean resolve(int owner, TransformComponent transform,
                                   SpatialFootprintComponent footprint, WorldTransformState poses,
                                   SpatialActorGeometry.Footprint out) {
+        return resolve(owner, transform, footprint, poses, out, null);
+    }
+
+    public static boolean center(int owner, TransformComponent transform, SpatialFootprintComponent footprint,
+                                 WorldTransformState poses, Vector2 out) {
+        return resolve(owner, transform, footprint, poses, null, out);
+    }
+
+    private static boolean resolve(int owner, TransformComponent transform, SpatialFootprintComponent footprint,
+                                   WorldTransformState poses, SpatialActorGeometry.Footprint out, Vector2 center) {
         if (transform == null || footprint == null || !Float.isFinite(footprint.radiusPx)
                 || footprint.radiusPx <= 0f || !Float.isFinite(footprint.altitude)) {
             return false;
@@ -37,6 +48,9 @@ public final class SpatialActorPose {
                 + footprint.localOffsetXPx * sin + footprint.localOffsetYPx * cos;
         if (!Float.isFinite(x) || !Float.isFinite(y)) {
             return false;
+        }
+        if (center != null) {
+            center.set(x, y);
         }
         if (out != null) {
             out.footX = x;

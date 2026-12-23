@@ -87,18 +87,18 @@ public class SpatialTileOrderCompilerTest {
 
     @Test
     public void order30PackingIsMonotonicAcrossFormerZBoundary() {
-        long before = SortKey64.packForBlendOrder30(2, BlendMode.ALPHA.id, 4, 6, 16383);
-        long after = SortKey64.packForBlendOrder30(2, BlendMode.ALPHA.id, 4, 6, 16384);
+        long before = SortKey64.packLocalForBlendOrder30(2, BlendMode.ALPHA.id, 6, 16383);
+        long after = SortKey64.packLocalForBlendOrder30(2, BlendMode.ALPHA.id, 6, 16384);
         Assert.assertTrue(Long.compareUnsigned(before, after) < 0);
-        Assert.assertEquals(-32768, SortKey64.unpackZOrdered(before));
-        Assert.assertEquals(-32767, SortKey64.unpackZOrdered(after));
-        Assert.assertEquals(16383, SortKey64.unpackTieOrdered(before));
-        Assert.assertEquals(0, SortKey64.unpackTieOrdered(after));
+        Assert.assertEquals(-32768, SortKey64.zOfLocal(before));
+        Assert.assertEquals(-32767, SortKey64.zOfLocal(after));
+        Assert.assertEquals(16383, SortKey64.rankOfLocal(before));
+        Assert.assertEquals(0, SortKey64.rankOfLocal(after));
     }
 
     @Test(expected = IllegalArgumentException.class)
     public void order30PackingRejectsOverflowInsteadOfClamping() {
-        SortKey64.packForBlendOrder30(0, BlendMode.ALPHA.id, 1, 0, -1);
+        SortKey64.packLocalForBlendOrder30(0, BlendMode.ALPHA.id, 0, -1);
     }
 
     @Test
@@ -144,8 +144,8 @@ public class SpatialTileOrderCompilerTest {
         int rankB = order.rank(7, 16);
         Assert.assertTrue(order.tileOrderEdgeCount > 0);
         Assert.assertTrue(rankA < rankB);
-        long keyA = SortKey64.packForBlendOrder30(1, BlendMode.ALPHA.id, 1, 0, rankA);
-        long keyB = SortKey64.packForBlendOrder30(1, BlendMode.ALPHA.id, 1, 0, rankB);
+        long keyA = SortKey64.packLocalForBlendOrder30(1, BlendMode.ALPHA.id, 0, rankA);
+        long keyB = SortKey64.packLocalForBlendOrder30(1, BlendMode.ALPHA.id, 0, rankB);
         Assert.assertTrue(Long.compareUnsigned(keyA, keyB) < 0);
     }
 

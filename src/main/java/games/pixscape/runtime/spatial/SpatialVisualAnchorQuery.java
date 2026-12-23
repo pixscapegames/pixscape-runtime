@@ -14,9 +14,8 @@ final class SpatialVisualAnchorQuery {
 
     static boolean window(int actor, SpatialActorCollector actors, DynamicEntityRenderState ecs,
                           TiledLayerData map, float mapOffsetX, float mapOffsetY, Workspace w) {
-        int slot = actors.actorSlot[actor];
-        float offsetX = ecs.offsetX[slot];
-        float offsetY = ecs.offsetY[slot];
+        float offsetX = actors.offsetX(actor, ecs);
+        float offsetY = actors.offsetY(actor, ecs);
         actors.writeInfluenceQuad(actor, offsetX, offsetY, w.actorQuad);
         float minX = minX(w.actorQuad), maxX = maxX(w.actorQuad);
         float minY = minY(w.actorQuad), maxY = maxY(w.actorQuad);

@@ -133,11 +133,16 @@ public final class DirtyTrackerSystem extends BaseSystem {
     // ------------------------------------------------------------
 
     public void ensureCapacity(int capacity) {
-        if (capacity <= 0) capacity = 1024;
-
+        if (capacity <= 0) {
+            capacity = 1024;
+        }
         if (bitsByEntity == null) {
             bitsByEntity = new int[capacity];
-        } else if (bitsByEntity.length < capacity) {
+        } else {
+            if (capacity <= bitsByEntity.length) {
+                return;
+            }
+            capacity = (int) Math.min(Integer.MAX_VALUE, Math.max(capacity, 2L * bitsByEntity.length));
             bitsByEntity = Arrays.copyOf(bitsByEntity, capacity);
         }
 
@@ -179,9 +184,10 @@ public final class DirtyTrackerSystem extends BaseSystem {
     private void ensureEntityIndex(int e) {
         if (e < 0) return;
         if (bitsByEntity == null || e >= bitsByEntity.length) {
-            int next = Math.max(initialCapacityHint, (bitsByEntity != null ? bitsByEntity.length : 1024));
-            while (e >= next) next <<= 1;
-            ensureCapacity(next);
+            if (e == Integer.MAX_VALUE) {
+                throw new IllegalArgumentException("Unaddressable Artemis index " + e);
+            }
+            ensureCapacity(e + 1);
         }
     }
 

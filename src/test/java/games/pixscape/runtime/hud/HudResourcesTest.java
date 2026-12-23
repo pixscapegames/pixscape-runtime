@@ -563,6 +563,11 @@ public class HudResourcesTest {
 
     @Test
     public void failedPreparationDisposesLoadedResourcesBeforeRegistryMutation() throws Exception {
+        Texture marker = texture(1, 1);
+        int next = TextureRegistry.handleOf(marker) + 1;
+        TextureRegistry.release(marker);
+        marker.dispose();
+        deletedTextures = 0;
         FileHandle root = new FileHandle(temporaryFolder.newFolder("transactional"));
         FileHandle ui = root.child("ui");
         ui.mkdirs();
@@ -598,10 +603,18 @@ public class HudResourcesTest {
         Assert.assertTrue("Atlas and external font texture must be disposed", deletedTextures >= 2);
         Texture probe = texture(1, 1);
         try {
-            Assert.assertEquals(2, TextureRegistry.handleOf(probe));
+            Assert.assertEquals(next, TextureRegistry.handleOf(probe));
+            TextureRegistry.release(probe);
         } finally {
             probe.dispose();
         }
+    }
+
+    public static void checkFilters(HudResources resources, int min, int mag) {
+        for (var page : resources.atlas().getTextures()) {
+            games.pixscape.runtime.engine.GpuAtlasFilters.check(page, min, mag);
+        }
+        games.pixscape.runtime.engine.GpuAtlasFilters.check(resources.textureArrayBundle().textureArray, min, mag);
     }
 
     public static void writeHudFiles(FileHandle root) {

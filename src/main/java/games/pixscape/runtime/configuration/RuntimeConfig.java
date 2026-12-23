@@ -56,6 +56,18 @@ public final class RuntimeConfig {
 
     // --- Project options (runtime) ---
     public int glSamples = 0;
+    public AtlasFilter sceneAtlasMinFilter = AtlasFilter.Linear;
+    public AtlasFilter sceneAtlasMagFilter = AtlasFilter.Linear;
+    public AtlasFilter hudAtlasMinFilter = AtlasFilter.Linear;
+    public AtlasFilter hudAtlasMagFilter = AtlasFilter.Linear;
+
+    public AtlasFilter.Pair sceneFilters() {
+        return AtlasFilter.Pair.of(sceneAtlasMinFilter, sceneAtlasMagFilter);
+    }
+
+    public AtlasFilter.Pair hudFilters() {
+        return AtlasFilter.Pair.of(hudAtlasMinFilter, hudAtlasMagFilter);
+    }
 
     // ---------------------------------------------------------------------
     // Scenes
@@ -116,6 +128,10 @@ public final class RuntimeConfig {
     // ---------------------------------------------------------------------
 
     public void applyDefaultsAndValidate(String pathForErrors) {
+        AtlasFilter.validate(sceneAtlasMinFilter, "sceneAtlasMinFilter");
+        AtlasFilter.validate(sceneAtlasMagFilter, "sceneAtlasMagFilter");
+        AtlasFilter.validate(hudAtlasMinFilter, "hudAtlasMinFilter");
+        AtlasFilter.validate(hudAtlasMagFilter, "hudAtlasMagFilter");
         if (version == null || isBlank(version)) {
             version = DEFAULT_VERSION;
         }

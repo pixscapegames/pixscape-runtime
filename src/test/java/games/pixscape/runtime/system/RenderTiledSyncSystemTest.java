@@ -407,12 +407,14 @@ public class RenderTiledSyncSystemTest {
         Assert.assertEquals(prepared, order.preparationCount());
         int ref = refFor(f.map, 0, 0);
         long oldKey = f.tiledState.sortKey[ref];
+        int oldHandle = f.tiledState.textureHandle[ref];
         chunk.setAnimationFrameIndex(0, 2);
         chunk.dirtyLocalIndices.add(0);
         chunk.dirtyState = TileChunk.DirtyState.PARTIAL;
         f.world.process();
         Assert.assertEquals(prepared + 1, order.preparationCount());
-        Assert.assertNotEquals(oldKey, f.tiledState.sortKey[ref]);
+        Assert.assertEquals(oldKey, f.tiledState.sortKey[ref]);
+        Assert.assertNotEquals(oldHandle, f.tiledState.textureHandle[ref]);
         f.world.dispose();
     }
 
@@ -470,8 +472,8 @@ public class RenderTiledSyncSystemTest {
         Assert.assertEquals(1, fixture.tiledState.getVisibleTileLayerCount());
         Assert.assertEquals(mapEntity, fixture.tiledState.visibleTileLayerEntityId(0));
         Assert.assertEquals(25, fixture.tiledState.visibleTileLayerZIndex(0));
-        Assert.assertEquals(25, SortKey64.unpackZOrdered(
-                fixture.tiledState.visibleTileLayerCompositionKey(0)));
+        Assert.assertEquals(25, SortKey64.zOfLocal(
+                fixture.tiledState.visibleTileLayerLocalKey(0)));
         Assert.assertEquals(internalKey, fixture.tiledState.sortKey[firstRef]);
         Assert.assertEquals(compilations, fixture.tiledSync.persistentChunkCompilationCount());
     }
@@ -2159,4 +2161,34 @@ public class RenderTiledSyncSystemTest {
             return null;
         }
     }
+
+    @Test
+    public void cameraRollExpandsTheChunkWindowWithoutRecompilingTiles() {
+        for (games.pixscape.runtime.tiled.TiledProjection projection : new games.pixscape.runtime.tiled.TiledProjection[]{
+                games.pixscape.runtime.tiled.TiledProjection.ORTHO, games.pixscape.runtime.tiled.TiledProjection.ISO}) {
+            ParallaxFixture f = createParallaxFixture(projection, .5f, 1f, RUNTIME_DISPLAY_OFFSETS,
+                    32, 54, 64, 0);
+            try {
+                f.camera.viewportWidth = 160;
+                f.camera.viewportHeight = 32;
+                f.world.process();
+                Assert.assertEquals(0, f.frameQueue.size);
+                f.camera.rotate(90);
+                f.world.process();
+                Assert.assertEquals(1, f.frameQueue.size);
+                RenderTiledSyncSystem sync = f.world.getSystem(RenderTiledSyncSystem.class);
+                int builds = sync.persistentChunkCompilationCount();
+                f.camera.rotate(-90);
+                f.world.process();
+                Assert.assertEquals(0, f.frameQueue.size);
+                f.camera.rotate(-90);
+                f.world.process();
+                Assert.assertEquals(1, f.frameQueue.size);
+                Assert.assertEquals(builds, sync.persistentChunkCompilationCount());
+            } finally {
+                f.world.dispose();
+            }
+        }
+    }
+
 }

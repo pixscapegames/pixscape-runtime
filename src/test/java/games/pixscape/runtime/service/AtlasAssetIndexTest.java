@@ -25,7 +25,9 @@ public class AtlasAssetIndexTest {
         for (int i = 0; i < 100; i++) {
             games.pixscape.runtime.api.AssetRegionRef ref = engine.api().assets().region(" ITEM2000.PNG ");
             Assert.assertEquals(2000, ref.assetId());
-            Assert.assertSame(texture, ref.region().getTexture());
+            AtlasAssetBinding binding = service.resolveBinding(2000, "main");
+            Assert.assertSame(binding.reference(0), ref);
+            Assert.assertSame(texture, binding.firstRegion().getTexture());
             Assert.assertEquals(8f, ref.width(), 0f);
             Assert.assertFalse(engine.api().assets().contains("missing"));
         }

@@ -60,13 +60,13 @@ public final class SpatialBucketDrawListComposer {
         for (int i = 0; i < count; i++) {
             int actor = planner.sortedActorIndex[start + i];
             planner.finalActorDrawIndex[actor] = write;
-            composedDomains[write] = RenderSourceDomain.SOURCE_ECS;
+            composedDomains[write] = actors.isJava(actor) ? RenderSourceDomain.SOURCE_VFX : RenderSourceDomain.SOURCE_ECS;
             composedSlots[write++] = actors.actorSlot[actor];
         }
         return write;
     }
 
-    private void ensureComposedCapacity(int required) {
+    void ensureComposedCapacity(int required) {
         if (required <= composedSlots.length) return;
         int next = Math.max(8, composedSlots.length);
         while (required > next) next <<= 1;

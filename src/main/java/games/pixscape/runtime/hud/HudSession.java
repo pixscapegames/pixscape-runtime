@@ -55,7 +55,9 @@ public final class HudSession implements Disposable {
             try {
                 dispose();
             } catch (RuntimeException cleanupFailure) {
-                if (Gdx.app != null) Gdx.app.error("PixscapeHud", "HUD session cleanup failed.", cleanupFailure);
+                if (failure != cleanupFailure) {
+                    failure.addSuppressed(cleanupFailure);
+                }
             }
             throw failure;
         }

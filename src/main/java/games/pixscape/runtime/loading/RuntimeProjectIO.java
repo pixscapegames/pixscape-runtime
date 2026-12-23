@@ -7,6 +7,7 @@ import com.badlogic.gdx.utils.JsonValue;
 import games.pixscape.runtime.animation.AnimationClipDefData;
 import games.pixscape.runtime.animation.AnimationDefData;
 import games.pixscape.runtime.animation.AnimationsRuntimeData;
+import games.pixscape.runtime.configuration.AtlasFilter;
 import games.pixscape.runtime.configuration.RuntimeConfig;
 import games.pixscape.runtime.helper.RuntimeFs;
 import games.pixscape.runtime.service.AnimationRegistry;
@@ -59,6 +60,10 @@ public final class RuntimeProjectIO {
         cfg.audioDir = root.getString("audioDir", cfg.audioDir);
         cfg.gameObjectsDir = root.getString("gameObjectsDir", cfg.gameObjectsDir);
         cfg.currentSceneName = root.getString("currentSceneName", cfg.currentSceneName);
+        cfg.sceneAtlasMinFilter = AtlasFilter.read(root, "sceneAtlasMinFilter");
+        cfg.sceneAtlasMagFilter = AtlasFilter.read(root, "sceneAtlasMagFilter");
+        cfg.hudAtlasMinFilter = AtlasFilter.read(root, "hudAtlasMinFilter");
+        cfg.hudAtlasMagFilter = AtlasFilter.read(root, "hudAtlasMagFilter");
         cfg.glSamples = root.getInt("glSamples", cfg.glSamples);
 
         JsonValue scenesNode = root.get("scenes");
@@ -255,6 +260,8 @@ public final class RuntimeProjectIO {
                     clip.start = clipNode.getInt("start", 0);
                     clip.end = clipNode.getInt("end", clip.start);
                     clip.flipX = clipNode.getBoolean("flipX", false);
+                    clip.anchorX = clipNode.has("anchorX") ? clipNode.getFloat("anchorX") : null;
+                    clip.anchorY = clipNode.has("anchorY") ? clipNode.getFloat("anchorY") : null;
                     def.clips.add(clip);
                 }
             }

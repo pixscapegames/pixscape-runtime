@@ -9,6 +9,7 @@ import com.badlogic.gdx.assets.AssetManager;
 import com.badlogic.gdx.assets.loaders.FileHandleResolver;
 import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.graphics.OrthographicCamera;
+import com.badlogic.gdx.graphics.Texture;
 import com.badlogic.gdx.graphics.g2d.TextureAtlas;
 import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.utils.Array;
@@ -16,6 +17,7 @@ import com.badlogic.gdx.utils.GdxRuntimeException;
 import com.badlogic.gdx.utils.IntArray;
 import com.badlogic.gdx.utils.ObjectIntMap;
 import com.badlogic.gdx.utils.Queue;
+import games.pixscape.runtime.api.GameObjectFactory.Footprints;
 import games.pixscape.runtime.api.*;
 import games.pixscape.runtime.component.*;
 import games.pixscape.runtime.configuration.PlatformTarget;
@@ -26,6 +28,7 @@ import games.pixscape.runtime.gameobject.GameObjectRuntimeFragmentSpawner;
 import games.pixscape.runtime.gameobject.SpawnResult;
 import games.pixscape.runtime.helper.RuntimeFs;
 import games.pixscape.runtime.hud.ActiveHudScreen;
+import games.pixscape.runtime.hud.HudScreenAssetId;
 import games.pixscape.runtime.hud.HudScreenRuntime;
 import games.pixscape.runtime.hud.MaterializedHud;
 import games.pixscape.runtime.loading.*;
@@ -33,6 +36,7 @@ import games.pixscape.runtime.particle.ParticleEffectPath;
 import games.pixscape.runtime.profiling.SystemProfiler;
 import games.pixscape.runtime.profiling.SystemProfilers;
 import games.pixscape.runtime.render.*;
+import games.pixscape.runtime.render.InternalTextures;
 import games.pixscape.runtime.render.batch.BatchFactory;
 import games.pixscape.runtime.render.batch.GLCaps;
 import games.pixscape.runtime.render.batch.MetricsBatch;
@@ -81,21 +85,56 @@ public final class PixscapeEngine {
     private boolean assetManagerConfigurationLocked;
     private final AssetManagerFactory assetManagerFactory;
     private final ObjectIntMap<String> particleReserves = new ObjectIntMap<>();
+    // Zero selects the factory default and preserves lazy snapshots in scenes without effects.
+    private int vfxReserve;
 
     /**
-     * Configures the initial free effects for a declared particle type in subsequent scene loads.
+     * Sets this engine's initial world VFX storage for subsequent scene loads.
+     * Each load captures the setting when it starts. Changing it leaves the current
+     * world, the project-only world and any load in progress untouched.
+     *
+     * <p>Allow for all simultaneously stored quads, including direct submissions
+     * rejected later. An explicit reserve prepares the VFX columns and independent
+     * UV and color snapshots before READY, even without declared effects. Within
+     * that capacity a late gradient needs no new VFX arrays. Exceeding it can
+     * allocate larger arrays and copy active data. The general frame queue,
+     * screen draws, effect pools, admission budget and GPU resources are independent.
+     * Without this call, scenes start at 16,384 slots and snapshots remain lazy
+     * when no effect is prepared.</p>
+     *
+     * @param initialQuads initial number of world quads, from 1 through 2^27
+     * @return this engine
+     * @throws IllegalArgumentException if the size is outside the supported range
+     */
+    public PixscapeEngine setVfxReserve(int initialQuads) {
+        // Match VfxRenderState's column limit without allocating storage in the setter.
+        if (initialQuads <= 0 || initialQuads > (1 << 27)) {
+            throw new IllegalArgumentException("Invalid world VFX reserve");
+        }
+        vfxReserve = initialQuads;
+        return this;
+    }
+
+    /**
+     * Prepares simulations and shared emission controls for a declared effect at scene load.
+     * The last count for each normalized name replaces earlier requests. This counts
+     * simultaneous effects, independently of the world VFX quad reserve.
      * The default is one; zero disables preallocation. This does not add a Runtime Availability
      * declaration. Settings live with this engine and may be replaced before the next load.
      * Exhaustion allocates from the prepared template without file I/O. Pools retain up to
      * max(16, initialInstances) free effects and are released with their scene.
      */
-    public PixscapeEngine setParticleReserve(String effectPathOrName, int initialInstances) {
-        if (initialInstances < 0) throw new IllegalArgumentException("Particle reserve must be non-negative.");
+    public PixscapeEngine prepareParticlePool(String effectPathOrName, int initialInstances) {
+        if (initialInstances < 0) {
+            throw new IllegalArgumentException("Particle reserve must be non-negative.");
+        }
         particleReserves.put(ParticleEffectPath.normalize(effectPathOrName), initialInstances);
         return this;
     }
 
     private RuntimeConfig cfg;
+    private String sceneAtlasFile;
+    private String sceneAtlasTag = "main";
     private boolean loaded;
     private boolean sceneLoaded;
     private SceneMetaRuntime activeSceneMeta;
@@ -110,6 +149,7 @@ public final class PixscapeEngine {
     private DrawList drawList;
     private FrameRenderQueue frameQueue;
     private VfxRenderState vfxState;
+    private boolean projectVfxPending;
     private TiledRenderState tiledState;
     private MetricsBatch metricsBatch;
     private float ambientMulR = 1f;
@@ -124,6 +164,7 @@ public final class PixscapeEngine {
     private AtlasRuntimeService atlasRuntimeService;
     private String defaultShaderName;
     private HudScreenRuntime hudScreenRuntime;
+    private Object graphicsContext = InternalTextures.contextToken();
     private RuntimeException lastSceneDefaultHudFailure;
 
     private final IdentityRegistry identityRegistry = new IdentityRegistry();
@@ -132,6 +173,18 @@ public final class PixscapeEngine {
     private final TileAnimationRegistry animatedTileRegistry = new TileAnimationRegistry();
     private RuntimeTilesetProfiles tilesetProfiles = RuntimeTilesetProfiles.empty();
     private PixscapeApiImpl publicApi;
+    private SceneCamera cameraControl;
+    private ActionExecutions actions;
+    // Captured at scene construction, which can precede READY by several load steps.
+    private OrthographicCamera sceneCamera;
+    private SceneDrawing drawing;
+    private boolean rendering;
+
+    private void requireOutsideRender() {
+        if (rendering) {
+            throw new IllegalStateException("Cannot replace or reenter the rendering scene");
+        }
+    }
 
 
     private Consumer<WorldConfigurationBuilder> preRenderSystemCustomizer;
@@ -159,6 +212,57 @@ public final class PixscapeEngine {
 
     interface AssetManagerFactory {
         AssetManager create(FileHandleResolver resolver);
+    }
+
+    /**
+     * Applies filtering once to any explicit classic pages and the current world texture
+     * array, if any. Call on the Runtime/GL thread, outside batch submission, after
+     * {@link #loadScene(String)} returns or a progressive load reaches {@link SceneLoadPhase#READY}.
+     * Normal scene preparation has already published the pages and built the array; this method
+     * never creates a missing array or loads resources.
+     *
+     * <p>Both filters must be {@link Texture.TextureFilter#Nearest} or
+     * {@link Texture.TextureFilter#Linear}. Runtime arrays have no mipmaps, so all mipmap filters
+     * are rejected, even if an individual borrowed page has mipmaps. No mipmaps are generated.
+     * Arguments, scene availability and GL availability are checked before any texture changes.</p>
+     *
+     * <p>No preference is retained for later loads/rebuilds. Publication and reconstruction restore
+     * the project's scene MIN and MAG filters on retained color pages and the new array. Independent
+     * normal pages, fonts and HUD textures are not targeted. Any consumers sharing the same color pages
+     * or array (including shared normals, borrowed textures and array layer zero) see the change.</p>
+     *
+     * @return this engine
+     * @throws IllegalArgumentException if either filter is null or is not Nearest or Linear
+     * @throws IllegalStateException if no scene is ready, its atlas is absent, or GL is unavailable
+     */
+    public PixscapeEngine applyFilter(Texture.TextureFilter minFilter, Texture.TextureFilter magFilter) {
+        if ((minFilter != Texture.TextureFilter.Nearest && minFilter != Texture.TextureFilter.Linear)
+                || (magFilter != Texture.TextureFilter.Nearest && magFilter != Texture.TextureFilter.Linear)) {
+            throw new IllegalArgumentException("Atlas minFilter and magFilter must be Nearest or Linear; "
+                    + "null and mipmap filters are unsupported.");
+        }
+        if (!sceneLoaded || world == null || atlasRuntimeService == null) {
+            throw new IllegalStateException("No scene is ready. Load a scene before applying atlas filters.");
+        }
+        String tag = getCurrentSceneAtlasTag();
+        TextureAtlas atlas = atlasRuntimeService.getAtlas(tag);
+        if (atlas == null && !atlasRuntimeService.hasCatalogue(tag)) {
+            throw new IllegalStateException("No color atlas is published for scene: " + tag);
+        }
+        AtlasRuntimeService.TextureArrayBundle bundle = atlasRuntimeService.bundle(tag);
+        if (Gdx.gl == null) {
+            throw new IllegalStateException("Atlas filtering requires the Runtime/GL thread with an active GL context.");
+        }
+
+        if (atlas != null) {
+            for (Texture page : AtlasRuntimeService.getPageTextures(atlas)) {
+                page.setFilter(minFilter, magFilter);
+            }
+        }
+        if (bundle != null && bundle.textureArray != null) {
+            bundle.textureArray.setFilter(minFilter, magFilter);
+        }
+        return this;
     }
 
     /**
@@ -358,6 +462,7 @@ public final class PixscapeEngine {
      * Loads {@code project.json} and initializes runtime state once.
      */
     public PixscapeEngine loadProject(FileHandle userRootDir) {
+        requireOutsideRender();
         if (userRootDir == null) throw new GdxRuntimeException("userRootDir is null");
         if (loaded) {
             if (!this.userRootDir.path().equals(userRootDir.path())) {
@@ -377,6 +482,7 @@ public final class PixscapeEngine {
         }
 
         this.cfg = RuntimeProjectIO.loadProject(runtimeProjectDir);
+        resetSceneAtlasTag();
         RuntimeProjectIO.loadAnimations(runtimeProjectDir, animationRegistry);
         RuntimeProjectIO.loadTileAnimations(runtimeProjectDir, animatedTileRegistry);
         tilesetProfiles = RuntimeProjectIO.loadTilesetProfiles(runtimeProjectDir);
@@ -423,7 +529,8 @@ public final class PixscapeEngine {
      * <p>This is a blocking convenience where the platform can block. HTML cannot
      * synchronously wait for outstanding lazy network downloads; use
      * {@link #beginLoadScene(String)} there. On return, the scene is active and all
-     * known heavyweight Runtime preparation is complete.</p>
+     * known heavyweight Runtime preparation is complete. Any declared default HUD
+     * is already attached and accessible via {@link #getActiveHud()}.</p>
      *
      * <p>Loading uses the same pipeline as {@link #beginLoadScene(String)}. If failure occurs
      * after scene construction starts, the failed candidate is discarded and no scene remains
@@ -435,8 +542,11 @@ public final class PixscapeEngine {
      * @throws RuntimeException         if file, scene, or Runtime preparation fails
      */
     public PixscapeEngine loadScene(String sceneName) {
-        if (!loaded) loadProject(userRootDir);
-        SceneLoadHandleImpl handle = (SceneLoadHandleImpl) beginLoadScene(sceneName);
+        int initialVfxQuads = vfxReserve;
+        if (!loaded) {
+            loadProject(userRootDir);
+        }
+        SceneLoadHandleImpl handle = beginLoadScene(sceneName, initialVfxQuads);
         handle.update();
         if (isWebGlApplication() && handle.phase() == SceneLoadPhase.FILES
                 && !handle.isFailed()) {
@@ -462,9 +572,10 @@ public final class PixscapeEngine {
      * <p>Only one non-terminal handle may exist at a time. The handle advances synchronously on
      * the thread calling {@link SceneLoadHandle#update()}, normally the LibGDX render thread.
      * Reaching {@link SceneLoadPhase#READY} means the requested scene has already been published
-     * as the active scene.</p>
+     * as the active scene. A declared default HUD must be usable at that point.
+     * Failure to install it fails the load in RUNTIME with the original exception.</p>
      *
-     * <p>Before the SCENE phase starts, a failure leaves any active scene untouched. Once scene
+     * <p>Before construction starts, a failure leaves any active scene untouched. Once scene
      * construction starts, the old Runtime World is retired; a later failure discards the failed
      * World and leaves the engine project-loaded with no active scene.</p>
      *
@@ -474,19 +585,28 @@ public final class PixscapeEngine {
      * @throws IllegalArgumentException if the resolved scene is unknown
      */
     public SceneLoadHandle beginLoadScene(String sceneName) {
+        return beginLoadScene(sceneName, vfxReserve);
+    }
+
+    private SceneLoadHandleImpl beginLoadScene(String sceneName, int initialVfxQuads) {
+        requireOutsideRender();
         if (!loaded) throw new IllegalStateException("loadProject() must be called before scene loading.");
         if (activeSceneLoad != null
                 && !activeSceneLoad.isReady() && !activeSceneLoad.isFailed()) {
             throw new IllegalStateException("Another scene load is already active.");
         }
         String resolved = resolveSceneName(sceneName);
-        if (cfg.getSceneMeta(resolved) == null) {
+        SceneMetaRuntime meta = cfg.getSceneMeta(resolved);
+        if (meta == null) {
             throw new IllegalArgumentException("Unknown scene: " + resolved);
         }
+        lastSceneDefaultHudFailure = null;
         releasePendingSceneAvailability();
+        // Pair the plan with its input, even if metadata changes during progressive loading.
+        String atlasFile = meta.getClass() == SceneMetaRuntime.class ? meta.file : null;
         pendingSceneAvailability = new SceneAvailabilityPlan(
                 fileAvailability, cfg, runtimeProjectDir, resolved, tilesetProfiles);
-        activeSceneLoad = new SceneLoadHandleImpl(pendingSceneAvailability);
+        activeSceneLoad = new SceneLoadHandleImpl(pendingSceneAvailability, initialVfxQuads, atlasFile);
         return activeSceneLoad;
     }
 
@@ -547,14 +667,20 @@ public final class PixscapeEngine {
 
     private GameObjectInstance spawnPreparedGameObject(String logicalId, float x, float y,
                                                        int layerIndex, EntityRef capturedDestination) {
-        GameObjectRuntimeFragmentSpawner.PreparedGameObject model = activeSceneAvailability.requireGameObject(logicalId);
+        return spawnPreparedGameObject(logicalId, activeSceneAvailability.requireGameObject(logicalId),
+                x, y, layerIndex, capturedDestination, 1f, Footprints.KEEP_AUTHORED);
+    }
+
+    private GameObjectInstance spawnPreparedGameObject(String logicalId,
+            GameObjectRuntimeFragmentSpawner.PreparedGameObject model, float x, float y,
+            int layerIndex, EntityRef capturedDestination, float size, Footprints footprints) {
         api(); // Initializes the shared API-owned layer resolver if needed.
         int destination = publicApi.requireGameObjectSpawnLayer(layerIndex, model.hasFootprints());
         if (capturedDestination != null
                 && (!capturedDestination.exists() || capturedDestination.entityId() != destination)) {
             throw new IllegalStateException("Deferred Game Object destination was removed or replaced: layer index " + layerIndex + ".");
         }
-        SpawnResult result = activeSceneAvailability.spawnGameObject(world, logicalId, x, y, layerIndex);
+        SpawnResult result = activeSceneAvailability.spawnGameObject(world, logicalId, x, y, layerIndex, size, footprints);
         return new SpawnedGameObjectInstance(world, result, api().entities(),
                 model.memberNames());
     }
@@ -569,32 +695,75 @@ public final class PixscapeEngine {
         final GameObjectRuntimeFragmentSpawner.PreparedGameObject model = readyFile == null
                 ? scene.requireGameObject(logicalId) : scene.prepareGameObject(readyFile, logicalId);
         final Object preparationIdentity = model.preparationIdentity();
+        final int count = model.memberNames().memberCount();
         return new GameObjectFactory() {
-            private void requireCurrent() {
-                if (!sceneLoaded || activeSceneAvailability != scene || world == null
-                        || scene.requireGameObject(logicalId).preparationIdentity() != preparationIdentity) {
-                    throw new IllegalStateException("Game Object factory was retired; prepare it again for the current scene/asset.");
+            private final GameObjectMemberInfo[] members = bindMembers();
+
+            private GameObjectMemberInfo[] bindMembers() {
+                GameObjectMemberInfo[] views = new GameObjectMemberInfo[count];
+                for (int i = 0; i < count; i++) {
+                    final int index = i;
+                    views[i] = new GameObjectMemberInfo() {
+                        @Override
+                        public boolean hasAnimation(int animationId) {
+                            return current().hasAnimation(index, animationId);
+                        }
+
+                        @Override
+                        public void copyPlacement(float size, MemberPlacement out) {
+                            current().copyPlacement(index, size, out);
+                        }
+                    };
                 }
+                return views;
+            }
+
+            private GameObjectRuntimeFragmentSpawner.PreparedGameObject current() {
+                if (sceneLoaded && activeSceneAvailability == scene && world != null) {
+                    GameObjectRuntimeFragmentSpawner.PreparedGameObject prepared = scene.requireGameObject(logicalId);
+                    if (prepared.preparationIdentity() == preparationIdentity) {
+                        return prepared;
+                    }
+                }
+                throw new IllegalStateException("Game Object factory was retired; prepare it again for the current scene/asset.");
+            }
+
+            @Override
+            public GameObjectMemberInfo requireMemberInfo(String name) {
+                return members[requireMemberIndex(current().memberNames(), name)];
             }
 
             @Override
             public GameObjectInstance spawn(float x, float y, int layerIndex) {
-                requireCurrent();
-                return spawnPreparedGameObject(logicalId, x, y, layerIndex, null);
+                return spawnScaled(x, y, layerIndex, 1f, Footprints.KEEP_AUTHORED);
+            }
+
+            @Override
+            public GameObjectInstance spawnScaled(float x, float y, int layerIndex, float size, Footprints footprints) {
+                return spawnPreparedGameObject(logicalId, current(), x, y, layerIndex, null, size, footprints);
             }
 
             @Override
             public int nodeCount() {
-                requireCurrent();
-                return scene.requireGameObject(logicalId).nodeCount();
+                return current().nodeCount();
             }
 
             @Override
             public int jointCount() {
-                requireCurrent();
-                return scene.requireGameObject(logicalId).jointCount();
+                return current().jointCount();
             }
         };
+    }
+
+    private static int requireMemberIndex(GameObjectRuntimeFragmentSpawner.PreparedMemberNames memberNames, String name) {
+        int index = memberNames.find(name);
+        if (index == -1) {
+            throw new IllegalArgumentException("Ambiguous Game Object member name: " + name);
+        }
+        if (index == -2) {
+            throw new IllegalArgumentException("Missing Game Object member name: " + name);
+        }
+        return index;
     }
 
     /**
@@ -750,14 +919,7 @@ public final class PixscapeEngine {
 
         @Override
         public EntityRef requireMember(String name) {
-            int index = memberNames.find(name);
-            if (index == -1) {
-                throw new IllegalArgumentException("Ambiguous Game Object member name: " + name);
-            }
-            if (index == -2) {
-                throw new IllegalArgumentException("Missing Game Object member name: " + name);
-            }
-            return members[index];
+            return members[requireMemberIndex(memberNames, name)];
         }
 
         @Override
@@ -773,7 +935,7 @@ public final class PixscapeEngine {
 
     private void rebuildWorld(RuntimeConfig config,
                               FileHandle projectDir,
-                              SceneMetaRuntime meta) {
+                              SceneMetaRuntime meta, int initialVfxQuads) {
 
         if (config == null) throw new IllegalArgumentException("config is null");
         if (projectDir == null) throw new IllegalArgumentException("projectDir is null");
@@ -797,7 +959,8 @@ public final class PixscapeEngine {
         dynamicEntityState = new DynamicEntityRenderState();
         drawList = new DrawList();
         frameQueue = new FrameRenderQueue(false);
-        vfxState = new VfxRenderState();
+        projectVfxPending = false;
+        vfxState = initialVfxQuads == 0 ? new VfxRenderState() : new VfxRenderState(initialVfxQuads);
         tiledState = new TiledRenderState();
 
         GLCaps caps = GLCaps.detect();
@@ -807,9 +970,10 @@ public final class PixscapeEngine {
         int defaultShaderIdx = ShaderRegistry.indexOf(defaultShaderName);
         FileHandle effectsRoot = resolveEffectsRoot(projectDir, config);
 
+        OrthographicCamera camera = worldCamera;
         WorldBootstrapResult result =
                 WorldConfigFactory.buildWorld(
-                        worldCamera,
+                        camera,
                         dynamicEntityState,
                         layerState,
                         drawList,
@@ -832,6 +996,7 @@ public final class PixscapeEngine {
                 );
 
         world = result.getWorld();
+        sceneCamera = camera;
         bindRuntimeRegistries(meta);
 
         box2dSyncSystem = world.getSystem(Box2dSyncSystem.class);
@@ -842,8 +1007,29 @@ public final class PixscapeEngine {
 
     }
 
+    private SceneCamera cameraControl() {
+        if (!sceneLoaded || sceneCamera == null) {
+            throw new IllegalStateException("Camera control requires a READY scene.");
+        }
+        if (cameraControl == null) {
+            cameraControl = new SceneCamera(sceneCamera, api().ecs());
+        }
+        return cameraControl;
+    }
+
+    /** The scene owns its pooled executions. Unused scenes need no action storage or listener. */
+    ActionExecutions actions() {
+        if (!sceneLoaded || world == null) {
+            throw new IllegalStateException("Actions require a READY scene.");
+        }
+        if (actions == null) {
+            actions = new ActionExecutions(api());
+        }
+        return actions;
+    }
+
     /**
-     * Sets the active Artemis World's delta and advances the independent active HUD once.
+     * Sets the active Artemis World's delta, advances scene actions, then advances the HUD once.
      *
      * <p>This method does not call {@link World#process()} and does not by itself advance
      * the complete world simulation. It does call Scene2D act for an active HUD, including
@@ -852,8 +1038,18 @@ public final class PixscapeEngine {
      * @param dt frame delta time in seconds
      */
     public void update(float dt) {
-        if (world != null) world.setDelta(dt);
-        if (hudScreenRuntime != null) hudScreenRuntime.act(dt);
+        if (world != null) {
+            world.setDelta(dt);
+        }
+        if (actions != null && sceneLoaded) {
+            actions.advance(dt);
+        }
+        if (cameraControl != null && sceneLoaded) {
+            cameraControl.advance(dt);
+        }
+        if (hudScreenRuntime != null) {
+            hudScreenRuntime.act(dt);
+        }
     }
 
     /**
@@ -908,11 +1104,39 @@ public final class PixscapeEngine {
     public void render(Runnable afterWorld) {
         if (activeSceneLoad != null
                 && !activeSceneLoad.isReady() && !activeSceneLoad.isFailed()) return;
+        requireOutsideRender();
+        restoreGraphics(activeSceneAvailability);
         if (world != null) {
-            processWorld();
-            if (afterWorld != null) afterWorld.run();
+            // Deferred completions can synchronously replace the world and its drawing scope.
+            deliverGameObjectSpawns();
         }
-        if (hudScreenRuntime != null) hudScreenRuntime.draw();
+        SceneDrawing frame = drawing;
+        if (frame != null) {
+            frame.beginFrame();
+        }
+        rendering = true;
+        try {
+            if (world != null) {
+                processWorld();
+                if (afterWorld != null) {
+                    afterWorld.run();
+                }
+            }
+            if (frame != null) {
+                frame.screen(false);
+            }
+            if (hudScreenRuntime != null) {
+                hudScreenRuntime.draw();
+            }
+            if (frame != null) {
+                frame.screen(true);
+            }
+        } finally {
+            rendering = false;
+            if (frame != null) {
+                frame.finishFrame();
+            }
+        }
         if (atlasRuntimeService != null) {
             atlasRuntimeService.flushDeferredDisposals();
         }
@@ -925,10 +1149,15 @@ public final class PixscapeEngine {
      * {@link #setWorldCamera(OrthographicCamera)}.</p>
      */
     public void resize(int w, int h) {
+        requireOutsideRender();
         if (worldCamera != null) {
             worldCamera.viewportWidth = w;
             worldCamera.viewportHeight = h;
-            worldCamera.update();
+            if (cameraControl != null && worldCamera == sceneCamera) {
+                cameraControl.refresh();
+            } else {
+                worldCamera.update();
+            }
         }
         if (hudScreenRuntime != null) hudScreenRuntime.resize(w, h);
     }
@@ -954,7 +1183,8 @@ public final class PixscapeEngine {
      * engine is disposed. A retained Java reference does not extend the lifetime of its resources;
      * reacquire the HUD and reattach application listeners after each activation.</p>
      *
-     * <p>This method also returns {@code null} after {@link #dispose()}.</p>
+     * <p>At READY a declared default HUD is attached to its Stage. A scene without a default
+     * starts with no HUD. This method also returns {@code null} after {@link #dispose()}.</p>
      */
     public MaterializedHud getActiveHud() {
         if (hudScreenRuntime == null) return null;
@@ -966,9 +1196,10 @@ public final class PixscapeEngine {
     /**
      * Returns the cause of the most recent default HUD activation failure, or {@code null}.
      *
-     * <p>A Scene may be ready even when its default HUD could not be activated. This diagnostic
-     * remains available in that case and is cleared by a successful HUD activation or effective
-     * HUD/Scene removal. It also returns {@code null} after {@link #dispose()}.</p>
+     * <p>Secondary diagnostic only. Default activation failure fails the load. Consult
+     * {@link SceneLoadHandle#failure()} or the exception from {@link #loadScene(String)}.
+     * Cleanup preserves this cause until another scene load starts or the engine is disposed.
+     * File preparation failures do not set it.</p>
      */
     public Throwable getLastHudFailure() {
         return lastSceneDefaultHudFailure;
@@ -988,6 +1219,10 @@ public final class PixscapeEngine {
      * Disposes world and runtime resources; the instance must be reinitialized afterwards.
      */
     public void dispose() {
+        requireOutsideRender();
+        if (activeSceneLoad != null && !activeSceneLoad.isReady() && !activeSceneLoad.isFailed()) {
+            activeSceneLoad.fail(new IllegalStateException("Scene loading cancelled by engine disposal"));
+        }
         disposeWorldAndRuntime();
         animationRegistry.clear();
         releasePendingSceneAvailability();
@@ -1001,6 +1236,7 @@ public final class PixscapeEngine {
         sceneLoaded = false;
         activeSceneMeta = null;
         activeSceneLoad = null;
+        resetSceneAtlasTag();
         assetManagerConfigurationLocked = false;
     }
 
@@ -1011,17 +1247,21 @@ public final class PixscapeEngine {
      * World retain the camera reference captured when that World was constructed. Configure
      * the camera before runtime initialization or a World rebuild when possible; a late
      * replacement is used by systems after the next World build and does not retroactively
-     * rewire existing systems. Pixscape keeps
-     * the reference rather than cloning it, does not dispose it, reads it during culling and
-     * rendering, and default submission calls {@link OrthographicCamera#update()}. The
-     * application may mutate the camera between frames; {@link #resize(int, int)} changes its
-     * viewport and updates it. Passing {@code null} allows a later build to create the default
-     * camera.</p>
+     * rewire existing systems. This also applies during progressive loading between World
+     * construction and READY. Culling, parallax, default rendering and drawing projections
+     * all use the camera borrowed at construction. Pixscape never disposes it.</p>
+     *
+     * <p>To move the current view, mutate that instance between frames and call
+     * {@link OrthographicCamera#update()}. Default submission also updates its camera.
+     * {@link #resize(int, int)} updates the configured camera. To switch instances,
+     * configure the replacement before loading the scene again and register new drawings
+     * at READY. Passing {@code null} allows a later build to create the default camera.</p>
      *
      * @param cam borrowed application camera, or {@code null} for a later default
      * @return this engine
      */
     public PixscapeEngine setWorldCamera(OrthographicCamera cam) {
+        requireOutsideRender();
         this.worldCamera = cam;
         return this;
     }
@@ -1092,7 +1332,7 @@ public final class PixscapeEngine {
      */
     public PixscapeAPI api() {
         if (publicApi == null) {
-            publicApi = new PixscapeApiImpl(this);
+            publicApi = new PixscapeApiImpl(this, () -> actions().facade, this::cameraControl);
         }
         return publicApi;
     }
@@ -1191,7 +1431,9 @@ public final class PixscapeEngine {
      *
      * <p>This is the camera currently configured on the engine. After a late
      * {@link #setWorldCamera(OrthographicCamera)} call, it can differ from the reference held
-     * by systems in an already-built World until the next World build. The application owns a
+     * by systems in an already-built World until the next World build. Keep the instance
+     * used to build the scene to move the active view and call {@link OrthographicCamera#update()}
+     * on it between frames. Reload the scene to use a replacement. The application owns a
      * supplied camera; Pixscape never disposes it. Pixscape reads captured camera references
      * during core rendering and default submission updates them; callers must not assume
      * exclusive mutation during {@link #render()}.</p>
@@ -1257,6 +1499,15 @@ public final class PixscapeEngine {
      * dispose it.</p>
      */
     public VfxRenderState getVfxState() {
+        if (projectVfxPending) {
+            // Match the documented factory reserve before the first public access.
+            if (vfxState.activeCount == 0) {
+                vfxState.setCapacity(16384);
+            } else {
+                vfxState.ensureCapacity(16384);
+            }
+            projectVfxPending = false;
+        }
         return vfxState;
     }
 
@@ -1297,10 +1548,27 @@ public final class PixscapeEngine {
     }
 
     public String getCurrentSceneAtlasTag() {
-        if (cfg == null) return "main";
-        SceneMetaRuntime meta = cfg.getCurrentSceneMeta();
-        String sceneTag = RuntimeConfig.sceneDirName(meta);
-        return sceneTag == null || isBlank(sceneTag) ? "main" : sceneTag;
+        SceneMetaRuntime meta = cfg == null ? null : cfg.getCurrentSceneMeta();
+        // Expert metadata is mutable. Only the immutable file string determines the tag.
+        if (meta != null && meta.getClass() != SceneMetaRuntime.class) {
+            // A custom getFile() need not return the backing field.
+            return atlasTagOrMain(RuntimeConfig.sceneDirName(meta));
+        }
+        String file = meta == null ? null : meta.file;
+        if (file != sceneAtlasFile) {
+            sceneAtlasTag = atlasTagOrMain(RuntimeConfig.sceneDirName(meta));
+            sceneAtlasFile = file;
+        }
+        return sceneAtlasTag;
+    }
+
+    private static String atlasTagOrMain(String tag) {
+        return tag == null || isBlank(tag) ? "main" : tag;
+    }
+
+    private void resetSceneAtlasTag() {
+        sceneAtlasFile = null;
+        sceneAtlasTag = "main";
     }
 
     public String getDefaultShaderName() {
@@ -1319,11 +1587,13 @@ public final class PixscapeEngine {
     }
 
     private Supplier<BaseSystem> createDefaultRenderSubmitSystemSupplier() {
+        // A system customizer can change the next camera before this supplier runs.
+        OrthographicCamera camera = worldCamera;
         return () -> {
             RenderSubmitSystem submit = new RenderSubmitSystem(
                     layerState,
                     frameQueue,
-                    worldCamera,
+                    camera,
                     ambientMulR,
                     ambientMulG,
                     ambientMulB,
@@ -1337,12 +1607,29 @@ public final class PixscapeEngine {
         };
     }
 
-    private void disposeWorld() {
-        if (world == null) {
-            return;
+    private void retireWorldBindings() {
+        if (actions != null) {
+            actions.retire();
+            actions = null;
+        }
+        if (cameraControl != null) {
+            cameraControl.retire();
+            cameraControl = null;
+        }
+        sceneCamera = null;
+        if (drawing != null) {
+            drawing.retire();
+            drawing = null;
         }
         if (publicApi != null) {
             publicApi.onWorldRetired();
+        }
+    }
+
+    private void disposeWorld() {
+        retireWorldBindings();
+        if (world == null) {
+            return;
         }
         try {
             world.dispose();
@@ -1395,6 +1682,7 @@ public final class PixscapeEngine {
         layerState = null;
         drawList = null;
         frameQueue = null;
+        projectVfxPending = false;
         vfxState = null;
         tiledState = null;
         stats = null;
@@ -1404,7 +1692,7 @@ public final class PixscapeEngine {
         ShaderRegistry.disposeAll();
     }
 
-    private void discardFailedSceneLoad() {
+    private void discardFailedSceneLoad(Throwable failure) {
         sceneLoaded = false;
         activeSceneMeta = null;
         identityRegistry.bind(null, null);
@@ -1416,13 +1704,11 @@ public final class PixscapeEngine {
         }
         box2dSyncSystem = null;
 
-        disposeWorld();
-
+        cleanupAfterFailure(failure, this::disposeWorld);
         if (box2dWorldService != null) {
-            box2dWorldService.dispose();
+            cleanupAfterFailure(failure, box2dWorldService::dispose);
             box2dWorldService = null;
         }
-
         tagRegistry.bind(null);
 
         if (layerState != null) {
@@ -1434,6 +1720,7 @@ public final class PixscapeEngine {
         dynamicEntityState = new DynamicEntityRenderState();
         drawList = new DrawList();
         frameQueue = new FrameRenderQueue(false);
+        projectVfxPending = false;
         vfxState = new VfxRenderState();
         tiledState = new TiledRenderState();
 
@@ -1455,17 +1742,21 @@ public final class PixscapeEngine {
 
         ShaderRegistry.initDefaults(platformTarget, projectDir, config.shadersDir);
         hudScreenRuntime = new HudScreenRuntime(
-                projectDir, ShaderRegistry.get(RuntimeFs.HUD_TEXTURE_ARRAY));
+                projectDir, ShaderRegistry.get(RuntimeFs.HUD_TEXTURE_ARRAY), config.hudFilters());
 
         dynamicEntityState = new DynamicEntityRenderState();
         layerState = new LayerStateSOA();
         drawList = new DrawList();
         frameQueue = new FrameRenderQueue(false);
-        vfxState = new VfxRenderState();
+        // The project-only world has no scene emitters or application systems. Keep
+        // a functional minimum until an expert actually borrows the state.
+        projectVfxPending = !includeApplicationSystems;
+        vfxState = projectVfxPending ? new VfxRenderState(16) : new VfxRenderState();
         tiledState = new TiledRenderState();
 
         GLCaps caps = GLCaps.detect();
         atlasRuntimeService = new AtlasRuntimeService();
+        atlasRuntimeService.setSceneFilters(config.sceneFilters());
         BatchFactory.Result r = BatchFactory.create(atlasRuntimeService, caps);
         metricsBatch = r.batch;
         defaultShaderName = r.defaultShaderName;
@@ -1530,10 +1821,15 @@ public final class PixscapeEngine {
      * Initializes a runtime with default configuration and no scene file.
      */
     public PixscapeEngine initEmptyRuntime() {
+        requireOutsideRender();
         applyConfiguredLogLevel();
+        if (activeSceneLoad != null && !activeSceneLoad.isReady() && !activeSceneLoad.isFailed()) {
+            activeSceneLoad.fail(new IllegalStateException("Scene loading cancelled by engine disposal"));
+        }
         disposeWorldAndRuntime();
         animationRegistry.clear();
         this.cfg = new RuntimeConfig();
+        resetSceneAtlasTag();
 
         ShaderRegistry.initDefaults(platformTarget, null, null);
 
@@ -1545,6 +1841,7 @@ public final class PixscapeEngine {
         layerState = new LayerStateSOA();
         drawList = new DrawList();
         frameQueue = new FrameRenderQueue(false);
+        projectVfxPending = false;
         vfxState = new VfxRenderState();
         tiledState = new TiledRenderState();
 
@@ -1599,8 +1896,10 @@ public final class PixscapeEngine {
 
     /**
      * Rebuilds the ECS world while keeping existing render resources.
+     * Retires previous drawing registrations. Load a scene to publish a new drawing scope.
      */
     public void rebuildWorldOnly(RuntimeConfig config, FileHandle projectDir) {
+        requireOutsideRender();
         if (config == null) throw new IllegalArgumentException("config is null");
         if (projectDir == null) throw new IllegalArgumentException("projectDir is null");
         if (worldCamera == null) worldCamera = new OrthographicCamera();
@@ -1611,6 +1910,8 @@ public final class PixscapeEngine {
             return;
         }
 
+        // A world-only rebuild reuses storage but starts a new command stream.
+        getVfxState().clearFrame();
         identityRegistry.bind(null, null);
 
         SceneMetaRuntime meta = config.getCurrentSceneMeta();
@@ -1618,9 +1919,10 @@ public final class PixscapeEngine {
         int defaultShaderIdx = (defaultShaderName != null) ? ShaderRegistry.indexOf(defaultShaderName) : 0;
         FileHandle effectsRoot = resolveEffectsRoot(projectDir, config);
 
+        OrthographicCamera camera = worldCamera;
         WorldBootstrapResult result =
                 WorldConfigFactory.buildWorld(
-                        worldCamera,
+                        camera,
                         dynamicEntityState,
                         layerState,
                         drawList,
@@ -1642,7 +1944,9 @@ public final class PixscapeEngine {
                         postRenderSystemCustomizer
                 );
 
+        retireWorldBindings();
         world = result.getWorld();
+        sceneCamera = camera;
         bindRuntimeRegistries(meta);
         rebuildRuntimeRegistries();
 
@@ -1662,29 +1966,30 @@ public final class PixscapeEngine {
     // Scene loading
     // ---------------------------------------------------------------------
 
-    private void constructScene(SceneAvailabilityPlan candidate) {
+    private void constructScene(SceneAvailabilityPlan candidate, SceneLoader loader, int initialVfxQuads) {
         if (candidate == null || !candidate.isComplete()) {
             throw new IllegalStateException("Scene file availability is not complete.");
         }
         SceneMetaRuntime meta = cfg.getSceneMeta(candidate.sceneName());
         sceneLoaded = false;
         activeSceneMeta = null;
-        if (hudScreenRuntime != null) hudScreenRuntime.hide();
-        lastSceneDefaultHudFailure = null;
-        if (activeSceneAvailability != null) activeSceneAvailability.releaseHudResources();
-        rebuildWorld(cfg, runtimeProjectDir, meta);
+        if (hudScreenRuntime != null) {
+            hudScreenRuntime.hide();
+        }
+        if (activeSceneAvailability != null) {
+            activeSceneAvailability.releaseHudResources();
+        }
+        rebuildWorld(cfg, runtimeProjectDir, meta, initialVfxQuads);
         retireActiveSceneAvailability();
 
-        FileHandle sceneFile = runtimeProjectDir.child(cfg.scenesDir)
-                .child(RuntimeFs.withExt(candidate.sceneTag(), RuntimeFs.EXT_JSON));
-        SceneLoader.loadScene(world, sceneFile, false, meta);
+        loader.loadInto(world, false);
         SceneLoadingInvocationStrategy invocation =
                 (SceneLoadingInvocationStrategy) world.getInvocationStrategy();
         invocation.synchronizeEntitySubscriptions();
     }
 
     private void prepareSceneRuntime(
-            SceneAvailabilityPlan candidate, int step) {
+            SceneAvailabilityPlan candidate, int step, int initialVfxQuads) {
         if (world == null) throw new IllegalStateException("Candidate World is unavailable.");
         if (cfg == null) throw new IllegalStateException("loadProject() must be called before loadScene().");
         SceneMetaRuntime meta = cfg.getSceneMeta(candidate.sceneName());
@@ -1695,12 +2000,6 @@ public final class PixscapeEngine {
             case 0:
                 rebuildRuntimeRegistries();
                 rebuildTiledLayersRuntime();
-                RuntimeSceneAtlasLoader.loadSceneAtlas(
-                        cfg,
-                        candidate.sceneName(),
-                        runtimeProjectDir,
-                        atlasRuntimeService,
-                        candidate.atlas(), candidate.normalAtlas());
                 rebindAtlas(candidate.sceneTag());
                 forceFullDirtyAfterLoad();
                 candidate.prepareGameObjects(new GameObjectRuntimeFragmentSpawner(
@@ -1710,6 +2009,12 @@ public final class PixscapeEngine {
                 requireSystem(RenderParticleSyncSystem.class)
                         .prepareRuntimeAvailability(
                                 candidate.sceneTag(), meta.runtimeParticleEffectPaths, particleReserves);
+                api();
+                publicApi.prepareParticleControls(candidate.sceneTag(), meta.runtimeParticleEffectPaths, particleReserves);
+                if (initialVfxQuads != 0) {
+                    // Also covers late world producers. Idempotent if particles already reserved it.
+                    VfxFrameCapacity.reserve(vfxState, frameQueue);
+                }
                 return;
             case 2:
                 requireSystem(RenderTiledSyncSystem.class)
@@ -1751,82 +2056,87 @@ public final class PixscapeEngine {
         requireSystem(DirtyFlushSystem.class).finishRuntimeAvailability();
     }
 
-    private void publishReadyScene(SceneAvailabilityPlan candidate) {
+    private void publishReadyScene(SceneAvailabilityPlan candidate, String atlasFile) {
         SceneMetaRuntime meta = cfg.getSceneMeta(candidate.sceneName());
         if (meta.physicsEnabled) {
             setPhysicsPoseAuthority(PhysicsPoseAuthority.Mode.RUNTIME_PHYSICS);
             box2dSyncSystem.setStepEnabled(true);
         }
+        // Keep the candidate pending through every fallible step, including HUD installation.
+        applySceneDefaultHud(meta, candidate);
+        drawing = new SceneDrawing(this, sceneCamera, () -> activeSceneLoad == null
+                || activeSceneLoad.isReady() || activeSceneLoad.isFailed());
+        api();
+        publicApi.onSceneReady(drawing, sceneCamera);
+
         activeSceneAvailability = candidate;
         pendingSceneAvailability = null;
         activeSceneMeta = meta;
         cfg.currentSceneName = candidate.sceneName();
+        if (atlasFile != null) {
+            sceneAtlasFile = atlasFile;
+            sceneAtlasTag = atlasTagOrMain(candidate.sceneTag());
+        }
         sceneLoaded = true;
-        applySceneDefaultHud(meta);
     }
 
-    private void applySceneDefaultHud(SceneMetaRuntime meta) {
-        lastSceneDefaultHudFailure = null;
-        if (hudScreenRuntime == null) return;
-        if (meta == null || meta.defaultHudScreenId == null) {
-            try {
+    private void applySceneDefaultHud(SceneMetaRuntime meta, SceneAvailabilityPlan candidate) {
+        String id = HudScreenAssetId.normalizeOptional(meta.defaultHudScreenId);
+        if (id == null) {
+            if (hudScreenRuntime != null) {
                 hudScreenRuntime.hide();
-            } catch (RuntimeException failure) {
-                lastSceneDefaultHudFailure = failure;
-                logHudFailure("Unable to clear the previous Scene HUD. The new Scene remains "
-                        + "active without a HUD.", failure);
             }
             return;
         }
         try {
-            if (activeSceneAvailability == null || activeSceneAvailability.hudResources() == null) {
+            if (hudScreenRuntime == null) {
+                throw new IllegalStateException("HUD service is unavailable.");
+            }
+            if (candidate.hudResources() == null) {
                 throw new IllegalStateException("Scene HUD environment was not prepared.");
             }
-            hudScreenRuntime.showBorrowing(meta.defaultHudScreenId, activeSceneAvailability.hudResources());
+            hudScreenRuntime.showBorrowing(id, candidate.hudResources());
         } catch (RuntimeException failure) {
             lastSceneDefaultHudFailure = failure;
-            try {
-                hudScreenRuntime.hide();
-            } catch (RuntimeException cleanupFailure) {
-                if (Gdx.app != null) {
-                    Gdx.app.error("PixscapeHud",
-                            "Cleanup also failed after default HUD activation failure.",
-                            cleanupFailure);
-                }
+            if (Gdx.app != null) {
+                Gdx.app.error("PixscapeHud", "RUNTIME: failed to activate default HUD " + id
+                        + " for scene " + candidate.sceneName(), failure);
             }
-            logHudFailure("Unable to activate default HUD " + meta.defaultHudScreenId
-                            + " for Scene " + meta.name + ". The Scene remains active without a HUD.",
-                    failure);
+            throw failure;
         }
-    }
-
-    private static void logHudFailure(String message, RuntimeException failure) {
-        if (Gdx.app != null) Gdx.app.error("PixscapeHud", message, failure);
     }
 
     HudScreenRuntime hudScreenRuntime() {
         return hudScreenRuntime;
     }
 
-    private void failSceneLoad(
-            SceneAvailabilityPlan candidate, boolean constructionStarted) {
+    private void failSceneLoad(SceneAvailabilityPlan candidate, boolean constructionStarted, Throwable failure) {
         if (constructionStarted) {
-            discardFailedSceneLoad();
+            // install can already have switched sessions when retiring the preceding screen fails.
             if (hudScreenRuntime != null) {
-                try {
-                    hudScreenRuntime.hide();
-                    lastSceneDefaultHudFailure = null;
-                } catch (RuntimeException cleanupFailure) {
-                    logHudFailure("Unable to clear the previous HUD after Scene loading failed.",
-                            cleanupFailure);
+                cleanupAfterFailure(failure, hudScreenRuntime::hide);
+            }
+            cleanupAfterFailure(failure, () -> discardFailedSceneLoad(failure));
+            if (atlasRuntimeService != null) {
+                cleanupAfterFailure(failure, this::detachSceneBatch);
+                cleanupAfterFailure(failure, () -> atlasRuntimeService.unload(candidate.sceneTag()));
+                if (activeSceneAvailability != null) {
+                    cleanupAfterFailure(failure, () -> atlasRuntimeService.unload(activeSceneAvailability.sceneTag()));
                 }
             }
-            if (atlasRuntimeService != null && candidate != null) {
-                atlasRuntimeService.unload(candidate.sceneTag());
-            }
-            retireActiveSceneAvailability();
+            cleanupAfterFailure(failure, this::releaseActiveSceneAvailability);
         }
-        releasePendingSceneAvailability();
+        cleanupAfterFailure(failure, this::releasePendingSceneAvailability);
+    }
+
+    private static void cleanupAfterFailure(Throwable failure, Runnable cleanup) {
+        try {
+            cleanup.run();
+        } catch (RuntimeException secondary) {
+            if (secondary != failure) {
+                failure.addSuppressed(secondary);
+            }
+        }
     }
 
     private <T extends BaseSystem> T requireSystem(Class<T> type) {
@@ -1862,9 +2172,41 @@ public final class PixscapeEngine {
         }
     }
 
+    // Called at safe boundaries on the GL thread. The backend has reloaded managed
+    // resources by now. Keep the CPU scene alive and reject any retired GPU token.
+    private void restoreGraphics(SceneAvailabilityPlan scene) {
+        Object current = InternalTextures.contextToken();
+        if (graphicsContext == current || scene == null) {
+            return;
+        }
+        AtlasRuntimeService.TextureArrayBundle bundle = atlasRuntimeService.bundle(scene.sceneTag());
+        if (bundle != null && bundle.contextLost()) {
+            detachSceneBatch();
+            frameQueue.clear();
+            AtlasRuntimeService.TextureArrayBundle next = atlasRuntimeService.rebuildBundle(scene.sceneTag());
+            metricsBatch.setTextureArrayBundle(next);
+            atlasRuntimeService.flushDeferredDisposals();
+        }
+        if (scene.hudResources() != null) {
+            scene.hudResources().restoreContext();
+        }
+        if (hudScreenRuntime != null) {
+            hudScreenRuntime.restoreContext();
+        }
+        graphicsContext = current;
+    }
+
+    private void detachSceneBatch() {
+        if (metricsBatch != null) {
+            metricsBatch.abort();
+            metricsBatch.setTextureArrayBundle(null);
+        }
+    }
+
     private void retireActiveSceneAvailability() {
         if (activeSceneAvailability == null) return;
         if (atlasRuntimeService != null) {
+            detachSceneBatch();
             atlasRuntimeService.unload(activeSceneAvailability.sceneTag());
         }
         releaseActiveSceneAvailability();
@@ -1872,12 +2214,13 @@ public final class PixscapeEngine {
 
     private void releaseActiveSceneAvailability() {
         if (activeSceneAvailability == null) return;
-        if (hudScreenRuntime != null) hudScreenRuntime.hide();
-        lastSceneDefaultHudFailure = null;
         SceneAvailabilityPlan previous = activeSceneAvailability;
         activeSceneAvailability = null;
-        cancelGameObjectSpawns();
-        previous.release();
+        try {
+            cancelGameObjectSpawns();
+        } finally {
+            previous.release();
+        }
     }
 
     private void releasePendingSceneAvailability() {
@@ -1977,20 +2320,12 @@ public final class PixscapeEngine {
         if (sceneTag == null || isBlank(sceneTag)) {
             throw new IllegalStateException("Scene tag must not be null or blank.");
         }
-        TextureAtlas atlas = atlasRuntimeService.getAtlas(sceneTag);
-
-        if (atlas == null) {
+        if (!atlasRuntimeService.hasCatalogue(sceneTag)) {
             throw new IllegalStateException("No atlas loaded for scene: " + sceneTag);
         }
-        AtlasRuntimeService.TextureArrayBundle previous = atlasRuntimeService.bundle(sceneTag);
-        AtlasRuntimeService.TextureArrayBundle bundle = atlasRuntimeService.rebuildBundle(sceneTag);
-
+        AtlasRuntimeService.TextureArrayBundle bundle = atlasRuntimeService.getOrBuildBundle(sceneTag);
         if (metricsBatch != null) {
             metricsBatch.setTextureArrayBundle(bundle);
-        }
-
-        if (atlasRuntimeService != null && previous != null && previous != bundle) {
-            atlasRuntimeService.deferDispose(previous);
         }
 
         rebuildSceneAssets(sceneTag);
@@ -2016,7 +2351,6 @@ public final class PixscapeEngine {
     }
 
     private void rebuildSceneAssets(String sceneTag) {
-
         ComponentMapper<AssetRefComponent> mSrc = world.getMapper(AssetRefComponent.class);
         ComponentMapper<TextureRegionComponent> mTR = world.getMapper(TextureRegionComponent.class);
         ComponentMapper<RenderMaterialComponent> mMat = world.getMapper(RenderMaterialComponent.class);
@@ -2029,6 +2363,7 @@ public final class PixscapeEngine {
                         RenderMaterialComponent.class))
                 .getEntities();
 
+        AnimationSystem animations = world.getSystem(AnimationSystem.class);
         int[] data = bag.getData();
 
         for (int i = 0, n = bag.size(); i < n; i++) {
@@ -2058,6 +2393,8 @@ public final class PixscapeEngine {
             }
             AtlasRegionMetadata region = binding.metadata();
 
+            // The tiled animation system also uses this publication stamp.
+            tr.animationRevision = atlasRuntimeService.publicationRevision(atlasTag);
             tr.u1 = region.u1();
             tr.v1 = region.v1();
             tr.u2 = region.u2();
@@ -2067,6 +2404,9 @@ public final class PixscapeEngine {
             tr.valid = true;
 
             mat.textureHandle = region.textureHandle();
+            if (animations != null) {
+                animations.resolveFrame(e, 0f);
+            }
 
             if (dirty != null) {
                 dirty.material(e);
@@ -2103,29 +2443,14 @@ public final class PixscapeEngine {
     }
 
     /**
-     * Render-thread activation boundary. Returns false while normal assets are loading (HTML included).
-     * Call again before rendering until true. The previous mode remains effective until validation
+     * Render-thread activation uses the scene resources validated before READY.
+     * The previous mode remains effective until validation
      * succeeds; exceptions carry the admission/asset diagnostic. Individual lights are never changed.
      */
     public boolean setLightingEnabled(boolean enabled) {
         if (enabled == lightingEnabled) return true;
         if (world == null || !sceneLoaded) throw new IllegalStateException("Load a scene before changing lighting");
-        if (enabled && useNormalMaps && activeSceneAvailability != null) {
-            activeSceneAvailability.requestLightingNormals();
-            if (!activeSceneAvailability.update()) return false;
-            com.badlogic.gdx.graphics.g2d.TextureAtlas normals = activeSceneAvailability.normalAtlas();
-            String tag = activeSceneAvailability.sceneTag();
-            games.pixscape.runtime.service.NormalMapAtlas candidate = normals == null ? null
-                    : new games.pixscape.runtime.service.NormalMapAtlas(tag, normals, activeSceneAvailability.atlas(), false);
-            try {
-                games.pixscape.runtime.service.NormalMapAtlas.validateDeclarations(tag, activeSceneAvailability.atlas(), candidate,
-                        RuntimeProjectIO.loadTilesetProfiles(runtimeProjectDir), runtimeProjectDir);
-                atlasRuntimeService.publishNormalMaps(tag, candidate);
-            } catch (RuntimeException failure) {
-                if (candidate != null) candidate.dispose();
-                throw failure;
-            }
-        }
+        // Normal bindings belong to the immutable scene publication, even while lighting is disabled.
         boolean previous = frameQueue.lightingEnabled;
         try {
             frameQueue.setLightingEnabled(enabled);
@@ -2309,7 +2634,6 @@ public final class PixscapeEngine {
     }
 
     private void processWorld() {
-        deliverGameObjectSpawns();
         if (world == null) return;
         prepareRenderResources();
         if (systemProfiler.enabled()) {
@@ -2361,14 +2685,18 @@ public final class PixscapeEngine {
     private final class SceneLoadHandleImpl implements SceneLoadHandle {
         private static final int RUNTIME_STEP_COUNT = 6;
         private final SceneAvailabilityPlan candidate;
+        private final int initialVfxQuads;
+        private final String atlasFile;
         private SceneLoadPhase phase = SceneLoadPhase.FILES;
         private float progress;
         private int runtimeStep;
         private Throwable failure;
         private boolean constructionStarted;
 
-        private SceneLoadHandleImpl(SceneAvailabilityPlan candidate) {
+        private SceneLoadHandleImpl(SceneAvailabilityPlan candidate, int initialVfxQuads, String atlasFile) {
+            this.atlasFile = atlasFile;
             this.candidate = candidate;
+            this.initialVfxQuads = initialVfxQuads;
         }
 
         @Override
@@ -2386,18 +2714,32 @@ public final class PixscapeEngine {
                         }
                         return;
                     case SCENE:
+                        FileHandle file = runtimeProjectDir.child(cfg.scenesDir)
+                                .child(RuntimeFs.withExt(candidate.sceneTag(), RuntimeFs.EXT_JSON));
+                        SceneLoader loader = new SceneLoader(file, cfg.getSceneMeta(candidate.sceneName()));
+                        candidate.stageGameObjects();
                         constructionStarted = true;
-                        constructScene(candidate);
+                        constructScene(candidate, loader, initialVfxQuads);
                         phase = SceneLoadPhase.RUNTIME;
                         setProgress(0.70f);
                         return;
                     case RUNTIME:
-                        prepareSceneRuntime(candidate, runtimeStep);
+                        if (runtimeStep == 0) {
+                            SceneMetaRuntime meta = cfg.getSceneMeta(candidate.sceneName());
+                            float fraction = atlasRuntimeService.advanceNative(candidate.sceneTag(),
+                                    candidate.atlas(), candidate.normalAtlas(), meta.useNormalMaps ? tilesetProfiles : null);
+                            if (fraction < 1f) {
+                                setProgress(0.70f + 0.29f * fraction / RUNTIME_STEP_COUNT);
+                                return;
+                            }
+                        }
+                        restoreGraphics(candidate);
+                        prepareSceneRuntime(candidate, runtimeStep, initialVfxQuads);
                         runtimeStep++;
                         setProgress(0.70f + 0.29f
                                 * ((float) runtimeStep / (float) RUNTIME_STEP_COUNT));
                         if (runtimeStep == RUNTIME_STEP_COUNT) {
-                            publishReadyScene(candidate);
+                            publishReadyScene(candidate, atlasFile);
                             phase = SceneLoadPhase.READY;
                             progress = 1f;
                         }
@@ -2416,11 +2758,7 @@ public final class PixscapeEngine {
             if (failure != null || phase == SceneLoadPhase.READY) return;
             failure = loadFailure != null
                     ? loadFailure : new IllegalStateException("Scene loading failed.");
-            try {
-                failSceneLoad(candidate, constructionStarted);
-            } catch (RuntimeException ignoredCleanupFailure) {
-                // Preserve the original failure exposed by the public handle.
-            }
+            failSceneLoad(candidate, constructionStarted, failure);
         }
 
         private void setProgress(float value) {

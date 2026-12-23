@@ -46,10 +46,21 @@ public final class CasterIndex {
             java.util.Arrays.fill(seen, 0);
             stamp = 1;
         }
+        if (staticCount > 0) {
+            queryStatic(frame, light, margin, staticCount);
+        }
+        for (int i = staticCount; i < frame.casters.size; i++) {
+            add(frame, light, margin, i);
+        }
+    }
+
+    private void queryStatic(LightingFrame frame, LightingFrame.Light light, float margin, int staticCount) {
         float radius = light.radius + margin;
         int x0 = cell(light.x - radius), x1 = cell(light.x + radius), y0 = cell(light.y - radius), y1 = cell(light.y + radius);
         if ((long) (x1 - x0 + 1) * (y1 - y0 + 1) > 4096) {
-            for (int i = 0; i < staticCount; i++) add(frame, light, margin, i);
+            for (int i = 0; i < staticCount; i++) {
+                add(frame, light, margin, i);
+            }
         } else {
             for (int x = x0; x <= x1; x++)
                 for (int y = y0; y <= y1; y++) {
@@ -63,9 +74,10 @@ public final class CasterIndex {
                         }
                     }
                 }
-            for (int i = 0; i < large.size; i++) add(frame, light, margin, large.get(i));
+            for (int i = 0; i < large.size; i++) {
+                add(frame, light, margin, large.get(i));
+            }
         }
-        for (int i = staticCount; i < frame.casters.size; i++) add(frame, light, margin, i);
     }
 
     private void add(LightingFrame frame, LightingFrame.Light light, float margin, int i) {

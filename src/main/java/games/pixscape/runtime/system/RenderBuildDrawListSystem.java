@@ -22,6 +22,13 @@ import java.util.Arrays;
 
 public final class RenderBuildDrawListSystem extends BaseSystem implements ProfiledSystem {
     private final DynamicEntityRenderState ecsState;
+    @SkipWire
+    private Runnable drawing;
+
+    /** INTERNAL one-shot producer boundary, armed only by a normal engine render. */
+    public void setFrameDrawing(Runnable drawing) {
+        this.drawing = drawing;
+    }
     private final TiledRenderState tiledState;
     private final VfxRenderState vfxState;
     private final LayerStateSOA layerState;
@@ -88,6 +95,13 @@ public final class RenderBuildDrawListSystem extends BaseSystem implements Profi
         allEntities = world.getAspectSubscriptionManager().get(Aspect.all());
         hierarchySystem = world.getSystem(GameObjectHierarchySystem.class);
         compositionSystem = world.getSystem(GameObjectCompositionSystem.class);
+        if (vfxState != null) {
+            CullingSystem culling = world.getSystem(CullingSystem.class);
+            RenderExtractFrameQueueSystem extraction = world.getSystem(RenderExtractFrameQueueSystem.class);
+            vfxState.admission.configure(culling == null ? null : culling.frameView(),
+                    extraction == null ? null : extraction.layerOffsets(), layerState,
+                    vfxEndExclusive - vfxStartInclusive);
+        }
     }
 
     @Override
@@ -114,7 +128,10 @@ public final class RenderBuildDrawListSystem extends BaseSystem implements Profi
 
     private void processSystemInternal() {
         RenderCompositionList composition = drawList.composition();
-        int extractedQuads = 0;
+        boolean collectVfx = vfxState != null && vfxStartInclusive >= 0 && vfxEndExclusive > vfxStartInclusive;
+        boolean grouped = collectVfx && ecsState != null && ecsState.drawings != null;
+        // An admitted accessory can be the only visible part of an otherwise culled anchor.
+        int extractedQuads = grouped ? recordVfx(composition) : 0;
         int activeEcsSlots = ecsState != null ? ecsState.activeCount : 0;
         for (int slot = 0; slot < activeEcsSlots; slot++) {
             boolean renderable = isRenderableSlot(slot);
@@ -131,10 +148,12 @@ public final class RenderBuildDrawListSystem extends BaseSystem implements Profi
                     ensureRootCapacity(entityId);
                     rootsWithRenderWork[entityId] = true;
                 } else {
-                    composition.add(RenderSourceDomain.SOURCE_ECS, slot, ecsState.sortKey[slot]);
+                    composition.captureLocal(RenderSourceDomain.SOURCE_ECS, slot, ecsState.layerIndex[slot], ecsState.sortKey[slot]);
                 }
-                stats.ecsEmittedRenderSlots++;
-                extractedQuads++;
+                if (!grouped || ecsState.drawings.drawsNative(entityId, ecsState.visible[slot])) {
+                    stats.ecsEmittedRenderSlots++;
+                    extractedQuads++;
+                }
             }
         }
         stats.buildDrawListScannedEcsSlots = activeEcsSlots;
@@ -157,23 +176,25 @@ public final class RenderBuildDrawListSystem extends BaseSystem implements Profi
                 extractedQuads += tiledState.visibleTileLayerRefCount(group);
                 continue;
             }
-            composition.add(
+            composition.captureLocal(
                     RenderSourceDomain.SOURCE_TILED,
                     group,
-                    tiledState.visibleTileLayerCompositionKey(group)
+                    tiledState.visibleTileLayerLayerIndex(group),
+                    tiledState.visibleTileLayerLocalKey(group)
             );
             extractedQuads += tiledState.visibleTileLayerRefCount(group);
         }
         emitGameObjectBlocks(composition);
 
-        if (vfxState != null && vfxStartInclusive >= 0 && vfxEndExclusive > vfxStartInclusive) {
-            int count = Math.min(vfxState.activeCount, vfxEndExclusive - vfxStartInclusive);
-
-            for (int i = 0; i < count; i++) {
-                if (isRenderableVfxIndex(i)) {
-                    composition.add(RenderSourceDomain.SOURCE_VFX, i, vfxState.sortKey[i]);
-                    extractedQuads++;
+        if (collectVfx) {
+            if (grouped) {
+                for (int i = 0; i < drawList.size; i++) {
+                    int slot = drawList.get(i);
+                    composition.captureLocal(RenderSourceDomain.SOURCE_VFX, slot, vfxState.layerIndex[slot], vfxState.sortKey[slot]);
                 }
+                drawList.clearEntries();
+            } else {
+                extractedQuads += recordVfx(composition);
             }
         }
 
@@ -194,6 +215,42 @@ public final class RenderBuildDrawListSystem extends BaseSystem implements Profi
         }
     }
 
+    private int recordVfx(RenderCompositionList composition) {
+        if (drawing == null) {
+            return vfxState.admission.append(vfxState, composition, stats);
+        }
+        Runnable current = drawing;
+        drawing = null;
+        try {
+            current.run();
+            return vfxState.admission.append(vfxState, composition, stats,
+                    ecsState == null ? null : ecsState.drawings, drawList);
+        } catch (RuntimeException | Error failure) {
+            vfxState.clearFrame();
+            drawList.clear();
+            stats.reset();
+            throw failure;
+        }
+    }
+
+    /** INTERNAL. Logical visibility only. Each attached quad has its own camera test. */
+    public boolean canRepresent(int slot) {
+        if (slot < 0 || slot >= ecsState.activeCount || !ecsState.enabled[slot]
+                || ecsState.kind[slot] != RenderKind.SPRITE || ecsState.light[slot] != 0
+                || ecsState.textureHandle[slot] == 0) {
+            return false;
+        }
+        int entity = ecsState.entityIdForSlot(slot);
+        int layer = ecsState.layerIndex[slot];
+        VisibilityComponent visibility = mVisibility.getSafe(entity, null);
+        if (visibility == null || !visibility.visible || layer < 0 || layer >= layerState.enabled.length
+                || !layerState.enabled[layer]) {
+            return false;
+        }
+        return compositionSystem == null || (!mGameObject.has(entity) && !mGameObjectMember.has(entity))
+                || compositionSystem.state().hierarchyVisible[entity];
+    }
+
     private boolean isRenderableSlot(int slot) {
         if (ecsState == null || slot < 0 || slot >= ecsState.activeCount) return false;
         if (!ecsState.enabled[slot]) {
@@ -201,7 +258,7 @@ public final class RenderBuildDrawListSystem extends BaseSystem implements Profi
             recordFirstEcsSkip(slot, RenderStats.ECS_SKIP_DISABLED);
             return false;
         }
-        if (!ecsState.visible[slot]) {
+        if (!ecsState.anchorVisible(slot)) {
             stats.ecsSkippedNotVisibleSlots++;
             recordFirstEcsSkip(slot, RenderStats.ECS_SKIP_NOT_VISIBLE);
             return false;
@@ -292,10 +349,10 @@ public final class RenderBuildDrawListSystem extends BaseSystem implements Profi
                     || !layerState.enabled[index.layerIndex])) {
                 continue;
             }
-            long key = SortKey64.packOrdered(
-                    BlendMode.PASS_ORDERED, 0, 0, 0,
+            long key = SortKey64.packLocalOrdered(
+                    BlendMode.PASS_ORDERED, 0, 0,
                     index.layerIndex, index.zIndex, identity.stableId);
-            composition.add(RenderSourceDomain.SOURCE_GAME_OBJECT, rootEntityId, key);
+            composition.captureLocal(RenderSourceDomain.SOURCE_GAME_OBJECT, rootEntityId, index.layerIndex, key);
         }
     }
 
@@ -306,25 +363,6 @@ public final class RenderBuildDrawListSystem extends BaseSystem implements Profi
         boolean[] expanded = new boolean[next];
         System.arraycopy(rootsWithRenderWork, 0, expanded, 0, rootsWithRenderWork.length);
         rootsWithRenderWork = expanded;
-    }
-
-    private boolean isRenderableVfxIndex(int index) {
-        if (vfxState == null || index < 0 || index >= vfxState.activeCount) return false;
-        if (vfxState.textureHandle[index] == 0) return false;
-
-        if (layerState != null) {
-            int layerIdx = vfxState.layerIndex[index];
-
-            if (layerIdx < 0 || layerIdx >= layerState.enabled.length) {
-                return false;
-            }
-
-            if (!layerState.enabled[layerIdx]) {
-                return false;
-            }
-        }
-
-        return true;
     }
 
     public DynamicEntityRenderState getDynamicEntityRenderState() {

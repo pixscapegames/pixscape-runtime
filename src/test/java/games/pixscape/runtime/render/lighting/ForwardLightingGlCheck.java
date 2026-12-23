@@ -67,13 +67,15 @@ public final class ForwardLightingGlCheck {
         high.setColor(1, .5f, .25f, .51f);
         high.fill();
         Texture aboveCutout = new Texture(high);
-        AtlasRuntimeService.TextureArrayBundle bundle = AtlasRuntimeService.buildTextureArrayFromTextures(Array.with(texture, belowCutout, aboveCutout), 1, 1, GLCaps.detect());
+        Pixmap neutral = new Pixmap(1, 1, Pixmap.Format.RGBA8888);
+        neutral.setColor(.5f, .5f, 1, 1);
+        neutral.fill();
+        Texture normalA = new Texture(neutral), normalB = new Texture(neutral);
+        AtlasRuntimeService.TextureArrayBundle bundle = AtlasRuntimeService.buildTextureArrayFromTextures(Array.with(texture, belowCutout, aboveCutout, normalA, normalB), 1, 1, GLCaps.detect());
         Assert.assertEquals(1, bundle.handle2layer.get(TextureRegistry.handleOf(texture), -1));
         Assert.assertEquals(2, bundle.handle2layer.get(TextureRegistry.handleOf(belowCutout), -1));
         Assert.assertEquals(3, bundle.handle2layer.get(TextureRegistry.handleOf(aboveCutout), -1));
-        p.dispose();
-        low.dispose();
-        high.dispose();
+        neutral.dispose();
         TextureArrayMeshBatch batch = new TextureArrayMeshBatch(64);
         batch.setTextureArrayBundle(bundle);
         FrameRenderQueue q = new FrameRenderQueue(16);
@@ -258,11 +260,12 @@ public final class ForwardLightingGlCheck {
         world.process();
         for (int x = 4; x < 60; x += 4)
             Assert.assertTrue("No clipped-factor light leaking onto the dark side", red(x, 16) < 5);
-        assertUnmappedNormalBatching(world, q, submit, texture, shader);
-        assertCompactCapacityUpload(world, q, submit, texture, shader, stats, 32);
+        assertUnmappedNormalBatching(world, q, submit, texture, shader, normalA, normalB, bundle);
+        assertCompactCapacityUpload(world, q, submit, texture, shader, stats, 32, 2049);
         submit.setUseNormalMaps(false);
         submit.prepareComposition();
-        assertCompactCapacityUpload(world, q, submit, texture, shader, stats, 25);
+        assertCompactCapacityUpload(world, q, submit, texture, shader, stats, 25, 2049);
+        assertCompactCapacityUpload(world, q, submit, texture, shader, stats, 25, 10000);
         submit.setUseNormalMaps(true);
         submit.prepareComposition();
         // GLSL ES is compiled by this desktop driver; this is not a GLES/WebGL execution.
@@ -271,14 +274,37 @@ public final class ForwardLightingGlCheck {
         Assert.assertTrue("GLSL ES compile: " + esProgram.getLog(), esProgram.isCompiled());
         esProgram.dispose();
         Assert.assertEquals(GL20.GL_NO_ERROR, Gdx.gl.glGetError());
-        NormalMapsDisabledGlCheck.verify(texture, belowCutout, aboveCutout, bundle);
+        // The second array reads the original PixmapTextureData again.
+        Assert.assertFalse(p.isDisposed() || low.isDisposed() || high.isDisposed());
+        NormalMapsDisabledGlCheck.verify(texture, belowCutout, aboveCutout);
         games.pixscape.runtime.service.NormalMapResourcesGlCheck.verify();
         world.dispose();
         batch.close();
+        // Rebuild with a user shader first so that the old standard index is no longer reliable.
+        ShaderRegistry.disposeAll();
+        ShaderProgram custom = new ShaderProgram(ForwardLightingRenderer.vertexSource(es),
+                ForwardLightingRenderer.fragmentSource(es));
+        Assert.assertTrue(custom.getLog(), custom.isCompiled());
+        int user = ShaderRegistry.register("custom", custom, ShaderMode.TEXTURE_ARRAY);
+        ShaderRegistry.initDefaults();
+        int replacement = ShaderRegistry.indexOf(ShaderMode.TEXTURE_ARRAY.defaultShaderName());
+        Assert.assertNotEquals(shader, replacement);
+        q.size = 1;
+        q.shader[0] = user;
+        Assert.assertThrows(LightingAdmissionException.class, () -> ForwardAdmission.validateQueue(q, bundle));
+        q.shader[0] = -1;
+        Assert.assertThrows(LightingAdmissionException.class, () -> ForwardAdmission.validateQueue(q, bundle));
+        q.shader[0] = replacement;
+        ForwardAdmission.validateQueue(q, bundle);
         bundle.textureArray.dispose();
+        p.dispose();
+        low.dispose();
+        high.dispose();
         texture.dispose();
         belowCutout.dispose();
         aboveCutout.dispose();
+        normalA.dispose();
+        normalB.dispose();
         ForwardParticleGlCheck.verify();
     }
 
@@ -368,8 +394,8 @@ public final class ForwardLightingGlCheck {
         }
     }
 
-    private static void assertCompactCapacityUpload(World world, FrameRenderQueue q, RenderSubmitSystem submit, Texture texture, int shader, RenderStats stats, int stride) {
-        int quads = 2049, uploadsBefore = stats.bufferUploads, verticesBefore = stats.flushedVertices;
+    private static void assertCompactCapacityUpload(World world, FrameRenderQueue q, RenderSubmitSystem submit, Texture texture, int shader, RenderStats stats, int stride, int quads) {
+        int uploadsBefore = stats.bufferUploads, verticesBefore = stats.flushedVertices;
         q.size = 0;
         q.lighting.lights.clear();
         q.lighting.tiles.clear();
@@ -382,25 +408,24 @@ public final class ForwardLightingGlCheck {
         long vertices = 6L * quads, bytes = vertices * stride * 4;
         Assert.assertEquals("Packed color does not change the vertex count", vertices, stats.flushedVertices - verticesBefore);
         Assert.assertEquals(bytes, submit.forwardRenderer().uploadedBytes);
-        Assert.assertEquals(2, submit.forwardRenderer().worldDraws);
-        Assert.assertEquals(1, submit.forwardRenderer().capacityFlushes);
+        int draws = (quads + 2047) / 2048;
+        Assert.assertEquals(draws, submit.forwardRenderer().worldDraws);
+        Assert.assertEquals(draws - 1, submit.forwardRenderer().capacityFlushes);
         Assert.assertEquals(1, submit.forwardRenderer().endFlushes);
-        Assert.assertEquals(uploadsBefore + 2, stats.bufferUploads);
+        Assert.assertEquals(uploadsBefore + draws, stats.bufferUploads);
         q.size = 0;
     }
 
-    private static void assertUnmappedNormalBatching(World world, FrameRenderQueue q, RenderSubmitSystem submit, Texture color, int shader) throws Exception {
-        Pixmap pix = new Pixmap(1, 1, Pixmap.Format.RGBA8888);
-        pix.setColor(.5f, .5f, 1, 1);
-        pix.fill();
-        Texture a = new Texture(pix), b = new Texture(pix);
-        pix.dispose();
+    private static void assertUnmappedNormalBatching(World world, FrameRenderQueue q, RenderSubmitSystem submit, Texture color, int shader,
+                                                       Texture a, Texture b, AtlasRuntimeService.TextureArrayBundle bundle) throws Exception {
         java.lang.reflect.Constructor<NormalMapBinding> ctor = NormalMapBinding.class.getDeclaredConstructor(
                 com.badlogic.gdx.graphics.g2d.TextureAtlas.AtlasRegion.class, com.badlogic.gdx.graphics.g2d.TextureAtlas.AtlasRegion.class);
         ctor.setAccessible(true);
         com.badlogic.gdx.graphics.g2d.TextureAtlas.AtlasRegion region = new com.badlogic.gdx.graphics.g2d.TextureAtlas.AtlasRegion(color, 0, 0, 1, 1);
         NormalMapBinding na = ctor.newInstance(region, new com.badlogic.gdx.graphics.g2d.TextureAtlas.AtlasRegion(a, 0, 0, 1, 1));
         NormalMapBinding nb = ctor.newInstance(region, new com.badlogic.gdx.graphics.g2d.TextureAtlas.AtlasRegion(b, 0, 0, 1, 1));
+        int handle = nb.textureHandle;
+        int originalLayer = bundle.handle2layer.get(handle, -1);
         try {
             q.size = 0;
             q.lighting.lights.clear();
@@ -412,11 +437,25 @@ public final class ForwardLightingGlCheck {
                 s.normalMap = i == 1 || i == 3 ? na : i == 4 ? nb : null;
                 q.lighting.tiles.put(i, s);
             }
+            com.badlogic.gdx.graphics.profiling.GLProfiler profiler = new com.badlogic.gdx.graphics.profiling.GLProfiler(Gdx.graphics);
+            profiler.enable();
+            try {
+                for (int invalid : new int[]{-1, 0, originalLayer - 1, bundle.textureArray.getDepth()}) {
+                    if (invalid < 0) bundle.handle2layer.remove(handle, -1);
+                    else bundle.handle2layer.put(handle, invalid);
+                    profiler.reset();
+                    Assert.assertThrows(LightingAdmissionException.class, world::process);
+                    Assert.assertEquals(0, profiler.getDrawCalls());
+                }
+            } finally {
+                profiler.disable();
+                bundle.handle2layer.put(handle, originalLayer);
+            }
             for (int frame = 0; frame < 3; frame++) {
                 clear();
                 world.process();
-                Assert.assertEquals("Initial unmapped then two real normal pages", 3, submit.forwardRenderer().worldDraws);
-                Assert.assertEquals("No cuts for unmapped entries between/after real pages", 2, submit.forwardRenderer().normalFlushes);
+                Assert.assertEquals("Unmapped and two real normal pages share the final draw", 1, submit.forwardRenderer().worldDraws);
+                Assert.assertEquals("No cuts for normal pages", 0, submit.forwardRenderer().normalFlushes);
                 Assert.assertEquals(0, submit.forwardRenderer().blendFlushes);
                 float[] staging = (float[]) field(submit.forwardRenderer(), "data");
                 Assert.assertEquals("Normal-map batches retain the packed tint", Float.floatToRawIntBits(tint), Float.floatToRawIntBits(staging[ForwardLightingRenderer.COLOR_OFFSET]));
@@ -429,8 +468,7 @@ public final class ForwardLightingGlCheck {
             Assert.assertEquals(0, submit.forwardRenderer().normalFlushes);
             Assert.assertEquals(GL20.GL_NO_ERROR, Gdx.gl.glGetError());
         } finally {
-            a.dispose();
-            b.dispose();
+            bundle.handle2layer.put(handle, originalLayer);
         }
     }
 

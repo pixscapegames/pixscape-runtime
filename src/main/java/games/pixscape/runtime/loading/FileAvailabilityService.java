@@ -45,8 +45,13 @@ public final class FileAvailabilityService implements AutoCloseable {
         if (assetManager == null) throw new IllegalArgumentException("assetManager is null");
         this.assetManager = assetManager;
         this.ownsAssetManager = ownsAssetManager;
-        assetManager.setLoader(AvailableFile.class,
-                new AvailableFileLoader(assetManager.getFileHandleResolver()));
+        if (assetManager.getLoader(AvailableFile.class) == null) {
+            assetManager.setLoader(AvailableFile.class, new AvailableFileLoader(assetManager.getFileHandleResolver()));
+        }
+        if (assetManager.getLoader(RuntimeSceneAtlasLoader.Descriptor.class) == null) {
+            assetManager.setLoader(RuntimeSceneAtlasLoader.Descriptor.class,
+                    new RuntimeSceneAtlasLoader(assetManager.getFileHandleResolver()));
+        }
     }
 
     public void requestFile(String path) {
@@ -274,7 +279,7 @@ public final class FileAvailabilityService implements AutoCloseable {
         }
     }
 
-    private static final class AvailableFile {
+    static final class AvailableFile {
         final FileHandle file;
 
         AvailableFile(FileHandle file) {

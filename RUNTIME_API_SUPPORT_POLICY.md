@@ -24,8 +24,27 @@ synchronously. Tests must assert usable resources and associations, not only abs
 Atlas asset resolution by ID and logical name uses the complete publication index, including
 misses. Name matching ignores case, directories and extensions, and preserves the first matching
 atlas group for homonyms; IDs disambiguate. Externally owned atlas edits require republication at
-a safe lifecycle point. Region snapshots protect UV data but borrow the atlas texture and do not
-extend its lifetime.
+a safe lifecycle point. Region views expose immutable metadata and publication status.
+They never provide a borrowed page texture.
+
+### Project atlas filtering
+
+Each domain in `project.json` has independent minification (MIN) and magnification (MAG) settings. MIN applies when a texture is displayed smaller than its original size. MAG applies when displayed larger. The following project fragment smooths reduced scene artwork and enlarged HUD elements.
+
+```json
+{
+  "sceneAtlasMinFilter": "Linear",
+  "sceneAtlasMagFilter": "Nearest",
+  "hudAtlasMinFilter": "Nearest",
+  "hudAtlasMagFilter": "Linear"
+}
+```
+
+Each omitted field defaults independently to `Linear`. A supplied value must be the exact string `"Linear"` or `"Nearest"`. Nulls, other types and mipmap filters fail project loading with the field name. No mipmaps are generated. `RuntimeConfig.sceneFilters()` and `hudFilters()` return immutable `AtlasFilter.Pair` values in MIN, MAG order.
+
+After scene readiness, call `engine.applyFilter(Texture.TextureFilter.Nearest, Texture.TextureFilter.Linear)` on the GL thread between batches to temporarily use nearest minification and linear magnification. This changes every current scene color page and its array, including embedded normals and the white layer. Borrowers of the same texture see the change. The call leaves the configuration, independent normal pages, HUD, framebuffers and lookup tables unchanged. Scene publication, reload, array reconstruction and context restoration restore the project setting even on retained color pages. A change to either scene axis restores both project values. Updating only HUD sampling or confirming unchanged settings preserves a scene override.
+
+The HUD keeps the physical packing profile `hud-fixed-2048-linear-clamp`. Sampling applies after validation to its pages and array, including shared images, bitmap fonts and skin regions. Standalone `HudScreenRuntime` and `HudScreenLoader` accept an explicit pair such as `AtlasFilter.Pair.of(AtlasFilter.Nearest, AtlasFilter.Linear)` and default to `AtlasFilter.Pair.LINEAR_LINEAR`. Use `HudResources.setAtlasFilter` between batches to change live HUD sampling. The resource retains this choice through context restoration.
 
 ## 1. API levels
 
@@ -85,6 +104,8 @@ Changes to `SUPPORTED_EXPERT` APIs may occur more often, especially when require
 
 `INTERNAL` APIs carry no compatibility guarantee.
 
+TA5.3 migration for expert renderers. Recompile custom batch implementations and callers of the long `MetricsBatch.draw` overload. Its binary signature changed. Keep the four material bounds, then pass eight floats in Batch corner order. Replace the former vertical cuts `blV, tlV, trV, brV` with `u, blV, u, tlV, u2, trV, u2, brV` for the same rectangle. An implementation handling VFX must consume all four pairs independently. The default method rejects unsupported mappings. The short rectangle overload remains available. VFX insertion now requires a priority mode. Direct edits of material bounds alone do not update a slot's initialized corners. Populate the intended bounds at insertion.
+
 After Runtime 1.0:
 
 | Level | Compatibility |
@@ -103,6 +124,7 @@ The following table summarizes the intended API surface. It is not an exhaustive
 |---|---|
 | `PixscapeEngine`, `PixscapeAPI`, scene lifecycle and loading handles | `HIGH_LEVEL` |
 | Domain APIs, facades, factories, refs and views under `runtime.api` | `HIGH_LEVEL` |
+| `runtime.api.Quad`, its corner order, local UVs, packed colors and twenty-float layout | `HIGH_LEVEL` |
 | `ECSAPI` and direct Artemis World/component/system access exposed by the engine | `SUPPORTED_EXPERT` |
 | Custom system and render integration hooks exposed by `PixscapeEngine` | `SUPPORTED_EXPERT` |
 | Authored ECS components and authored physics, Tiled and Spatial data | `SUPPORTED_EXPERT` |
@@ -115,6 +137,172 @@ The following table summarizes the intended API surface. It is not an exhaustive
 | Resource preparation, cache publication and other engine choreography | `INTERNAL` |
 
 A supported type can contain individual members with a different contract. In particular, a high-level API may expose an expert getter or native object without making the returned implementation high-level.
+
+### Deferred gameplay events
+
+Create an `EventBus` from `games.pixscape.runtime.tools.events` on its owner thread.
+Keep the channels and share those same instances with producers and listeners.
+Each factory call creates a separate channel, even for the same signature.
+
+```java
+var bus = new EventBus(256);
+var deaths = bus.entityPoints(64);
+var drops = bus.points(128);
+var spawn = deaths.subscribe(loot::spawn);
+var display = drops.subscribe(hud::show);
+
+// The monster system receives deaths. Count overflow explicitly.
+if (!deaths.tryPublish(entityId, x, y)) {
+    missedSpawns++;
+}
+bus.flush(); // Deliver deaths before updating loot.
+
+// The loot system receives drops. Treat overflow here as an error.
+drops.publish(dropX, dropY);
+bus.flush(); // Deliver drops before updating the HUD.
+
+// At teardown
+spawn.unsubscribe();
+display.close();
+bus.clear();
+```
+
+The two preallocated batches each hold up to 256 messages overall, including
+at most 64 deaths and 128 drops. Size each channel from 1 to the bus limit.
+Check `bus.refusals()` and `peakPending()` on the bus and individual channels.
+The ID and coordinates are copied. The entity may already be gone at delivery.
+
+Each flush delivers one batch in global publication order. Listeners run in
+registration order. Unsubscribing takes effect immediately. Messages and
+subscriptions created in a callback wait for the next flush. A failed
+callback propagates its exception and abandons the current batch's remaining
+deliveries. The next batch survives. Recursive flush and clear during delivery
+throw `IllegalStateException`, as does strict publication on overflow.
+
+Outside delivery, clear discards pending messages and detaches listeners.
+Channels, storage and counters survive. Release the bus and its channels to
+retire scene storage. On the tested Java 21 JVM, warmed publication, delivery
+with non-allocating listeners and capacity refusal via tryPublish measured
+zero allocated bytes on the calling thread. This excludes setup, subscription
+changes, exceptions and arbitrary game code. Other platforms were not
+measured for allocations.
+
+### Entity actions
+
+`PixscapeAPI.actions()` returns the HIGH_LEVEL `ActionsAPI` for the READY scene.
+The default method lets other implementations opt out with `UnsupportedOperationException`.
+The engine clock, pooled execution state and preflight helpers on `PixscapeApiImpl` are INTERNAL.
+
+```java
+ActionsAPI actions = engine.api().actions();
+actions.reserve(64);
+ActionDefinition move = actions.moveTo(800f, 400f, 0.6f, Interpolation.sine);
+long first = actions.start(mage, move);
+long second = actions.start(elf, move);
+actions.cancel(first);
+boolean running = actions.isRunning(second);
+```
+
+Only `start` schedules work. Each execution captures the initial property on the next
+positive `update`, after the World delta is set and before the HUD acts. Rendering does
+not advance the clock. A zero duration still waits for that step. The last valid start
+on an entity's position, rotation, scale or alpha channel wins. Delays coexist.
+Retiring the scene invalidates the facade and tokens. Reacquire the facade for a new
+scene. Definitions can be reused with other targets and scenes. Curves are borrowed
+and must be safe to share.
+
+Transforms use local member coordinates and respect Physics and Tiled restrictions.
+Angles are signed radians without wrapping. Alpha uses the existing sprite tint and
+leaves visibility unchanged. Invalid samples stop their action. Initial facade access,
+definition construction and capacity growth can allocate. Retain references and
+definitions for repeated use.
+
+`sequence` forwards remaining time immediately, including instantaneous steps at
+an exact boundary. `parallel` visits unfinished branches in declaration order with
+the same delta and consumes the longest branch. Branches must claim disjoint
+channels, including nested steps. A composition owns the union of its channels
+until it stops. A valid conflicting start cancels the entire previous composition.
+
+`repeat` recaptures each cycle's initial values. Zero repetitions do nothing.
+`forever` requires a positive cycle duration. Its duration is positive infinity.
+`run` shares a caller-provided Runnable and executes it once per visit. A runtime
+exception from it cancels that execution. Public starts from a callback wait for
+the next positive update. Keep callbacks safe to share and avoid retaining stale
+scene references in them.
+
+Reserve one slot per node in each simultaneous execution, including the root and
+every occurrence of a shared definition. Count a loop body once, regardless of
+its repetition count. Third-party implementations may opt out of the five
+composition factories with the default `UnsupportedOperationException`.
+
+### Reading sprite clip metadata
+
+`AnimationDefinition` and `AnimationClipInfo` are read-only, project-scoped HIGH_LEVEL views.
+Reacquire them after project replacement. The definition's `currentClip()` names its authored
+default. Reading an entity's selection requires its active asset and its own clip name.
+
+```java
+AnimationDefinition asset = engine.api().animations().definition(entity.sprite().assetId());
+AnimationClipInfo selected = asset.clipInfo(entity.animation().clip());
+AnimationClipInfo authored = asset.defaultClipInfo();
+```
+
+The indexed lookup returns the same immutable object for an exact name and null for a null,
+blank or unknown name. Bounds include both endpoints and preserve reverse playback order.
+Clip duration uses the inclusive frame count divided by authored FPS. Instance playback may
+use a different rate. Reading metadata never changes playback or the default selection.
+
+### Adding sprite animations to one instance
+
+After scene READY, an animation must have a registered definition and a binding
+in the entity's atlas. Include its images through scene dependencies or declare
+the asset in Runtime Availability before export. Atlas availability alone does
+not give a sprite permission to play the animation. A dynamic spawn initially
+owns only its creation asset.
+
+```java
+AnimationsAPI animations = engine.api().animations();
+AnimationRef mage = animations.spawn("mage_idle", x, y);
+AnimationFacade a = mage.animation();
+a.addAnimation("mage_baton"); // Idle continues until the game requests the attack.
+a.play("mage_baton", "default").setLoop(false);
+
+// In the game loop, after a normal update:
+if (a.isFinished()) {
+    a.play("mage_idle", "default").setLoop(true);
+}
+
+// An independent instance can add and select in one tick.
+AnimationRef otherMage = animations.spawn("mage_idle", x + 150, y);
+int attackId = animations.definition("mage_baton").assetId();
+otherMage.animation().addAnimation(attackId).play(attackId, null).setLoop(false);
+```
+
+[AnimationFacade](src/main/java/games/pixscape/runtime/api/AnimationFacade.java)
+is available through `entity.animation()`, `animations.get(entity)` and
+`animationRef.animation()`. Both `addAnimation` overloads return the same facade.
+They validate the asset even on repeat calls and append its canonical ID at most
+once. Lookup uses the registry and atlas indexes, then checks only the instance's
+own IDs. No loading, playback reset or render invalidation occurs.
+`hasAnimation(attackId, null)` immediately checks the definition's default clip.
+`hasClip` and single-argument `play(String)` address the active asset's clips.
+An invalid clip in a subsequent selection leaves the association intact.
+
+Names are exact and case-sensitive. Unknown IDs, null, blank or unknown names
+and missing bindings throw `IllegalArgumentException` before mutation. Incomplete
+or stale handles are inert. Implementations inheriting the interface defaults
+throw `UnsupportedOperationException`. Changes belong to this live instance,
+including a spawned Game Object member. They do not update a model, other
+instances or project files. Reloading the original scene restores its authored
+associations. Explicit expert scene serialization still includes the component's
+animation IDs.
+
+A Spatial visual uses its exact animation asset and clip settings first.
+Otherwise it uses its own initial representation, even when its footprint
+belongs to an ancestor. After READY, adding and playing an available asset
+in the same tick needs no Spatial setters on a configured character.
+Adding an asset only changes the association list. No representation is
+borrowed from another visual. A required visual without either setting fails.
 
 ### Visual scale and Runtime Physics
 
@@ -295,7 +483,23 @@ A Runtime Availability declaration makes a Game Object asset definition availabl
 
 See the [GameObjectsAPI](src/main/java/games/pixscape/runtime/api/GameObjectsAPI.java) and [GameObjectAsset](src/main/java/games/pixscape/runtime/gameobject/GameObjectAsset.java) Javadocs for the detailed Game Object and transform contracts.
 
-Platform delivery may itself be asynchronous or progressive. This includes GWT resource delivery. That does not change the READY contract: the scene becomes ready only after the required declared resources have been acquired and prepared.
+Platform delivery may itself be asynchronous or progressive. This includes browser resource delivery. That does not change the READY contract: the scene becomes ready only after the required declared resources have been acquired and prepared.
+
+To find placed objects, use `engine.api().gameObjects().findRoots("enemy")` after READY.
+The query normalizes the asset name like `prepare` and matches the recorded source ID
+of each published root in the current World. It needs no factory and loads no assets.
+It also finds spawned roots with matching metadata. Call it before spawning if you
+intend to remove only the initial placements.
+
+```java
+for (EntityRef root : engine.api().gameObjects().findRoots("enemy")) {
+    root.remove();
+}
+```
+
+This setup query scans the roots and returns a caller-owned snapshot in unspecified order.
+An unknown valid asset gives an empty array. Invalid names are rejected. References become
+stale on deletion or World replacement. Removal is scheduled through the normal entity API.
 
 READY includes each declared Game Object's validated definition, parent-first hierarchy order,
 visual bindings and compiled physics geometry. These models belong to the scene availability
@@ -304,6 +508,20 @@ failed preparation or engine disposal. A type is prepared once regardless of how
 gameplay creates. Missing declarations fail without file access or lazy preparation.
 `loadProject` remains idempotent for the loaded project. Dispose before loading a different
 project; attempting to replace its path while still loaded fails without changing active state.
+
+`GameObjectFactory.requireMemberInfo(name)` returns a read-only HIGH_LEVEL view of a
+uniquely named non-root member. The exact name index is shared with spawned instances.
+Both the factory and its views expire when their definition or scene is replaced.
+`hasAnimation(id)` checks the authored set only. Adding an animation to an instance
+does not edit this set or guarantee that a particular clip exists.
+
+`copyPlacement(size, out)` predicts the initial pose at (0, 0) using both authored root
+scales multiplied by a positive factor. It rejects singular frames and non-unit resizing
+of hierarchies with authored Physics. Dimensions and pivot stay in local pixels.
+Spatial lengths remain unscaled, including inherited footprints. Use the resolved
+owner pose to locate them. If gameplay explicitly scales the footprint after spawning,
+apply the same factor once to its offsets and radius. Successful queries are indexed
+and allocation-free with caller-owned output. No instance or file access is needed.
 
 Spawning copies mutable components, properties, animations, shapes and compiled fixtures,
 allocates fresh scene identities and publishes only the created entities to the identity index
@@ -341,7 +559,7 @@ one effect per declared type, including its particle storage. Configure a differ
 before loading the scene:
 
 ```java
-engine.setParticleReserve("Flame", 8); // zero is allowed; applies to subsequent scene loads
+engine.prepareParticlePool("Flame", 8); // zero is allowed; applies to subsequent scene loads
 SceneLoadHandle loading = engine.beginLoadScene("demo");
 // Advance loading until READY, then use the existing APIs normally:
 GameObjectInstance enemy = engine.api().gameObjects().spawn("enemy", 100f, 200f);
@@ -355,6 +573,24 @@ Effect removal returns its private effect to the pool after ECS removal. Restart
 scaling and active particles are reset; entity-level looping, position and lighting controls are
 applied for the new owner. Expert clients mutating native emitter configuration must restore
 their own changes under the existing LibGDX pool contract.
+
+`ParticleFacade.prepareEffect()` is an explicit supported expert acquisition of the live
+`games.pixscape.runtime.particle.ParticleEffect` (the LibGDX-compatible fork). It realizes only
+that entity from scene-prepared resources, before its first frame if needed, without loading
+files, stepping the World or advancing particles. Call outside World processing on the Runtime
+thread. A valid particle entity returns a usable effect immediately, including while hidden or
+paused; a stale entity handle returns null. Missing capability/resources fail explicitly.
+Repeated calls reuse the current instance through indexed lookup; acquisition costs are local
+to the effect. Do not update/draw/free/dispose the borrowed effect, change emitter/sprite
+collections, or dispose its textures. Configure native emitter parameters before emission and
+assign complete values on each acquisition because native configuration may survive pool reuse.
+Position, looping and playback remain facade-controlled. References expire on removal,
+automatic completion, replacement, invalidation, scene change or disposal; reacquire afterward.
+
+Particle slots and their geometry are borrowed only while active in the current effect.
+`ParticleEmitter.Particle` no longer extends LibGDX `Sprite` or `TextureRegion`. Review and
+recompile clients relying on inherited methods or assignability. Explicit classic drawing
+requires a classic emitter supplied with real, live textures.
 
 Game Object `despawn()` remains removal, not pool return. Artemis may reuse reset components,
 but old handles stay invalid through entity generations and World ownership. Complete Game Object
@@ -418,6 +654,16 @@ is built at materialization; changing Actor.name or adding/reparenting native ac
 change it. Text formatting, glyph layout and Textra parsing can allocate; update on value changes.
 Dialogs reuse their actors, but native show/pack/actions may allocate and lay out the tree.
 
+A declared default HUD is required at READY, including on return from synchronous loading.
+The engine prepares the environment once. The session borrows it and attaches its materialized
+tree to its Stage before publication. No first frame is needed. A Scene without a default starts
+without a HUD. File and preparation failures before construction preserve the active World and
+HUD. Once construction starts, failure leaves the project loaded without an active Scene.
+Default activation failures retain their original exception in RUNTIME. Use the load result
+for control flow. getLastHudFailure() is a secondary diagnostic cleared on the next load or
+disposal. Retry with a new handle on the same engine. Later removal or replacement invalidates
+borrowed actors. A temporarily unusable viewport still prevents coordinate conversions.
+
 Only the Scene default HUD is currently an exported preparation root. There is no supported
 arbitrary post-READY screen-loading API. Switching screens needs an explicit availability/export
 contract; it must not be simulated by calling the internal standalone loader. Native controls and
@@ -429,9 +675,161 @@ on first edit. These are local data allocations, not texture, animation-definiti
 preparation. READY and Runtime Availability requirements for those resources are unchanged.
 Rectangles use logical image pixels from bottom-left and normalize by positive finite image
 Dimensions. Pivots use projected-pixel offsets from the resolved footprint owner origin, independently
-of image TRS; they do not require Dimensions to store settings. A first pivot edit creates
+of image TRS; they do not require Dimensions to store settings. A pivot edit without any settings creates
 a normalized full-image rectangle. Dormant settings require no own/inherited footprint.
-Live getters throw for missing current settings; rectangle getters also require Dimensions.
+Live getters throw for missing effective settings. Rectangle getters also require Dimensions.
+A real change to an inherited pose copies its rectangle and pivot first. An equal-value
+edit leaves the variant absent. The optional referenceAssetId and referenceClip point
+to an exact pair in the same visual. Zero or omitted ID means bind the initial pair at
+load or creation. Renames follow the source clip. Deleting the reference disables it
+(ID -1, absent clip), as does an unidentified initial pose. Exact variants still work.
+The key survives saves during playback, copies and export. Static settings never serve
+as an animated reference.
 Stale getters return zero and setters are inert. Static entries are per entity; animated
 entries are keyed by asset ID and clip, not frame. Clip changes never create missing settings.
 Geometry updates at normal publication and changed influence may grow shadow replay capacity.
+
+
+## Render order and VFX migration
+
+Recompile Runtime, Studio and expert clients together, including the TeaVM Web target.
+Discard cached orders and rebuild from authored fields. `addRaw`, the old
+`capture` method, handle-based packers and material IDs are gone. Recheck
+inlined constants including `TEX_BITS`, `LOCAL_MAX` and the handle limit
+(now on `TextureRegistry`). There is no conversion from old integers.
+
+Sources and extracted quads retain a 49-bit local order and a separate layer.
+Composition stores one nonnegative 58-bit key. Compare composition keys directly.
+Read ranks with `rankOfLocal` or `rankOfComposition` at the corresponding site.
+
+```java
+long local = SortKey64.packLocalForBlend(shader, blend, layer, z, rank);
+composition.captureLocal(domain, slot, layer, local);
+```
+
+Effective layer (0 through 511), signed Z and pass precede all other fields.
+Pass 1 compares rank, shader and blend. Passes 0 and 2 compare shader, blend
+and rank. Complete ties retain arrival order across domains. Atlas placement
+and handle recycling cannot affect order or extend resource lifetime.
+Pass 3 is reserved and representable only for low-level layout tests.
+Rank is 0 through 1,048,575. Tiled canonical order still splits at 14 bits.
+Only an unassigned ECS layer in a flat list defaults to layer zero.
+One global sort precedes group expansion and Spatial constraints. Children
+retain their drawing metadata. Never resort the extracted queue.
+
+For each direct `VfxRenderState.addParticleQuad` supply the final argument
+`VfxAdmission.Priority.AUTOMATIC` or `EXPLICIT`. Both overloads take an int rank
+instead of a long key. Use a placeholder rank of zero for automatic draws. The engine
+counts proposals across producers including rejections. Never mask a slot
+number to derive a rank. Explicit ranks remain exact even at zero or when
+equal to the physical slot. Controlled emitters alone use `PARTICLE` immediately
+after a successful visibility check. Mutable direct slots are checked at list
+build. Update local order fields consistently when editing a slot. Keep slot
+IDs only within the producer frame and reacquire array references after growth.
+
+The default initial world VFX reserve is 16,384 quads. With no prepared effects
+the extra color storage and queue snapshots remain lazy by default.
+`PixscapeEngine.setVfxReserve(int initialQuads)` is a chainable, per-engine setting
+for subsequent scene loads. It accepts 1 through 2^27 inclusive, without rounding.
+Allow enough heap for the requested arrays. Invalid values throw
+`IllegalArgumentException` and leave the previous setting intact. The setting persists
+until replaced. Both `loadScene` and `beginLoadScene` capture it at entry. Later changes
+leave that load and the current world untouched, including the project-only world.
+
+Count quads stored simultaneously by world producers, including direct slots rejected
+later. An explicit call prepares the source columns, admission positions and independent
+UV and color snapshots before READY even for a scene without declared effects. Up to
+that capacity the first uniform draw and a later gradient need no new VFX arrays.
+Exceeding it can allocate larger arrays and copy live commands. Growth retains their
+indices. Reacquire borrowed arrays after growth. This guarantee covers VFX storage
+only. The general frame queue, screen drawing pass, effect pools and GPU budgets have
+independent capacities. The setting does not change order, priorities or rejection rules.
+
+A configured
+budget counts only eligible commands, in proposal order. An admitted automatic
+rank outside the encoding fails before frame extraction. Discard the failed
+workspace and start a fresh frame. Never submit an incomplete composition.
+The debugger counters distinguish proposed, rejected, over-budget and admitted
+commands. Order capture and comparison are O(1), admission and stable radix
+sorting are linear with reusable primitive buffers.
+
+## Scene drawing
+
+`SpatialActorDef`, `RenderAPI.actor(SpatialActorDef, ActorProducer)`, `RenderAPI.ActorProducer` and `RenderAPI.Actor` are HIGH_LEVEL. Third-party RenderAPI implementations must add actor, preserve the recording and disposal rules, and recompile. Register after READY on the rendering thread. The scene copies layer, Z, foot, altitude and local representation. Supply an absolute pose between renders in world pixels before parallax and a counterclockwise angle in radians. Transform all corners for a rotated quad. After disposal only the self-removing producer may finish using its pose during that invocation. Dispose is idempotent. A new World requires new registrations.
+
+Free world draws precede entity callbacks (BEFORE, REPLACE, AFTER) during capture. Scene actors follow in registration order. Each proposal consumes a rank. Admission can keep part of a group. Spatial places each nonempty group once using its explicit bounds, independently of textures. Faces constrain buckets, descending foot Y orders actors within each bucket, then global order resolves equal Y. At equal layer, Z and ordered pass, the scene actor prefix precedes nonzero material suffixes. Equal prefixes preserve registration order. ALPHA, PREMULT_ALPHA and MULTIPLY_ALPHA are ordered. Other passes are rejected. Only the VFX treatment applies. No entity, physics, picking, caster or custom receiver is created.
+
+`RenderAPI.represent(EntityRef, Placement, WorldProducer)` and `RenderAPI.Placement` are HIGH_LEVEL. Update third-party RenderAPI implementations and recompile them. A target must be a live sprite or animation in this World. Structural nodes without images, tiled structures and lights are unsupported. Supply world coordinates before parallax, for example using `target.transform().localToWorld(...)`. The callback does not inherit tint, local transform or blend. Choose the same blend pass family as the target. An incompatible draw fails before publication.
+
+Free world producers precede attached BEFORE, REPLACE and AFTER producers for admission. Each category preserves registration order. A budget can truncate a group. Drawing instead follows the native leaf's resolved order. Each quad is culled independently. Game visibility, hierarchy and layer visibility still apply. One active REPLACE is allowed per target. Even an empty or entirely rejected replacement hides the native image once invoked. Disposing before invocation cancels it. Self-disposal takes effect next frame. Children, animation, occlusion and native shadow casters continue unchanged. Drawings receive ordinary WorldBatch lighting and do not provide shadow geometry. Deleting the entity ends its binding even if its integer ID is recycled.
+
+`PixscapeAPI.layers()` and `LayersAPI` are HIGH_LEVEL. Update third-party PixscapeAPI implementations and recompile. Acquire on the scene thread from READY and reacquire on replacement. Exact names resolve scene layers independently of content. Use `layers.convertPoint(actor, layers.requireIndex("air"), point)` for layer parallax in world units. Hidden layers retain their geometry. Queries see current properties and the World-bound camera, including before the first render. Change them before frame preparation to keep drawing in sync. Projection into HUD coordinates still requires a drawing callback.
+
+`PixscapeAPI.render()`, `RenderAPI`, its producer interfaces, `CommonBatch`, `WorldBatch` and `ScreenBatch` are HIGH_LEVEL. Adding the render accessor requires updating third-party PixscapeAPI implementations. The registration is a scene-scoped Disposable. Install after READY on the rendering thread, dispose when done and register again for a replacement scene. Do not retain, publish or use batch views outside their invocation. Reacquire stale AssetRegionRef values before drawing. Use `CommonBatch.draw(AssetRegionRef, Quad)` for custom scene quads.
+
+Removing `AssetRegionRef.region()` and `CommonBatch.draw(Texture, Quad)` breaks source and binary compatibility for callers, including inherited calls on world and screen batches. Migrate and recompile. All `AssetsAPI.region` overloads remain supported. For a separate LibGDX batch, obtain a caller-owned pixmap through `AssetsAPI.createPixmap(ref)`. Create and dispose your own texture and dispose the pixmap.
+
+Native emitters, including templates, ECS loans and application copies, reject sprite access, classic image replacement and LibGDX Batch drawing with `IllegalStateException`. Native particles reject `getTexture()` and classic drawing. The check precedes simulation, batch changes and image loading, even with no active particles. Explicit classic effects retain their standalone behavior.
+
+Use the default Z of zero or a signed 16-bit Z on an existing layer. Registration order precedes material ordering. World callbacks run once per render for enabled layers. Both screen phases run with a valid output even without a HUD. Use update for gameplay. A callback error aborts its recording and propagates. Previous passes remain visible. The view and recording implementations, queue adapters, lifecycle methods and GL state helpers are INTERNAL.
+
+### Explicit scene pixels
+
+AssetsAPI.createPixmap(AssetRegionRef) is a supported gameplay API. Third-party
+implementations of AssetsAPI must implement this additional abstract method.
+Call on the Runtime thread between frames after READY, outside scene loading.
+The input is borrowed from the current publication. Each successful call yields
+a new mutable RGBA8888 Pixmap owned by the caller, independent of scene and
+engine retirement within the backend lifetime. Dispose each result in a finally
+block. This synchronous operation can decode a whole page. Keep published sources
+unchanged and accessible. Browser canvas color conversion applies. Pages without
+CPU provenance report UnsupportedOperationException. Missing or invalid expected
+data reports IllegalStateException with context and cause.
+
+## Application-owned particle simulation
+
+`ParticlesAPI.copyPrepared` and `releaseCopy`, `ageMillis`, `copyQuad` and
+`CommonBatch.draw(ParticleEmitter.Particle)` are supported game APIs. They
+use the Runtime particle fork. The template, publication, slot storage,
+pool, render handles and registration machinery are not game APIs.
+
+Call copyPrepared by the same scene-relative name as spawn, after READY
+and outside World processing, drawing and scene loading. No file is loaded.
+The returned ParticleEffect has its own simulation, initially stopped and
+empty. Configure its existing emitters, setPosition, start and call update
+on the Runtime thread, outside drawing. The application controls time.
+Repeated rendering never advances this copy. The fork uses shared random
+state, so changing the order of simulation calls may affect random results.
+
+During each producer callback, read current active slots. A slot object may
+be reused after death. Select PREMULT_ALPHA for a premultiplied emitter,
+otherwise ADDITIVE_ALPHA for an additive emitter, otherwise ALPHA. Set
+ambient participation separately. Particle coordinates are already in the
+chosen batch's space. Do not edit the borrowed slot arrays, replace emitters,
+change image lists, load sprites or use the classic Batch path on scene copies.
+
+Outside processing, copyQuad writes final corners and local UVs to your Quad
+and returns a current scene view. Exact-only images without an asset ID
+support direct drawing only. Captured geometry survives release. Reacquire
+the view after atlas publication and reconsider geometry if the content,
+trim or frame order changed.
+
+Dispose drawing registrations first, then call releaseCopy on the same
+engine outside processing. A repeated return is harmless even after scene
+retirement. Never call dispose or free on a copy or keep using its aliases.
+Scene retirement revokes forgotten copies. Effects obtained via prepareEffect
+remain Runtime-owned and must not be passed to releaseCopy.
+
+Third-party ParticlesAPI and CommonBatch implementations (including WorldBatch
+and ScreenBatch implementations) must implement the additional abstract
+methods and recompile. Old implementations cannot service calls to them.
+
+## Native lighting resources
+
+Use one active engine per application. Scene atlases and normal associations are immutable during gameplay. Lighting toggles use resources validated at scene load. Internal normal entries are excluded from `AssetsAPI`. A color reference and its optional normal can have different UVs and layers. Repack scenes with normal maps in Studio, export the project again and recompile consumers with the matching Runtime. Separate normal changes belong to Studio previews only.
+
+## Native world pages
+
+Use `AssetsAPI.region` and the scene drawing API. Use `createPixmap` for a caller-owned CPU copy. Explicit classic atlases, standalone textures and the HUD retain their own ownership. A shared AssetManager leases descriptor metadata separately from any preloaded classic atlas. Keep exported pages accessible throughout the scene.
+
+Expert callers must reacquire derived data after scene changes. Native scenes have no classic atlas or region. `getAtlas` returns null and classic region access throws. Use indexed frame metadata. The scene availability plan, loader and incremental upload steps are internal. Recompile consumers. World arrays are unmanaged. Rebuild and rebind at a safe boundary or reload the scene.

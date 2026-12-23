@@ -7,17 +7,40 @@ import static org.junit.Assert.*;
 
 public class ActorSpatialRectanglesTest {
     @Test
-    public void authoredVolumeTypesAreRegisteredWithBothGwtReflectionCaches() throws Exception {
-        // A JVM round trip cannot detect a missing entry in the generated Artemis cache.
-        String module = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(
-                "src/main/java/games/pixscape/runtime/PixscapeRuntime.gwt.xml")),
-                java.nio.charset.StandardCharsets.UTF_8);
-        for (Class<?> type : new Class<?>[]{ActorSpatialRectangles.class, ActorSpatialRectangleData.class}) {
-            assertTrue(type.getName(), module.contains("name=\"artemis.reflect.include\" value=\""
-                    + type.getName() + "\""));
+    public void initialKeySurvivesPersistenceAndNeverMasksAnInvalidVariant() {
+        ActorSpatialRectangles data = new ActorSpatialRectangles();
+        data.put(0, null, new ActorSpatialRectangleData());
+        ActorSpatialRectangleData other = new ActorSpatialRectangleData();
+        other.pivotX = -15;
+        data.put(2, "same", other);
+        assertNull(data.resolve(3, "same"));
+        ActorSpatialRectangleData initial = new ActorSpatialRectangleData();
+        initial.pivotX = 7;
+        data.put(1, "same", initial);
+        assertTrue(data.bindInitial(1, "same"));
+        assertFalse(data.bindInitial(2, "same"));
+        assertSame(other, data.resolve(2, "same"));
+        Json json = new Json();
+        ActorSpatialRectangles saved = json.fromJson(ActorSpatialRectangles.class, json.toJson(data.copy()));
+        saved.validate();
+        for (int i = 0; i < 1000; i++) {
+            assertSame(saved.get(1, "same"), saved.resolve(3, "same"));
+            assertSame(saved.get(2, "same"), saved.resolve(2, "same"));
         }
-        assertTrue(module.contains("name=\"gdx.reflect.include\" value=\"games.pixscape.runtime.spatial\""));
-        assertTrue(module.contains("name=\"gdx.reflect.include\" value=\"com.badlogic.gdx.utils.IntMap\""));
+        assertEquals(2, saved.clips.size);
+        assertNull(saved.get(3, "same"));
+        assertEquals(7, saved.resolve(3, "same").pivotX, 0);
+        saved.get(2, "same").width = 0;
+        assertThrows(IllegalArgumentException.class, () -> ActorSpatialRectangles.requireCurrent(saved, 2, "same"));
+        saved.referenceAssetId = 99;
+        assertThrows(IllegalArgumentException.class, saved::validate);
+        assertEquals(1, other.width, 0);
+        ActorSpatialRectangles missing = new ActorSpatialRectangles();
+        missing.put(0, null, initial);
+        missing.put(2, "same", other);
+        missing.bindInitial(3, "missing");
+        missing.bindInitial(2, "same");
+        assertThrows(IllegalArgumentException.class, () -> ActorSpatialRectangles.requireCurrent(missing, 3, "same"));
     }
 
     @Test

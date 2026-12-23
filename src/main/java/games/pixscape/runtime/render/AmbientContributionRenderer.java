@@ -1,10 +1,13 @@
 package games.pixscape.runtime.render;
 
 import com.badlogic.gdx.Gdx;
+import games.pixscape.runtime.render.batch.MetricsBatch;
 import com.badlogic.gdx.graphics.GL20;
 import com.badlogic.gdx.graphics.OrthographicCamera;
 import com.badlogic.gdx.graphics.glutils.ShaderProgram;
 import com.badlogic.gdx.utils.Disposable;
+import games.pixscape.runtime.render.lighting.LightingRenderer;
+import games.pixscape.runtime.service.AtlasRuntimeService.TextureArrayBundle;
 import com.badlogic.gdx.utils.NumberUtils;
 import games.pixscape.runtime.render.batch.performance.RenderStats;
 
@@ -27,8 +30,19 @@ public final class AmbientContributionRenderer implements Disposable {
 
     private final AmbientContributionBatch batch = new AmbientContributionBatch();
 
+    private final LightingRenderer lighting;
+
+    /** Explicit low-level classic submission. */
+    public AmbientContributionRenderer() {
+        this(null);
+    }
+
+    public AmbientContributionRenderer(LightingRenderer lighting) {
+        this.lighting = lighting;
+    }
+
     public void prepare() {
-        batch.prepare();
+        batch.prepare(lighting != null && lighting.usesColorArray(), lighting == null || lighting.allowsStandalone());
     }
 
     public void beginFrame(FrameRenderQueue queue) {
@@ -62,12 +76,29 @@ public final class AmbientContributionRenderer implements Disposable {
         return pass;
     }
 
-    public static float originalColor(FrameRenderQueue queue, int index, int pass) {
-        float color = queue.colorPacked[index];
-        if (pass == LightCompositionPass.ORIGINAL && queue.lighting.diagnostic == 0 && ignoresAmbient(queue, index)
-                && queue.ambientMaterial[index] == STANDARD)
-            return NumberUtils.intToFloatColor(NumberUtils.floatToIntColor(color) & 0xff000000);
+    /** A gradient invalidates the uniform cache even if its first color matches. */
+    public static float applyColors(MetricsBatch batch, FrameRenderQueue queue, int i, int pass, float previous) {
+        boolean mask = pass == LightCompositionPass.ORIGINAL && queue.lighting.diagnostic == 0
+                && ignoresAmbient(queue, i) && queue.ambientMaterial[i] == STANDARD;
+        if (queue.hasVertexColors(i)) {
+            batch.setPackedColors(original(queue.drawColor(i, 0), mask), original(queue.drawColor(i, 1), mask),
+                    original(queue.drawColor(i, 2), mask), original(queue.drawColor(i, 3), mask));
+            return Float.NaN;
+        }
+        float color = original(queue.colorPacked[i], mask);
+        if (color != previous || (color == 0f && NumberUtils.floatToRawIntBits(previous) != NumberUtils.floatToRawIntBits(color))) {
+            batch.setPackedColor(color);
+        }
         return color;
+    }
+
+    private static float original(float color, boolean mask) {
+        return mask ? NumberUtils.intToFloatColor(NumberUtils.floatToRawIntBits(color) & 0xff000000) : color;
+    }
+
+    public static float originalColor(FrameRenderQueue queue, int index, int pass) {
+        return original(queue.colorPacked[index], pass == LightCompositionPass.ORIGINAL && queue.lighting.diagnostic == 0
+                && ignoresAmbient(queue, index) && queue.ambientMaterial[index] == STANDARD);
     }
 
     /**
@@ -109,24 +140,31 @@ public final class AmbientContributionRenderer implements Disposable {
         }
         if (!needed) return;
         int first = firstContribution(queue);
+        TextureArrayBundle colors = lighting == null ? null : lighting.currentPublication();
+        boolean allowStandalone = lighting == null || lighting.allowsStandalone();
         composition.beginAmbientContribution();
-        batch.begin(camera);
         for (int i = first; i < queue.size; i++) {
             if (queue.ambientMaterial[i] == 0 || queue.light[i] != 0) continue;
             if (queue.ambientMaterial[i] == REPLAY) {
                 batch.flush(stats);
                 int end = i + 1;
                 while (end < queue.size && queue.ambientMaterial[end] == REPLAY) end++;
+                batch.abort();
                 replay.replayAmbientMaterials(i, end);
-                batch.begin(camera);
+                if (lighting != null) {
+                    lighting.currentPublication();
+                }
                 i = end - 1;
             } else {
                 if (!ignoresAmbient(queue, i) && (queue.blend[i] == BlendMode.ADDITIVE.id
                         || queue.blend[i] == BlendMode.ADDITIVE_ALPHA.id)) continue;
-                batch.draw(queue, i, ignoresAmbient(queue, i), stats);
+                // Only contiguous standard draws may share a variant. Never move a mask across a replay.
+                int layer = LightingRenderer.colorLayer(colors, queue.textureHandle[i], allowStandalone);
+                batch.draw(queue, i, ignoresAmbient(queue, i), stats, camera, layer < 0 ? null : colors, layer);
             }
         }
         batch.flush(stats);
+        batch.abort();
         Gdx.gl.glActiveTexture(GL20.GL_TEXTURE0);
     }
 

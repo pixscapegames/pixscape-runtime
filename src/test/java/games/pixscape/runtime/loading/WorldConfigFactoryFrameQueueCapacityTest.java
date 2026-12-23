@@ -14,7 +14,7 @@ public class WorldConfigFactoryFrameQueueCapacityTest {
         VfxRenderState vfxState = new VfxRenderState();
         TiledRenderState tiledState = new TiledRenderState();
         int ecsCapacity = WorldConfigFactory.DEFAULT_DYNAMIC_ECS_RENDER_CAPACITY;
-        int domainCapacityTotal = ecsCapacity + WorldConfigFactory.DEFAULT_VFX_BUDGET
+        int domainCapacityTotal = ecsCapacity + 16384
                 + WorldConfigFactory.DEFAULT_TILED_VISIBLE_SLOTS_CAPACITY;
 
         WorldConfigFactory.configureRenderStorageCapacities(
@@ -29,7 +29,8 @@ public class WorldConfigFactoryFrameQueueCapacityTest {
         Assert.assertTrue(domainCapacityTotal > WorldConfigFactory.DEFAULT_FRAME_QUEUE_CAPACITY);
         Assert.assertEquals(ecsCapacity, dynamicEntityState.getRenderCapacity());
         Assert.assertEquals(ecsCapacity, drawList.data().length);
-        Assert.assertEquals(WorldConfigFactory.DEFAULT_VFX_BUDGET, vfxState.getCapacity());
+        Assert.assertTrue(WorldConfigFactory.DEFAULT_VFX_BUDGET > 16384);
+        Assert.assertEquals(16384, vfxState.getCapacity());
         Assert.assertEquals(WorldConfigFactory.DEFAULT_TILED_VISIBLE_SLOTS_CAPACITY, tiledState.getCapacity());
         Assert.assertEquals(WorldConfigFactory.DEFAULT_FRAME_QUEUE_CAPACITY, frameQueue.getCapacity());
         Assert.assertEquals(0, frameQueue.getGrowthCount());

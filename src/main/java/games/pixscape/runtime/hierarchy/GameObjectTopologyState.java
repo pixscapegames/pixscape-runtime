@@ -34,10 +34,17 @@ public final class GameObjectTopologyState {
         setEntityCapacity(Math.max(MIN_CAPACITY, initialEntityCapacity));
     }
 
+    // Called only on growth. A sparse index can jump past the next doubling.
+    static int grownCapacity(int current, int entityId) {
+        if (entityId == Integer.MAX_VALUE) {
+            throw new IllegalArgumentException("Unaddressable Artemis index " + entityId);
+        }
+        return (int) Math.min(Integer.MAX_VALUE, Math.max(2L * current, entityId + 1L));
+    }
+
     public void ensureEntityCapacity(int entityId) {
         if (entityId < entityCapacity) return;
-        int next = entityCapacity;
-        while (next <= entityId) next <<= 1;
+        int next = grownCapacity(entityCapacity, entityId);
         int old = entityCapacity;
         parentEntityId = Arrays.copyOf(parentEntityId, next);
         rootEntityId = Arrays.copyOf(rootEntityId, next);

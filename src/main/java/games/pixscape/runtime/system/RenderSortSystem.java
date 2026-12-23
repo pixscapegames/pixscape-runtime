@@ -11,7 +11,7 @@ import games.pixscape.runtime.profiling.SystemProfilers;
 import games.pixscape.runtime.render.*;
 
 /**
- * Trie drawList par sortKey de chaque source render.
+ * Stable LSD sort of 58-bit composition keys in six passes, followed by block expansion.
  * <p>
  * Important:
  * - drawList entries carry a source domain and a source slot/index.
@@ -30,7 +30,7 @@ public final class RenderSortSystem extends BaseSystem implements ProfiledSystem
     private byte[] tmpDomains = new byte[0];
     private long[] tmpKeys = new long[0];
     private int[] tmpTiledRefs = new int[0];
-    private final int[] count = new int[256]; // 8 bits
+    private final int[] count = new int[1024];
     private final IntArray hierarchyStack = new IntArray(false, 32);
     private final IntArray childScratch = new IntArray(false, 16);
     @SkipWire
@@ -79,6 +79,28 @@ public final class RenderSortSystem extends BaseSystem implements ProfiledSystem
         processSystemInternal();
     }
 
+    void prepareRuntimeAvailability() {
+        RenderTiledSyncSystem tiles = world.getSystem(RenderTiledSyncSystem.class);
+        int tileCount = tiles == null ? 0 : tiles.preparedTileCount;
+        int sprites = ecsState == null ? 0 : ecsState.activeCount;
+        // The existing draw reserve also covers transient entries. A flattened layer can
+        // exceed it even when the camera initially sees only a few of its cells.
+        int draws = Math.max(drawList.data().length, sprites + tileCount);
+        if (gameObjectComposition != null) {
+            int entities = world.getAspectSubscriptionManager().get(com.artemis.Aspect.all()).getEntities().size();
+            hierarchyStack.ensureCapacity(entities);
+            childScratch.ensureCapacity(entities);
+        }
+        drawList.ensureCapacity(draws);
+        drawList.composition().ensureCapacity(draws);
+        ensureTmpCapacity(draws);
+        if (tiles != null) ensureTiledTmpCapacity(tiles.largestLayer);
+        SpatialRenderOrderSystem spatial = world.getSystem(SpatialRenderOrderSystem.class);
+        if (spatial != null) {
+            spatial.prepareRuntimeAvailability(draws, tiles == null ? 0 : tiles.largestAnchorCount);
+        }
+    }
+
     private void processSystemInternal() {
         RenderCompositionList composition = drawList.composition();
         if (composition.size > 0) {
@@ -90,36 +112,45 @@ public final class RenderSortSystem extends BaseSystem implements ProfiledSystem
         sortFlatDrawList();
     }
 
-    private void sortComposition(RenderCompositionList composition) {
-        final int n = composition.size;
+    private void sortComposition(RenderCompositionList c) {
+        int n = c.size;
+        if (n < 2) {
+            return;
+        }
         ensureTmpCapacity(n);
-
-        for (int pass = 0; pass < 8; pass++) {
-            final int shift = pass * 8;
-            for (int i = 0; i < 256; i++) count[i] = 0;
-
+        int[] slots = c.sourceIndex, destSlots = tmpSlots;
+        byte[] domains = c.sourceDomain, destDomains = tmpDomains;
+        long[] keys = c.compositionKey, destKeys = tmpKeys;
+        for (int pass = 0; pass < 6; pass++) {
+            int shift = 10 * pass;
+            int bins = pass == 5 ? 256 : 1024;
+            int mask = bins - 1;
+            java.util.Arrays.fill(count, 0, bins, 0);
             for (int i = 0; i < n; i++) {
-                count[(int) ((composition.sortKey[i] >>> shift) & 0xFFL)]++;
+                count[(int) (keys[i] >>> shift) & mask]++;
             }
-
             int sum = 0;
-            for (int bucket = 0; bucket < 256; bucket++) {
-                int bucketCount = count[bucket];
-                count[bucket] = sum;
-                sum += bucketCount;
+            for (int b = 0; b < bins; b++) {
+                int length = count[b];
+                count[b] = sum;
+                sum += length;
             }
-
             for (int i = 0; i < n; i++) {
-                long key = composition.sortKey[i];
-                int target = count[(int) ((key >>> shift) & 0xFFL)]++;
-                tmpDomains[target] = composition.sourceDomain[i];
-                tmpSlots[target] = composition.sourceIndex[i];
-                tmpKeys[target] = key;
+                int b = (int) (keys[i] >>> shift) & mask;
+                int to = count[b]++;
+                destKeys[to] = keys[i];
+                destSlots[to] = slots[i];
+                destDomains[to] = domains[i];
             }
-
-            System.arraycopy(tmpDomains, 0, composition.sourceDomain, 0, n);
-            System.arraycopy(tmpSlots, 0, composition.sourceIndex, 0, n);
-            System.arraycopy(tmpKeys, 0, composition.sortKey, 0, n);
+            int[] si = slots;
+            slots = destSlots;
+            destSlots = si;
+            byte[] sd = domains;
+            domains = destDomains;
+            destDomains = sd;
+            long[] sk = keys;
+            keys = destKeys;
+            destKeys = sk;
         }
     }
 
@@ -146,7 +177,7 @@ public final class RenderSortSystem extends BaseSystem implements ProfiledSystem
         if (tiledState == null || source < 0 || source >= tiledState.getVisibleTileLayerCount()) {
             return;
         }
-        int[] visibleRefs = tiledState.getVisibleRefs();
+        int[] visibleRefs = tiledState.visibleTileLayerRefs(source);
         int start = tiledState.visibleTileLayerRefStart(source);
         int refCount = tiledState.visibleTileLayerRefCount(source);
         TiledRenderOrder prepared = tiledState.visibleTileLayerPreparedOrder(source);
@@ -185,7 +216,7 @@ public final class RenderSortSystem extends BaseSystem implements ProfiledSystem
             if (slot != DynamicEntityRenderState.NO_SLOT
                     && slot < ecsState.activeCount
                     && ecsState.enabled[slot]
-                    && ecsState.visible[slot]
+                    && ecsState.anchorVisible(slot)
                     && ecsState.kind[slot] == RenderKind.SPRITE) {
                 drawList.addEcsSlot(slot);
             }
@@ -212,51 +243,31 @@ public final class RenderSortSystem extends BaseSystem implements ProfiledSystem
     }
 
     private void sortFlatDrawList() {
-        final int n = drawList.size;
-        if (n <= 1) return;
-
-        final int[] slots = drawList.data();
-        final byte[] domains = drawList.domainData();
-        ensureTmpCapacity(n);
-
-        // LSD radix: 8 passes * 8 bits = 64 bits
-        // stable if using: prefix sums + write to tmp in order
-        for (int pass = 0; pass < 8; pass++) {
-            final int shift = pass * 8;
-
-            // reset count
-            for (int i = 0; i < 256; i++) count[i] = 0;
-
-            // histogram
-            for (int i = 0; i < n; i++) {
-                long key = sortKeyForEntry(domains[i], slots[i]);
-                int bucket = (int) ((key >>> shift) & 0xFFL);
-                count[bucket]++;
-            }
-
-            // prefix sums -> positions
-            int sum = 0;
-            for (int b = 0; b < 256; b++) {
-                int c = count[b];
-                count[b] = sum;
-                sum += c;
-            }
-
-            // stable scatter into tmp
-            for (int i = 0; i < n; i++) {
-                int slot = slots[i];
-                byte domain = domains[i];
-                long key = sortKeyForEntry(domain, slot);
-                int bucket = (int) ((key >>> shift) & 0xFFL);
-                int target = count[bucket]++;
-                tmpSlots[target] = slot;
-                tmpDomains[target] = domain;
-            }
-
-            // copy back
-            System.arraycopy(tmpSlots, 0, slots, 0, n);
-            System.arraycopy(tmpDomains, 0, domains, 0, n);
+        int n = drawList.size;
+        if (n <= 1) {
+            return;
         }
+        RenderCompositionList snapshot = drawList.composition();
+        for (int i = 0; i < n; i++) {
+            byte domain = drawList.getDomain(i);
+            int slot = drawList.get(i);
+            int layer = 0;
+            if (domain == RenderSourceDomain.SOURCE_ECS && ecsState != null && slot >= 0 && slot < ecsState.activeCount) {
+                layer = ecsState.layerIndex[slot];
+            } else if (domain == RenderSourceDomain.SOURCE_VFX && vfxState != null && slot >= 0 && slot < vfxState.activeCount) {
+                layer = vfxState.layerIndex[slot];
+            } else if (domain == RenderSourceDomain.SOURCE_TILED && tiledState != null && slot >= 0 && slot < tiledState.getRefCount()) {
+                layer = tiledState.layerIndex[slot];
+            }
+            if (domain == RenderSourceDomain.SOURCE_ECS && layer == DynamicEntityRenderState.NO_SLOT) {
+                layer = 0;
+            }
+            snapshot.captureLocal(domain, slot, layer, sortKeyForEntry(domain, slot));
+        }
+        sortComposition(snapshot);
+        System.arraycopy(snapshot.sourceDomain, 0, drawList.domainData(), 0, n);
+        System.arraycopy(snapshot.sourceIndex, 0, drawList.data(), 0, n);
+        snapshot.clear();
     }
 
     private long sortKeyForEntry(byte domain, int slot) {

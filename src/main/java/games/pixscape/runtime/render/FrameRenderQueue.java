@@ -1,5 +1,7 @@
 package games.pixscape.runtime.render;
 
+import java.util.Arrays;
+
 /**
  * {@code SUPPORTED_EXPERT} engine-owned frame-local queue containing draw-ready render data.
  * <p>
@@ -49,6 +51,7 @@ public final class FrameRenderQueue {
      * Derived light identity; independent of shader and blend selection.
      */
     public byte[] light;
+    public byte[] rotated;
     /**
      * Derived VFX instance participation; ordinary images always publish false.
      */
@@ -100,19 +103,66 @@ public final class FrameRenderQueue {
         }
     }
 
+    private final VfxColors vfxColors = new VfxColors();
+    private final VfxUvs vfxUvs = new VfxUvs();
+
+    // A re-preparation can happen while a previous frame is still borrowed.
+    void reserveVfxStorage(int capacity) {
+        if (vfxUvs.data == null || vfxUvs.data.length < capacity * VfxUvs.STRIDE) {
+            vfxUvs.resize(capacity, vfxUvs.count);
+        }
+        vfxColors.reserve(capacity, vfxUvs.count);
+    }
+
+    /** Snapshot by source slot. Ordinary images and split tile pieces need no VFX storage. */
+    public void snapshotVfxUvs(VfxRenderState source) {
+        vfxUvs.snapshot(source);
+        vfxColors.snapshot(source.colors, source.activeCount, source.getCapacity());
+    }
+
+    public boolean hasVfxUvs(int i) {
+        return sourceDomain[i] == SOURCE_VFX && sourceSlot[i] >= 0 && sourceSlot[i] < vfxUvs.count;
+    }
+
+    public boolean hasVertexColors(int i) {
+        return vfxColors.contains(sourceSlot[i]) && hasVfxUvs(i);
+    }
+
+    /** C1 follows the command. The remaining corners follow the immutable VFX source slot. */
+    public float drawColor(int i, int corner) {
+        if (corner < 0 || corner > 3) {
+            throw new IndexOutOfBoundsException();
+        }
+        return corner == 0 || !hasVertexColors(i) ? colorPacked[i] : vfxColors.get(sourceSlot[i], corner);
+    }
+
     public float drawU(int i, int corner) {
         if (corner < 0 || corner > 3) throw new IndexOutOfBoundsException();
+        if (hasVfxUvs(i)) {
+            return vfxUvs.data[sourceSlot[i] * VfxUvs.STRIDE + corner * 2];
+        }
+        if (rotated[i] != 0) {
+            return corner == 0 || corner == 3 ? u2[i] : u1[i];
+        }
         return corner < 2 ? u1[i] : u2[i];
     }
 
     public float drawV(int i, int corner) {
         if (corner < 0 || corner > 3) throw new IndexOutOfBoundsException();
-        if (tilePiece[i] != null) return tilePiece[i].v[corner];
+        if (hasVfxUvs(i)) {
+            return vfxUvs.data[sourceSlot[i] * VfxUvs.STRIDE + corner * 2 + 1];
+        }
+        if (tilePiece[i] != null) {
+            return tilePiece[i].v[corner];
+        }
+        if (rotated[i] != 0) {
+            return corner < 2 ? v2[i] : v1[i];
+        }
         return corner == 0 || corner == 3 ? v2[i] : v1[i];
     }
 
     /**
-     * Full source atlas bounds for material sampling and clamping. Use drawV for vertex UVs.
+     * Full source atlas bounds for material sampling and clamping. Use drawU and drawV for vertex UVs.
      */
     public float atlasTopV(int i) {
         return v1[i];
@@ -165,7 +215,20 @@ public final class FrameRenderQueue {
         setCapacity(initialCapacity);
     }
 
+    private Object publication;
+
+    /** A replay must use the exact publication of its first submission. */
+    public void requirePublication(Object token) {
+        if (publication != null && publication != token) {
+            throw new IllegalStateException("Frame queue belongs to a retired world atlas");
+        }
+        publication = token;
+    }
+
     public void clear() {
+        publication = null;
+        vfxUvs.count = 0;
+        vfxColors.clear();
         size = 0;
     }
 
@@ -185,6 +248,9 @@ public final class FrameRenderQueue {
     }
 
     public void setCapacity(int newCapacity) {
+        if (newCapacity <= 0 || newCapacity > (1 << 27)) {
+            throw new IllegalArgumentException("Invalid frame capacity " + newCapacity);
+        }
         if (lighting != null) {
             lighting.entities.clear();
             lighting.tiles.clear();
@@ -195,15 +261,15 @@ public final class FrameRenderQueue {
             lighting.timer = null;
             lighting.casterIndex.rebuild(lighting, 0);
         }
-        if (newCapacity <= 0) {
-            throw new IllegalArgumentException("FrameRenderQueue capacity must be > 0");
-        }
         allocate(newCapacity, false);
-        size = 0;
+        clear();
         growthCount = 0;
     }
 
     public void ensureCapacity(int required) {
+        if (required < 0 || required > (1 << 27)) {
+            throw new IllegalArgumentException("Unsafe column growth " + required);
+        }
         if (required <= capacity) {
             return;
         }
@@ -272,10 +338,70 @@ public final class FrameRenderQueue {
         this.sourceSlot[index] = sourceSlot;
         this.sourceEntity[index] = sourceEntity;
         this.light[index] = 0;
+        rotated[index] = 0;
         this.ignoreAmbientLighting[index] = false;
         this.ambientMaterial[index] = 0;
         this.shaderParameters[index] = null;
         tilePiece[index] = null;
+    }
+
+    /**
+     * Internal extraction of a validated run of consecutive VFX slots with one display offset.
+     * The frame owns its copies. UVs and vertex colors still use the frame's slot snapshots.
+     */
+    public void addVfxRange(VfxRenderState source, int first, int count, float dx, float dy) {
+        if (first < 0 || count < 0 || first > source.activeCount - count) {
+            throw new IndexOutOfBoundsException();
+        }
+        int base = size;
+        if (count > (1 << 27) - base) {
+            throw new IllegalArgumentException("Unsafe frame range " + count);
+        }
+        int end = base + count;
+        ensureCapacity(end);
+
+        // Stream one column at a time to avoid competing accesses to many aligned arrays.
+        System.arraycopy(source.textureHandle, first, textureHandle, base, count);
+        System.arraycopy(source.shader, first, shader, base, count);
+        System.arraycopy(source.blend, first, blend, base, count);
+        System.arraycopy(source.layerIndex, first, layerIndex, base, count);
+        System.arraycopy(source.paramsId, first, paramsId, base, count);
+        System.arraycopy(source.customParamsId, first, customParamsId, base, count);
+        System.arraycopy(source.sortKey, first, sortKey, base, count);
+        System.arraycopy(source.u1, first, u1, base, count);
+        System.arraycopy(source.v1, first, v1, base, count);
+        System.arraycopy(source.u2, first, u2, base, count);
+        System.arraycopy(source.v2, first, v2, base, count);
+        System.arraycopy(source.colorPacked, first, colorPacked, base, count);
+        System.arraycopy(source.ignoreAmbientLighting, first, ignoreAmbientLighting, base, count);
+
+        translate(source.x1, first, x1, base, count, dx);
+        translate(source.y1, first, y1, base, count, dy);
+        translate(source.x2, first, x2, base, count, dx);
+        translate(source.y2, first, y2, base, count, dy);
+        translate(source.x3, first, x3, base, count, dx);
+        translate(source.y3, first, y3, base, count, dy);
+        translate(source.x4, first, x4, base, count, dx);
+        translate(source.y4, first, y4, base, count, dy);
+
+        // A reused entry may previously have held ECS lighting or a split tile.
+        Arrays.fill(light, base, end, (byte) 0);
+        Arrays.fill(ambientMaterial, base, end, (byte) 0);
+        Arrays.fill(shaderParameters, base, end, null);
+        Arrays.fill(tilePiece, base, end, null);
+        Arrays.fill(sourceDomain, base, end, SOURCE_VFX);
+        Arrays.fill(sourceEntity, base, end, -1);
+        for (int i = 0; i < count; i++) {
+            sourceSlot[base + i] = first + i;
+            repeatFlags[base + i] = RenderRepeatFlags.sanitize(source.repeatFlags[first + i]);
+        }
+        size = end;
+    }
+
+    private static void translate(float[] source, int first, float[] target, int base, int count, float offset) {
+        for (int i = 0; i < count; i++) {
+            target[base + i] = source[first + i] + offset;
+        }
     }
 
     public void swap(int a, int b) {
@@ -315,6 +441,7 @@ public final class FrameRenderQueue {
         swap(colorPacked, a, b);
         swap(repeatFlags, a, b);
         swap(light, a, b);
+        swap(rotated, a, b);
         boolean ignore = ignoreAmbientLighting[a];
         ignoreAmbientLighting[a] = ignoreAmbientLighting[b];
         ignoreAmbientLighting[b] = ignore;
@@ -332,6 +459,9 @@ public final class FrameRenderQueue {
     }
 
     private void allocate(int newCapacity, boolean copyExisting) {
+        if (newCapacity < 0 || newCapacity > (1 << 27)) {
+            throw new IllegalArgumentException("Unsafe column size " + newCapacity);
+        }
         int[] oldTextureHandle = textureHandle;
         int[] oldShader = shader;
         int[] oldBlend = blend;
@@ -355,6 +485,7 @@ public final class FrameRenderQueue {
         float[] oldColorPacked = colorPacked;
         byte[] oldRepeatFlags = repeatFlags;
         byte[] oldLight = light;
+        byte[] oldRotated = rotated;
         boolean[] oldIgnoreAmbientLighting = ignoreAmbientLighting;
         byte[] oldAmbientMaterial = ambientMaterial;
         games.pixscape.runtime.component.ShaderParamsComponent[] oldShaderParameters = shaderParameters;
@@ -386,6 +517,7 @@ public final class FrameRenderQueue {
         colorPacked = new float[newCapacity];
         repeatFlags = new byte[newCapacity];
         light = new byte[newCapacity];
+        rotated = new byte[newCapacity];
         ignoreAmbientLighting = new boolean[newCapacity];
         ambientMaterial = new byte[newCapacity];
         shaderParameters = new games.pixscape.runtime.component.ShaderParamsComponent[newCapacity];
@@ -422,6 +554,7 @@ public final class FrameRenderQueue {
             copy(oldColorPacked, colorPacked, count);
             copy(oldRepeatFlags, repeatFlags, count);
             copy(oldLight, light, count);
+            copy(oldRotated, rotated, count);
             if (oldIgnoreAmbientLighting != null)
                 System.arraycopy(oldIgnoreAmbientLighting, 0, ignoreAmbientLighting, 0, count);
             if (oldAmbientMaterial != null) System.arraycopy(oldAmbientMaterial, 0, ambientMaterial, 0, count);

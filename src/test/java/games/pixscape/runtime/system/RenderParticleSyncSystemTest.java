@@ -5,6 +5,7 @@ import com.artemis.WorldConfigurationBuilder;
 import com.badlogic.gdx.Application;
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.files.FileHandle;
+import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.OrthographicCamera;
 import com.badlogic.gdx.graphics.g2d.Batch;
 import com.badlogic.gdx.graphics.g2d.Sprite;
@@ -12,7 +13,14 @@ import com.badlogic.gdx.graphics.g2d.TextureAtlas;
 import com.badlogic.gdx.utils.Array;
 import com.badlogic.gdx.utils.IntMap;
 import com.badlogic.gdx.utils.ObjectMap;
+import games.pixscape.runtime.AllocationCounter;
+import games.pixscape.runtime.loading.SceneLoadingInvocationStrategy;
+import games.pixscape.runtime.render.FrameRenderQueue;
+import games.pixscape.runtime.render.VfxAdmission;
 import games.pixscape.runtime.api.ParticleFacade;
+import games.pixscape.runtime.api.ParticleRef;
+import games.pixscape.runtime.api.ParticleSource.Parameter;
+import games.pixscape.runtime.api.EntityRef;
 import games.pixscape.runtime.component.*;
 import games.pixscape.runtime.engine.PixscapeEngine;
 import games.pixscape.runtime.particle.ParticleEffect;
@@ -61,9 +69,8 @@ public class RenderParticleSyncSystemTest {
         int[] visits = {0};
         particles.setLayerVisitObserver(() -> visits[0]++);
         World world = new World(new WorldConfigurationBuilder().with(particles).build());
-        ObjectMap<String, ParticleEffectPool> pools = field(particles.particleAvailability(), "pools");
         ParticleEffectPool pool = new ParticleEffectPool(new ParticleEffect(), 0, 4);
-        pools.put("main|empty.p", pool);
+        ParticlePoolFixture.put(particles, "main", "empty.p", pool);
         try {
             int layer = world.create();
             world.getMapper(LayerComponent.class).create(layer).layerIndex = 4;
@@ -180,8 +187,7 @@ public class RenderParticleSyncSystemTest {
                 new VfxRenderState(8), new OrthographicCamera(), 0, new AtlasRuntimeService(), null);
         World world = new World(new WorldConfigurationBuilder()
                 .with(new DirtyTrackerSystem(16), new Box2dSyncSystem(null), particles).build());
-        ObjectMap<String, ParticleEffectPool> pools = field(particles.particleAvailability(), "pools");
-        pools.put("main|empty.p", new ParticleEffectPool(new ParticleEffect(), 0, 4));
+        ParticlePoolFixture.put(particles, "main", "empty.p", new ParticleEffectPool(new ParticleEffect(), 0, 4));
         try {
             int entity = world.create(), other = world.create(), joint = world.create();
             world.getMapper(TransformComponent.class).create(entity);
@@ -211,8 +217,7 @@ public class RenderParticleSyncSystemTest {
         World world = new World(new WorldConfigurationBuilder()
                 .with(new DirtyTrackerSystem(16), hierarchy, particles).build());
         ParticleEffectPool pool = new ParticleEffectPool(new ParticleEffect(), 0, 4);
-        ObjectMap<String, ParticleEffectPool> pools = field(particles.particleAvailability(), "pools");
-        pools.put("main|empty.p", pool);
+        ParticlePoolFixture.put(particles, "main", "empty.p", pool);
         try {
             world.process();
             int rebuilds = hierarchy.rebuildCount();
@@ -283,6 +288,63 @@ public class RenderParticleSyncSystemTest {
     }
 
     @Test
+    public void particleControlsAreSampledPerEmitterAndPerPass() throws Exception {
+        VfxRenderState state = new VfxRenderState(4);
+        RenderParticleSyncSystem system = new RenderParticleSyncSystem(state, new OrthographicCamera(), 0, null, null);
+        ParticleOverridesComponent overrides = new ParticleOverridesComponent();
+        overrides.sizeMul = 2f;
+        overrides.alphaMul = .5f;
+        overrides.tintRgba = 0xff0000ff;
+        ParticleEffect template = new ParticleEffect();
+        for (int i = 0; i < 3; i++) {
+            template.getEmitters().add(new ParticleEmitter());
+        }
+        ParticleEffectPool pool = new ParticleEffectPool(template, 0, 1);
+        ParticleEffectPool.PooledEffect effect = pool.obtain();
+        for (int count = 0; count <= 2; count++) {
+            ParticleEmitter emitter = effect.getEmitters().get(count);
+            emitter.setMaxParticleCount(3);
+            for (int i = 0; i < count; i++) {
+                Sprite sprite = new Sprite();
+                sprite.setBounds(i * 10, 0, 4, 8);
+                emitter.getParticles()[i] = new ParticleEmitter.Particle(sprite);
+                emitter.getActiveArray()[i] = true;
+            }
+        }
+        effect.control(2, Parameter.SIZE, .5f, -1);
+        effect.control(2, Parameter.ALPHA, .5f, -1);
+        effect.control(2, null, 1, 0x00ff00ff);
+        Method collect = collectionMethod();
+        collect.invoke(system, effect, 0, 0, 17, overrides, false);
+        Assert.assertEquals(3, state.activeCount);
+        Assert.assertArrayEquals(new float[]{-2, 0, 10}, java.util.Arrays.copyOf(state.x1, 3), 0);
+        Assert.assertEquals(-4, state.y1[0], 0);
+        Assert.assertEquals(0, state.y1[2], 0);
+        Assert.assertEquals(Color.toFloatBits(1f, 0f, 0f, .5f), state.colorPacked[0], 0);
+        Assert.assertEquals(Color.toFloatBits(0f, 1f, 0f, .25f), state.colorPacked[1], 0);
+        Assert.assertEquals(state.colorPacked[1], state.colorPacked[2], 0);
+
+        state.clearFrame();
+        effect.control(2, null, 1, -1);
+        overrides.sizeMul = 1;
+        overrides.tintRgba = 0x0000ffff;
+        collect.invoke(system, effect, 0, 0, 17, overrides, false);
+        Assert.assertEquals(11, state.x1[2], 0);
+        Assert.assertEquals(Color.toFloatBits(0f, 0f, 1f, .25f), state.colorPacked[2], 0);
+
+        effect.control(2, null, 1, 0x00ff00ff);
+        effect.free();
+        ParticleEffectPool.PooledEffect reused = pool.obtain();
+        Assert.assertSame(effect, reused);
+        ParticleEmitter last = reused.getEmitters().peek();
+        Assert.assertEquals(-1, last.tint());
+        Assert.assertEquals(1, last.opacity(), 0);
+        Assert.assertEquals(1, last.sizeX(), 0);
+        Assert.assertEquals(1, last.sizeY(), 0);
+        reused.free();
+    }
+
+    @Test
     public void extractsEmitterBlendModesWithBatchEquivalentPrecedence() throws Exception {
         VfxRenderState vfxState = new VfxRenderState(4);
         RenderParticleSyncSystem system = new RenderParticleSyncSystem(
@@ -300,9 +362,7 @@ public class RenderParticleSyncSystemTest {
                 new VfxRenderState(8), new OrthographicCamera(), 0,
                 new AtlasRuntimeService(), null);
         World world = new World(new WorldConfigurationBuilder().with(system).build());
-        ObjectMap<String, ParticleEffectPool> pools =
-                field(system.particleAvailability(), "pools");
-        pools.put("main|fire.p", particlePool(true));
+        ParticlePoolFixture.put(system, "main", "fire.p", particlePool(true));
 
         int entity = world.create();
         world.getMapper(TransformComponent.class).create(entity);
@@ -333,10 +393,8 @@ public class RenderParticleSyncSystemTest {
                 new VfxRenderState(8), new OrthographicCamera(), 0,
                 new AtlasRuntimeService(), null);
         World world = new World(new WorldConfigurationBuilder().with(system).build());
-        ObjectMap<String, ParticleEffectPool> pools =
-                field(system.particleAvailability(), "pools");
-        pools.put("main|a.p", particlePool(true));
-        pools.put("main|b.p", particlePool(true));
+        ParticlePoolFixture.put(system, "main", "a.p", particlePool(true));
+        ParticlePoolFixture.put(system, "main", "b.p", particlePool(true));
 
         int entity = world.create();
         world.getMapper(TransformComponent.class).create(entity);
@@ -374,10 +432,8 @@ public class RenderParticleSyncSystemTest {
 
         ParticleEffectPool poolA = new ParticleEffectPool(new ParticleEffect(), 0, 4);
         ParticleEffectPool poolB = new ParticleEffectPool(new ParticleEffect(), 0, 4);
-        ObjectMap<String, ParticleEffectPool> pools =
-                field(system.particleAvailability(), "pools");
-        pools.put("atlas-a|a.p", poolA);
-        pools.put("atlas-b|b.p", poolB);
+        ParticlePoolFixture.put(system, "atlas-a", "a.p", poolA);
+        ParticlePoolFixture.put(system, "atlas-b", "b.p", poolB);
 
         int entity = world.create();
         world.getMapper(TransformComponent.class).create(entity);
@@ -419,9 +475,7 @@ public class RenderParticleSyncSystemTest {
 
         ParticleEffectPool poolA = new ParticleEffectPool(new ParticleEffect(), 0, 4);
         ParticleEffectPool poolB = new ParticleEffectPool(new ParticleEffect(), 0, 4);
-        ObjectMap<String, ParticleEffectPool> pools =
-                field(system.particleAvailability(), "pools");
-        pools.put("atlas-a|a.p", poolA);
+        ParticlePoolFixture.put(system, "atlas-a", "a.p", poolA);
 
         int entity = world.create();
         world.getMapper(TransformComponent.class).create(entity);
@@ -449,7 +503,7 @@ public class RenderParticleSyncSystemTest {
         Assert.assertEquals("a.p", effectPaths.get(entity));
         Assert.assertEquals("atlas-a", effectAtlasTags.get(entity));
 
-        pools.put("atlas-b|b.p", poolB);
+        ParticlePoolFixture.put(system, "atlas-b", "b.p", poolB);
         engine.api().entities().ofEntityId(entity).particles()
                 .setEffect("b.p", "atlas-b");
         world.process();
@@ -477,9 +531,7 @@ public class RenderParticleSyncSystemTest {
         setField(engine, "world", world);
 
         ParticleEffectPool poolA = new ParticleEffectPool(new ParticleEffect(), 0, 4);
-        ObjectMap<String, ParticleEffectPool> pools =
-                field(system.particleAvailability(), "pools");
-        pools.put("atlas-a|a.p", poolA);
+        ParticlePoolFixture.put(system, "atlas-a", "a.p", poolA);
 
         int entity = world.create();
         world.getMapper(TransformComponent.class).create(entity);
@@ -505,7 +557,7 @@ public class RenderParticleSyncSystemTest {
         Assert.assertEquals("atlas-a", emitter.atlasTag);
         Assert.assertEquals("a.p", effectPaths.get(entity));
         Assert.assertEquals("atlas-a", effectAtlasTags.get(entity));
-        Assert.assertNull(pools.get("missing-atlas|b.p"));
+        Assert.assertFalse(system.particleAvailability().isPrepared("missing-atlas", "b.p"));
     }
 
     @Test
@@ -685,6 +737,294 @@ public class RenderParticleSyncSystemTest {
         world.dispose();
     }
 
+    @Test
+    public void nativeAccessIsImmediateIndexedAndIndependentWithoutSteppingWorld() throws Exception {
+        RenderParticleSyncSystem system = new RenderParticleSyncSystem(
+                new VfxRenderState(8), new OrthographicCamera(), 0, new AtlasRuntimeService(), null);
+        int[] layerVisits = {0};
+        system.setLayerVisitObserver(() -> layerVisits[0]++);
+        World world = new World(new WorldConfigurationBuilder().with(system).build());
+        try {
+            ParticlePoolFixture.put(system, "main", "fire.p", particlePool(true));
+            PixscapeEngine engine = new PixscapeEngine();
+            setField(engine, "world", world);
+            ParticleRef first = engine.api().particles().oneshot("fire", 12, 34);
+            first.pause();
+            world.getMapper(VisibilityComponent.class).get(first.entityId()).visible = false;
+            ParticleEffect nativeFirst = first.particles().prepareEffect();
+            Assert.assertNotNull(nativeFirst);
+            Assert.assertEquals(1, nativeFirst.getEmitters().size);
+            Assert.assertEquals(12, nativeFirst.getEmitters().first().getX(), 0);
+            Assert.assertEquals(34, nativeFirst.getEmitters().first().getY(), 0);
+            Assert.assertFalse(nativeFirst.getEmitters().first().isContinuous());
+            nativeFirst.getEmitters().first().getAngle().setHigh(180);
+            for (int i = 0; i < 1000; i++) {
+                Assert.assertSame(nativeFirst, first.particles().prepareEffect());
+            }
+            Assert.assertEquals(0, layerVisits[0]);
+            Assert.assertEquals(1, (int) field(system.particleAvailability(), "obtainCount"));
+            Assert.assertEquals(0, (int) field(system.particleAvailability(), "fileParseCount"));
+            ParticleRef second = engine.api().particles().spawn("fire", 56, 78);
+            second.pause();
+            ParticleEffect nativeSecond = second.particles().prepareEffect();
+            Assert.assertNotSame(nativeFirst, nativeSecond);
+            Assert.assertEquals(0, nativeSecond.getEmitters().first().getAngle().getHighMin(), 0);
+            Assert.assertTrue(nativeSecond.getEmitters().first().isContinuous());
+            world.process();
+            Assert.assertSame(nativeFirst, first.particles().prepareEffect());
+            Assert.assertEquals(180, nativeFirst.getEmitters().first().getAngle().getHighMin(), 0);
+            World replacement = new World(new WorldConfigurationBuilder().build());
+            try {
+                setField(engine, "world", replacement);
+                Assert.assertNull(first.particles().prepareEffect());
+            } finally {
+                replacement.dispose();
+            }
+        } finally {
+            world.dispose();
+        }
+    }
+
+    @Test
+    public void nativeAccessCleansEarlyRemovalAndNeverRevivesRecycledHandles() throws Exception {
+        RenderParticleSyncSystem system = new RenderParticleSyncSystem(
+                new VfxRenderState(8), new OrthographicCamera(), 0, new AtlasRuntimeService(), null);
+        World world = new World(new WorldConfigurationBuilder().with(system).build());
+        try {
+            ParticleEffectPool pool = particlePool(true);
+            ParticlePoolFixture.put(system, "main", "fire.p", pool);
+            PixscapeEngine engine = new PixscapeEngine();
+            setField(engine, "world", world);
+            ParticleRef first = engine.api().particles().spawn("fire", 0, 0);
+            first.particles().prepareEffect();
+            int id = first.entityId();
+            first.remove();
+            world.process();
+            Assert.assertEquals(1, pool.getFree());
+            Assert.assertNull(first.particles().prepareEffect());
+            ParticleRef second = engine.api().particles().spawn("fire", 0, 0);
+            Assert.assertEquals(id, second.entityId());
+            second.particles().prepareEffect();
+            Assert.assertNull(first.particles().prepareEffect());
+            // Remove capability before this entity ever joins the particle subscription.
+            world.getMapper(ParticleEmitterComponent.class).remove(second.entityId());
+            world.process();
+            Assert.assertEquals(1, pool.getFree());
+            Assert.assertThrows(IllegalStateException.class, () -> second.particles().prepareEffect());
+            Assert.assertFalse(second.particles().exists());
+            second.particles().setEffect("fire.p", "main").pause();
+            Assert.assertNotNull(second.particles().prepareEffect());
+            world.process();
+            world.getMapper(TransformComponent.class).remove(second.entityId());
+            world.process();
+            Assert.assertEquals(1, pool.getFree());
+        } finally {
+            world.dispose();
+        }
+    }
+
+    @Test
+    public void nativeReplacementFailurePreservesLiveEffectAndInvalidationReacquires() throws Exception {
+        RenderParticleSyncSystem system = new RenderParticleSyncSystem(
+                new VfxRenderState(8), new OrthographicCamera(), 0, new AtlasRuntimeService(), null);
+        World world = new World(new WorldConfigurationBuilder().with(system).build());
+        try {
+            ParticleEffectPool poolA = particlePool(true), poolB = particlePool(false);
+            ParticlePoolFixture.put(system, "main", "a.p", poolA); ParticlePoolFixture.put(system, "main", "b.p", poolB);
+            PixscapeEngine engine = new PixscapeEngine();
+            setField(engine, "world", world);
+            EntityRef empty = engine.api().entities().ofEntityId(world.create());
+            for (int i = 0; i < 100; i++) {
+                Assert.assertThrows(IllegalStateException.class, () -> empty.particles().prepareEffect());
+            }
+            Assert.assertFalse(empty.particles().exists());
+            ParticleRef particle = engine.api().particles().spawn("a", 0, 0);
+            particle.pause();
+            ParticleEffect first = particle.particles().prepareEffect();
+            Assert.assertThrows(IllegalStateException.class, () -> particle.particles().setEffect("absent", "main"));
+            Assert.assertSame(first, particle.particles().prepareEffect());
+            ParticleEmitterComponent authored = world.getMapper(ParticleEmitterComponent.class).get(particle.entityId());
+            authored.effectPath = "absent.p";
+            Assert.assertThrows(IllegalStateException.class, () -> particle.particles().prepareEffect());
+            IntMap<ParticleEffectPool.PooledEffect> live = field(system, "effects");
+            Assert.assertSame(first, live.get(particle.entityId()));
+            Assert.assertEquals(0, poolA.getFree());
+            particle.particles().setEffect("b", "main");
+            Assert.assertNotSame(first, particle.particles().prepareEffect());
+            Assert.assertEquals(1, poolA.getFree());
+            system.invalidateAllEffects();
+            Assert.assertEquals(0, live.size);
+            Assert.assertThrows(IllegalStateException.class, () -> particle.particles().prepareEffect());
+            ParticlePoolFixture.put(system, "main", "b.p", particlePool(false));
+            Assert.assertNotNull(particle.particles().prepareEffect());
+        } finally {
+            world.dispose();
+        }
+    }
+
+    @Test
+    public void declaredEffectPreparesFirstUniformAndLateGradientWithoutEmitting() throws Exception {
+        checkVfxPreparation(false);
+    }
+
+    @Test
+    public void sceneEmitterPreparesFirstUniformAndLateGradientWithoutPlaying() throws Exception {
+        checkVfxPreparation(true);
+    }
+
+    private void checkVfxPreparation(boolean authored) throws Exception {
+        // Load JVM helpers on unrelated storage. No frame is processed on the new World.
+        AllocationCounter counter = new AllocationCounter();
+        VfxRenderState warm = new VfxRenderState(3);
+        FrameRenderQueue scratch = new FrameRenderQueue(3);
+        float[] vertices = new float[20];
+        for (int i = 0; i < 128; i++) {
+            warm.clearFrame();
+            scratch.clear();
+            writeVfx(warm, vertices, (i & 1) != 0);
+            extractVfx(warm, scratch);
+        }
+
+        FileHandle root = new FileHandle(temporaryFolder.newFolder("vfx-effects"));
+        writeEffect(root.child("sparks.p"));
+        AtlasRuntimeService atlas = new AtlasRuntimeService();
+        atlas.loadBorrowed("scene", new TextureAtlas());
+        VfxRenderState source = new VfxRenderState(13);
+        FrameRenderQueue queue = new FrameRenderQueue(2);
+        RenderParticleSyncSystem particles = new RenderParticleSyncSystem(source,
+                new OrthographicCamera(), 0, atlas, root);
+        Array<String> paths = authored ? null : declared("sparks.p");
+        World world = vfxWorld(particles, source, queue);
+        try {
+            if (authored) {
+                int id = world.create();
+                world.getMapper(TransformComponent.class).create(id);
+                ParticleEmitterComponent emitter = world.getMapper(ParticleEmitterComponent.class).create(id);
+                emitter.atlasTag = "scene";
+                emitter.effectPath = "sparks.p";
+                ((SceneLoadingInvocationStrategy) world.getInvocationStrategy()).synchronizeEntitySubscriptions();
+            }
+            float[] original = uvStorage(source, "uvs");
+            particles.prepareRuntimeAvailability("scene", paths);
+            Assert.assertEquals(0, source.activeCount);
+            Assert.assertEquals(0, queue.size);
+            Assert.assertTrue(field(particles, "effects", IntMap.class).isEmpty());
+            Assert.assertSame(original, uvStorage(source, "uvs"));
+            float[] uv = uvStorage(queue, "vfxUvs");
+            float[] colors = colorStorage(source, "colors");
+            float[] copy = colorStorage(queue, "vfxColors");
+            Assert.assertNotNull(uv);
+            Assert.assertNotNull(colors);
+            Assert.assertNotNull(copy);
+            Assert.assertEquals(8 * source.getCapacity(), uv.length);
+            Assert.assertEquals(3 * source.getCapacity(), colors.length);
+            Assert.assertEquals(colors.length, copy.length);
+            Assert.assertNotSame(original, uv);
+            Assert.assertNotSame(colors, copy);
+            games.pixscape.runtime.loading.VfxReservationTest.checkPreparedWorldDraws(source, queue);
+
+            for (int step = 0; step < 48; step++) {
+                source.clearFrame();
+                queue.clear();
+                boolean gradient = step == 32 || step == 47;
+                long start = counter.bytes();
+                writeVfx(source, vertices, gradient);
+                extractVfx(source, queue);
+                long allocated = counter.bytes() - start;
+                Assert.assertEquals(0L, allocated);
+                Assert.assertEquals(gradient, queue.hasVertexColors(0));
+                for (int corner = 0; corner < 4; corner++) {
+                    Assert.assertEquals(vertices[5 * corner + 2], queue.drawColor(0, corner), 0f);
+                    Assert.assertEquals(vertices[5 * corner + 3], queue.drawU(0, corner), 0f);
+                    Assert.assertEquals(vertices[5 * corner + 4], queue.drawV(0, corner), 0f);
+                }
+            }
+            particles.prepareRuntimeAvailability("scene", paths);
+            Assert.assertEquals(1, source.activeCount);
+            Assert.assertEquals(1, queue.size);
+            Assert.assertEquals(0, source.getGrowthCount());
+            Assert.assertEquals(0, queue.getGrowthCount());
+            Assert.assertSame(uv, uvStorage(queue, "vfxUvs"));
+            Assert.assertSame(colors, colorStorage(source, "colors"));
+            Assert.assertSame(copy, colorStorage(queue, "vfxColors"));
+            Assert.assertEquals(.75f, queue.drawColor(0, 3), 0f);
+
+            // Force a real overflow, then reserve again while the old frame is still published.
+            int capacity = source.getCapacity();
+            for (int i = 0; i < capacity; i++) {
+                writeVfx(source, vertices, false);
+            }
+            Assert.assertEquals(1, source.getGrowthCount());
+            Assert.assertEquals(.75f, colorStorage(source, "colors")[2], 0f);
+            uvStorage(source, "uvs")[0] = .9f;
+            colorStorage(source, "colors")[2] = .8f;
+            particles.prepareRuntimeAvailability("scene", paths);
+            Assert.assertEquals(capacity + 1, source.activeCount);
+            Assert.assertEquals(1, source.getGrowthCount());
+            Assert.assertEquals(1, queue.size);
+            Assert.assertEquals(.125f, queue.drawU(0, 0), 0f);
+            Assert.assertEquals(.75f, queue.drawColor(0, 3), 0f);
+            Assert.assertEquals(8 * source.getCapacity(), uvStorage(queue, "vfxUvs").length);
+            Assert.assertEquals(3 * source.getCapacity(), colorStorage(queue, "vfxColors").length);
+            queue.clear();
+            extractVfx(source, queue);
+            Assert.assertEquals(.9f, queue.drawU(0, 0), 0f);
+            Assert.assertEquals(.8f, queue.drawColor(0, 3), 0f);
+            Assert.assertEquals(.25f, queue.drawColor(capacity, 3), 0f);
+        } finally {
+            world.dispose();
+        }
+
+        VfxRenderState empty = new VfxRenderState(11);
+        FrameRenderQueue replacement = new FrameRenderQueue(1);
+        RenderParticleSyncSystem next = new RenderParticleSyncSystem(empty,
+                new OrthographicCamera(), 0, atlas, root);
+        world = vfxWorld(next, empty, replacement);
+        try {
+            next.prepareRuntimeAvailability("scene", new Array<String>());
+            replacement.snapshotVfxUvs(empty);
+            Assert.assertNull(uvStorage(replacement, "vfxUvs"));
+            Assert.assertNull(colorStorage(empty, "colors"));
+            Assert.assertNull(colorStorage(replacement, "vfxColors"));
+            writeVfx(empty, vertices, true);
+            extractVfx(empty, replacement);
+            Assert.assertEquals(.75f, replacement.drawColor(0, 3), 0f);
+        } finally {
+            world.dispose();
+        }
+    }
+
+    private static World vfxWorld(RenderParticleSyncSystem particles, VfxRenderState source,
+                                  FrameRenderQueue queue) {
+        return new World(new WorldConfigurationBuilder().register(new SceneLoadingInvocationStrategy())
+                .with(particles, new RenderExtractFrameQueueSystem(null, null, source,
+                        null, queue, null, 0, 0, 0)).build());
+    }
+
+    private static float[] uvStorage(Object owner, String name) throws Exception {
+        return field(field(owner, name), "data");
+    }
+
+    private static float[] colorStorage(Object owner, String name) throws Exception {
+        return field(field(owner, name), "extra");
+    }
+
+    private static void writeVfx(VfxRenderState source, float[] vertices, boolean gradient) {
+        for (int i = 0; i < 4; i++) {
+            vertices[5 * i + 2] = gradient && i == 3 ? .75f : .25f;
+            vertices[5 * i + 3] = .125f * (i + 1);
+            vertices[5 * i + 4] = .125f * (4 - i);
+        }
+        source.addParticleQuad(7, 0, 1, 0, 0, 0, 0, 0,
+                0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 1, 1, 0, (byte) 0, 5,
+                vertices, null, -1, 1f, VfxAdmission.Priority.EXPLICIT);
+    }
+
+    private static void extractVfx(VfxRenderState source, FrameRenderQueue queue) {
+        queue.snapshotVfxUvs(source);
+        queue.addVfxRange(source, 0, source.activeCount, 0, 0);
+    }
+
     private static void writeEffect(FileHandle file) throws Exception {
         ParticleEffect source = new ParticleEffect();
         source.getEmitters().add(new ParticleEmitter());
@@ -724,6 +1064,19 @@ public class RenderParticleSyncSystemTest {
         field.set(target, value);
     }
 
+    private static Method collectionMethod() throws NoSuchMethodException {
+        Method collectEffect = RenderParticleSyncSystem.class.getDeclaredMethod(
+                "collectEffect",
+                ParticleEffect.class,
+                int.class,
+                int.class,
+                int.class,
+                games.pixscape.runtime.component.ParticleOverridesComponent.class,
+                boolean.class);
+        collectEffect.setAccessible(true);
+        return collectEffect;
+    }
+
     private static void assertExtractedBlend(RenderParticleSyncSystem system,
                                              VfxRenderState vfxState,
                                              boolean additive,
@@ -755,16 +1108,7 @@ public class RenderParticleSyncSystemTest {
         ParticleEffect effect = new ParticleEffect();
         effect.getEmitters().add(emitter);
 
-        Method collectEffect = RenderParticleSyncSystem.class.getDeclaredMethod(
-                "collectEffect",
-                ParticleEffect.class,
-                int.class,
-                int.class,
-                int.class,
-                games.pixscape.runtime.component.ParticleOverridesComponent.class,
-                boolean.class);
-        collectEffect.setAccessible(true);
-
+        Method collectEffect = collectionMethod();
         vfxState.clearFrame();
         collectEffect.invoke(system, effect, 0, 0, 17, null, true);
 

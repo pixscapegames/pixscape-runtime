@@ -3,20 +3,51 @@ package games.pixscape.runtime.service;
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.graphics.*;
+import games.pixscape.runtime.configuration.AtlasFilter;
+import games.pixscape.runtime.engine.GpuAtlasFilters;
 import org.junit.Assert;
 
 /**
  * Resource ownership and actual GL upload checks inside the isolated Forward fixture context.
  */
 public final class NormalMapResourcesGlCheck {
+    private static void assertMatchingEdges(Texture color, Texture normal) {
+        var viewport = com.badlogic.gdx.utils.BufferUtils.newIntBuffer(4);
+        Gdx.gl.glGetIntegerv(GL20.GL_VIEWPORT, viewport);
+        var target = new com.badlogic.gdx.graphics.glutils.FrameBuffer(Pixmap.Format.RGBA8888, 16, 8, false);
+        var batch = new com.badlogic.gdx.graphics.g2d.SpriteBatch();
+        target.begin();
+        try {
+            batch.getProjectionMatrix().setToOrtho2D(0, 0, 16, 8);
+            batch.begin();
+            batch.draw(color, 0, 0, 8, 8);
+            batch.draw(normal, 8, 0, 8, 8);
+            batch.end();
+            Pixmap result = Pixmap.createFromFrameBuffer(0, 0, 16, 8);
+            try {
+                for (int x = 0; x < 8; x++) {
+                    Assert.assertEquals(result.getPixel(x, 4), result.getPixel(x + 8, 4));
+                    Assert.assertEquals(x < 4 ? 127 : 255, result.getPixel(x + 8, 4) >>> 24, 1);
+                }
+            } finally {
+                result.dispose();
+            }
+        } finally {
+            target.end(viewport.get(0), viewport.get(1), viewport.get(2), viewport.get(3));
+            batch.dispose();
+            target.dispose();
+        }
+    }
+
     public static void verify() throws Exception {
         FileHandle root = new FileHandle(java.nio.file.Files.createTempDirectory("normal-map-session").toFile());
         Pixmap pixels = new Pixmap(2, 2, Pixmap.Format.RGBA8888);
-        pixels.setColor(1, 1, 1, 1);
-        pixels.fill();
-        PixmapIO.writePNG(root.child("color.png"), pixels);
+        // The color page is a reference copy of the same two-column normal pattern.
         pixels.setColor(.5f, .5f, 1, 1);
         pixels.fill();
+        pixels.setColor(1, .5f, .5f, 1);
+        pixels.fillRectangle(1, 0, 1, 2);
+        PixmapIO.writePNG(root.child("color.png"), pixels);
         PixmapIO.writePNG(root.child("normal.png"), pixels);
         pixels.dispose();
         String metadata = "\nsize:2,2\nformat:RGBA8888\nfilter:Linear,Linear\nrepeat:none\n";
@@ -35,7 +66,12 @@ public final class NormalMapResourcesGlCheck {
                 throw e.getCause();
             }
         });
-        AtlasRuntimeService service = new AtlasRuntimeService();
+        AtlasRuntimeService service = new AtlasRuntimeService() {
+            @Override
+            protected boolean allowsNormalPreview() {
+                return true;
+            }
+        };
         try {
             Gdx.gl = Gdx.gl20 = Gdx.gl30 = counted;
             service.load("A", root.child("A.atlas"), false);
@@ -48,6 +84,7 @@ public final class NormalMapResourcesGlCheck {
             Assert.assertEquals("The enabled independent scene uploads both pages", 3, uploads[0]);
             NormalMapBinding b = service.resolveNormal(7, "B");
             Assert.assertNotNull(b);
+            service.setSceneFilters(AtlasFilter.Pair.LINEAR_NEAREST);
             service.replaceNormalMaps("A", root.child("A.normals.atlas"));
             Assert.assertEquals("Re-enable uploads only the normal page", 4, uploads[0]);
             Assert.assertSame(colors, service.getAtlas("A"));
@@ -55,6 +92,8 @@ public final class NormalMapResourcesGlCheck {
             NormalMapBinding a = service.resolveNormal(7, "A");
             Assert.assertNotNull(a);
             Texture aPage = TextureRegistry.getByHandle(a.textureHandle), bPage = TextureRegistry.getByHandle(b.textureHandle);
+            GpuAtlasFilters.check(aPage, GL20.GL_LINEAR, GL20.GL_NEAREST);
+            GpuAtlasFilters.check(bPage, GL20.GL_LINEAR, GL20.GL_NEAREST);
             service.replaceNormalMaps("A", null);
             Assert.assertEquals(4, uploads[0]);
             Assert.assertNull(service.resolveNormal(7, "A"));
@@ -63,6 +102,7 @@ public final class NormalMapResourcesGlCheck {
             Assert.assertSame(b, service.resolveNormal(7, "B"));
             Assert.assertSame(colors, service.getAtlas("A"));
             Assert.assertEquals(16, service.normalTextureBytes());
+            assertMatchingEdges(service.getAtlas("B").getTextures().first(), bPage);
             // Releasing a borrowed wrapper must not dispose AssetManager-owned pages.
             var borrowedColors = service.getAtlas("B");
             var borrowedAtlas = new com.badlogic.gdx.graphics.g2d.TextureAtlas();

@@ -1,44 +1,68 @@
 package games.pixscape.runtime.service;
 
 import com.badlogic.gdx.graphics.Texture;
-import com.badlogic.gdx.utils.Array;
-import games.pixscape.runtime.render.SortKey64;
+import com.badlogic.gdx.utils.IntMap;
 
 import java.util.IdentityHashMap;
 
+/** GL-thread identities. Release a classic texture at its final owner boundary. */
 public final class TextureRegistry {
 
     private TextureRegistry() {
+    }
+
+    public static final int MAX_TEXTURE_HANDLE = Integer.MAX_VALUE;
+
+    /** Zero marks an absent resource. Producers must reject it before drawing. */
+    public static void checkHandleRange(int handle) {
+        if (handle < 0) {
+            throw new IllegalArgumentException("Invalid texture handle " + handle);
+        }
     }
 
     public static final int INVALID_HANDLE = 0;
     public static final int WHITE_HANDLE = 1; // reserved for InternalTextures
 
     private static final IdentityHashMap<Texture, Integer> tex2id = new IdentityHashMap<>();
-    private static final Array<Texture> id2tex = new Array<>();
+    private static final IntMap<Texture> id2tex = new IntMap<>();
+    private static long nextId = 2L;
+    private static int logicalCount;
 
-    // 0 invalid, 1 WHITE => start at 2
-    private static int nextId = 2;
+    /** Cold preflight for a complete scene upload. Does not reserve or recycle handles. */
+    public static void requireCapacity(String tag, int count) {
+        if (count < 0) throw new IllegalArgumentException("Invalid handle count");
+        long remaining = (long) MAX_TEXTURE_HANDLE + 1L - nextId;
+        if (count > remaining) {
+            throw new IllegalStateException("TextureRegistry exhausted for '" + tag
+                    + "', requested " + count + ", available " + remaining
+                    + ", maximum handle " + MAX_TEXTURE_HANDLE);
+        }
+    }
 
-    private static void ensureCapacityForHandle(int handle) {
-        int idx = handle - 1;
-        while (id2tex.size <= idx) id2tex.add(null);
+    private static int allocate(boolean logical) {
+        requireCapacity(logical ? "logical page" : "classic texture", 1);
+        return (int) nextId++;
+    }
+
+    static int acquirePage() {
+        int handle = allocate(true);
+        logicalCount++;
+        return handle;
+    }
+
+    static void retirePage(int handle) {
+        logicalCount--;
     }
 
     /**
      * Assigns (or reassigns) a reserved handle to a given texture.
      */
     public static void reserveHandle(int handle, Texture t) {
-        if (handle <= 0) throw new IllegalArgumentException("handle must be > 0");
-        if (handle > SortKey64.MAX_TEXTURE_HANDLE) {
-            throw new IllegalArgumentException("handle=" + handle + " exceeds MAX_TEXTURE_HANDLE=" + SortKey64.MAX_TEXTURE_HANDLE);
+        if (handle != WHITE_HANDLE) {
+            throw new IllegalArgumentException("Only the internal white handle is reserved, got " + handle);
         }
-        if (t == null) throw new IllegalArgumentException("texture is null");
-
-        // If this handle was already associated with another texture, remove old entry.
-        Texture oldAtHandle = getByHandle(handle);
-        if (oldAtHandle != null && oldAtHandle != t) {
-            tex2id.remove(oldAtHandle);
+        if (t == null) {
+            throw new IllegalArgumentException("texture is null");
         }
 
         // If this texture already had another handle, this is a caller inconsistency.
@@ -47,14 +71,13 @@ public final class TextureRegistry {
             throw new IllegalStateException("Texture already registered with handle=" + prev + ", cannot reserve " + handle);
         }
 
+        Texture oldAtHandle = getByHandle(handle);
+        if (oldAtHandle != null && oldAtHandle != t) {
+            tex2id.remove(oldAtHandle);
+        }
         tex2id.put(t, handle);
 
-        ensureCapacityForHandle(handle);
-        id2tex.set(handle - 1, t);
-
-        // nextId must remain strictly above already used handles
-        if (nextId <= handle) nextId = handle + 1;
-        if (nextId <= WHITE_HANDLE) nextId = WHITE_HANDLE + 1;
+        id2tex.put(handle, t);
     }
 
     public static int handleOf(Texture t) {
@@ -63,23 +86,9 @@ public final class TextureRegistry {
         Integer id = tex2id.get(t);
         if (id != null) return id;
 
-        // Allocate a new handle (only here we check overflow)
-        int idNew = nextId;
-
-        if (idNew == WHITE_HANDLE) idNew++; // safety
-        if (idNew > SortKey64.MAX_TEXTURE_HANDLE) {
-            throw new IllegalStateException(
-                    "TextureRegistry overflow: nextId=" + idNew +
-                            " > MAX_TEXTURE_HANDLE=" + SortKey64.MAX_TEXTURE_HANDLE +
-                            " (use atlases/TextureArray, or increase TEX_BITS)"
-            );
-        }
-
-        nextId = idNew + 1;
-
+        int idNew = allocate(false);
         tex2id.put(t, idNew);
-        ensureCapacityForHandle(idNew);
-        id2tex.set(idNew - 1, t);
+        id2tex.put(idNew, t);
 
         return idNew;
     }
@@ -97,15 +106,15 @@ public final class TextureRegistry {
     }
 
     public static Texture getByHandle(int handle) {
-        int idx = handle - 1;
-        if (idx < 0 || idx >= id2tex.size) return null;
-        return id2tex.get(idx);
+        return handle <= 0 ? null : id2tex.get(handle);
     }
 
     public static void clear() {
+        if (logicalCount != 0) {
+            throw new IllegalStateException("Cannot clear registry with active logical pages: " + logicalCount);
+        }
         tex2id.clear();
         id2tex.clear();
-        nextId = 2;
     }
 
     /**
@@ -114,6 +123,8 @@ public final class TextureRegistry {
     public static void release(Texture texture) {
         if (findHandle(texture) == WHITE_HANDLE) return;
         Integer handle = tex2id.remove(texture);
-        if (handle != null && handle != WHITE_HANDLE && handle - 1 < id2tex.size) id2tex.set(handle - 1, null);
+        if (handle != null) {
+            id2tex.remove(handle);
+        }
     }
 }

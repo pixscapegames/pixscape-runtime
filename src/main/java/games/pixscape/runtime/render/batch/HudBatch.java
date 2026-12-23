@@ -84,7 +84,7 @@ public final class HudBatch implements Batch {
         cacheUniformLocations(defaultShader);
 
         mesh = new Mesh(
-                Mesh.VertexDataType.VertexBufferObjectWithVAO,
+                BatchFactory.vertexDataType(),
                 false,
                 capacity * VERTICES_PER_QUAD,
                 capacity * INDICES_PER_QUAD,

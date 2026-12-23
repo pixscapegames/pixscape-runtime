@@ -10,6 +10,34 @@ public final class ActorSpatialRectangles {
     public ActorSpatialRectangleData staticRectangle;
     public IntMap<ObjectMap<String, ActorSpatialRectangleData>> clips = new IntMap<>();
 
+    /** Zero identifies legacy data. A removed or unidentified reference stays disabled (-1). */
+    public int referenceAssetId;
+    public String referenceClip;
+
+    /** Bind only at creation or load, before any playback changes. Never infer from table order. */
+    public boolean bindInitial(int asset, String clip) {
+        if (clip == null || referenceAssetId != 0 || referenceClip != null) {
+            return false;
+        }
+        if (get(asset, clip) != null) {
+            referenceAssetId = asset;
+            referenceClip = clip;
+        } else {
+            referenceAssetId = -1;
+        }
+        return true;
+    }
+
+    /** Borrowed effective data, at most two indexed lookups. Static images never use a clip. */
+    public ActorSpatialRectangleData resolve(int asset, String clip) {
+        ActorSpatialRectangleData exact = get(asset, clip);
+        if (exact != null || clip == null || referenceAssetId <= 0) {
+            return exact;
+        }
+        return get(referenceAssetId, referenceClip);
+    }
+
+    /** Exact authored data only, for inspection and editing. */
     public ActorSpatialRectangleData get(int asset, String clip) {
         if (clip == null) return staticRectangle;
         ObjectMap<String, ActorSpatialRectangleData> map = clips.get(asset);
@@ -18,9 +46,9 @@ public final class ActorSpatialRectangles {
 
     /** Same current-visual requirement for ECS validation and asset admission. */
     public static void requireCurrent(ActorSpatialRectangles rectangles, int asset, String clip) {
-        ActorSpatialRectangleData rectangle = rectangles == null ? null : rectangles.get(asset, clip);
+        ActorSpatialRectangleData rectangle = rectangles == null ? null : rectangles.resolve(asset, clip);
         if (rectangle == null) {
-            throw new IllegalArgumentException("Spatial visual requires its own authored representation (occlusion rectangle and shadow pivot)");
+            throw new IllegalArgumentException("Spatial visual requires its own authored representation (occlusion rectangle and shadow pivot) for asset " + asset + ", clip " + clip);
         }
         rectangle.validate();
     }
@@ -42,7 +70,14 @@ public final class ActorSpatialRectangles {
     }
 
     public void validate() {
-        if (staticRectangle != null) staticRectangle.validate();
+        if (referenceAssetId < -1 || (referenceAssetId > 0) != (referenceClip != null)
+                || (referenceAssetId > 0 && get(referenceAssetId, referenceClip) == null)) {
+            throw new IllegalArgumentException("Invalid Spatial reference for asset " + referenceAssetId
+                    + ", clip " + referenceClip);
+        }
+        if (staticRectangle != null) {
+            staticRectangle.validate();
+        }
         for (IntMap.Entry<ObjectMap<String, ActorSpatialRectangleData>> asset : clips) {
             if (asset.key <= 0 || asset.value == null || asset.value.size == 0)
                 throw new IllegalArgumentException("Invalid actor spatial rectangle asset");
@@ -56,6 +91,8 @@ public final class ActorSpatialRectangles {
 
     public ActorSpatialRectangles copy() {
         ActorSpatialRectangles result = new ActorSpatialRectangles();
+        result.referenceAssetId = referenceAssetId;
+        result.referenceClip = referenceClip;
         result.staticRectangle = staticRectangle == null ? null : staticRectangle.copy();
         for (IntMap.Entry<ObjectMap<String, ActorSpatialRectangleData>> asset : clips)
             for (ObjectMap.Entry<String, ActorSpatialRectangleData> clip : asset.value)

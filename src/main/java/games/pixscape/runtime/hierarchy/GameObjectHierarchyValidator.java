@@ -6,14 +6,15 @@ import com.artemis.ComponentMapper;
 import com.artemis.World;
 import com.artemis.utils.IntBag;
 import com.badlogic.gdx.utils.IntArray;
+import com.badlogic.gdx.utils.IntIntMap;
 import com.badlogic.gdx.utils.IntSet;
 import games.pixscape.runtime.component.*;
 import games.pixscape.runtime.component.physics.PhysicsBodyComponent;
 import games.pixscape.runtime.component.spatial.SpatialBlocksComponent;
+import games.pixscape.runtime.component.spatial.SpatialFootprintComponent;
 import games.pixscape.runtime.component.spatial.SpatialShapesComponent;
 import games.pixscape.runtime.render.SortKey64;
 import games.pixscape.runtime.service.IdentityRegistry;
-import games.pixscape.runtime.component.spatial.SpatialFootprintComponent;
 import games.pixscape.runtime.spatial.ActorSpatialRectangles;
 
 /**
@@ -32,11 +33,13 @@ public final class GameObjectHierarchyValidator {
     private final ComponentMapper<SpatialBlocksComponent> spatialBlocks;
     private final ComponentMapper<SpatialShapesComponent> spatialShapes;
     private final ComponentMapper<EntityIndexComponent> entityIndices;
-    private final IntSet chainStableIds = new IntSet();
+    private final ComponentMapper<SpatialFootprintComponent> footprints;
+    private final ComponentMapper<SurfaceLightingComponent> surfaces;
     private final IntArray path = new IntArray(false, 16);
     private final IntArray touchedStates = new IntArray(false, 16);
     private byte[] visitState = new byte[16];
-    private final IntSet spatialEntities = new IntSet();
+    private final IntIntMap owners = new IntIntMap();
+    private final IntSet scaledChains = new IntSet();
 
     public GameObjectHierarchyValidator(World world, IdentityRegistry identities) {
         if (world == null || identities == null) {
@@ -45,6 +48,8 @@ public final class GameObjectHierarchyValidator {
         this.world = world;
         this.identities = identities;
         this.gameObjects = world.getMapper(GameObjectComponent.class);
+        footprints = world.getMapper(SpatialFootprintComponent.class);
+        surfaces = world.getMapper(SurfaceLightingComponent.class);
         this.members = world.getMapper(GameObjectMemberComponent.class);
         this.entityIdentities = world.getMapper(PixscapeIdentityComponent.class);
         this.transforms = world.getMapper(TransformComponent.class);
@@ -61,17 +66,8 @@ public final class GameObjectHierarchyValidator {
      */
     public void validateMember(int memberEntityId) {
         requireActive(memberEntityId, "member");
-        chainStableIds.clear();
-        int current = memberEntityId;
-        while (members.has(current)) {
-            PixscapeIdentityComponent identity = requireStableIdentity(current);
-            if (!chainStableIds.add(identity.stableId)) {
-                throw failure(memberEntityId, "hierarchy contains a cycle at stableId "
-                        + identity.stableId);
-            }
-            current = requireDirectParent(current);
-        }
-        if (physicsBodies.has(memberEntityId)) validatePhysicsAncestry(memberEntityId);
+        clearVisitState();
+        validateChainLinear(memberEntityId);
     }
 
     /**
@@ -83,7 +79,6 @@ public final class GameObjectHierarchyValidator {
             throw new IllegalArgumentException("Hierarchy validation entity list is required.");
         }
         clearVisitState();
-        spatialEntities.clear();
         int[] data = entities.getData();
         for (int i = 0, n = entities.size(); i < n; i++) {
             int entityId = data[i];
@@ -98,7 +93,7 @@ public final class GameObjectHierarchyValidator {
                         throw failure(entityId, ex.getMessage());
                     }
                 }
-                if (world.getMapper(SpatialFootprintComponent.class).has(entityId)) {
+                if (footprints.has(entityId)) {
                     throw failure(entityId, "Tiled maps and layers cannot own actor footprints");
                 }
                 if (physicsBodies.has(entityId) && role != TiledEntityRole.TILE_LAYER) {
@@ -186,13 +181,6 @@ public final class GameObjectHierarchyValidator {
             }
             validateChainLinear(entityId);
         }
-
-        for (int i = 0, n = entities.size(); i < n; i++) {
-            int entityId = data[i];
-            if (world.getEntityManager().isActive(entityId) && physicsBodies.has(entityId)) {
-                validatePhysicsAncestry(entityId);
-            }
-        }
     }
 
     private EntityIndexComponent requireEntityIndex(int entityId, String role) {
@@ -224,23 +212,40 @@ public final class GameObjectHierarchyValidator {
             current = requireDirectParent(current);
         }
         if (state(current) != 2) {
-            validateSpatialRepresentation(current, false);
-            setState(current, (byte) 2);
+            validateNode(current, -1);
         }
-        boolean inherited = spatialEntities.contains(current);
         for (int i = path.size - 1; i >= 0; i--) {
+            int parent = current;
             current = path.get(i);
-            validateSpatialRepresentation(current, inherited);
-            inherited = spatialEntities.contains(current);
-            setState(current, (byte) 2);
+            validateNode(current, parent);
         }
     }
 
-    private void validateSpatialRepresentation(int entity, boolean inherited) {
-        if (!inherited && !world.getMapper(SpatialFootprintComponent.class).has(entity)) {
-            return;
+    private void validateNode(int entity, int parent) {
+        int owner = GameObjectCompositionState.resolveSpatialOwner(
+                entity, footprints.has(entity), owners.get(parent, -1));
+        SurfaceLightingComponent surface = surfaces.getSafe(entity, null);
+        String error = surface == null ? null : surface.incompatibility(owner);
+        if (error != null) {
+            throw failure(entity, lightingDetail(world, entity, owner, error));
         }
-        spatialEntities.add(entity);
+        if (owner >= 0) {
+            owners.put(entity, owner);
+            validateSpatialRepresentation(entity);
+        }
+        // Propagate the existing Physics restriction once per edge, even for many nested Bodies.
+        boolean scaledParent = scaledChains.contains(parent);
+        if (scaledParent && physicsBodies.has(entity)) {
+            throw failure(entity, "Physics Game Object hierarchy requires parent scale (1, 1)");
+        }
+        if (scaledParent || (gameObjects.has(entity)
+                && !GameObjectTransformMath.isUnitParentScale(transforms.getSafe(entity, null)))) {
+            scaledChains.add(entity);
+        }
+        setState(entity, (byte) 2);
+    }
+
+    private void validateSpatialRepresentation(int entity) {
         if (!world.getMapper(TextureRegionComponent.class).has(entity)) {
             return;
         }
@@ -258,20 +263,69 @@ public final class GameObjectHierarchyValidator {
     }
 
     /**
-     * Physics fixtures are Body-local, so every inherited Game Object frame must be unit scale.
+     * Read-only candidate check on current topology. The parent and root footprint are
+     * proposed values. A nested footprint starts an independent, unaffected branch.
+     * Returns the inherited owner for representation preparation. No frame processing.
      */
-    private void validatePhysicsAncestry(int bodyEntityId) {
-        int current = bodyEntityId;
-        while (members.has(current)) {
-            int parentEntityId = requireDirectParent(current);
-            TransformComponent parentTransform = transforms.getSafe(parentEntityId, null);
-            try {
-                GameObjectTransformMath.requireUnitParentScale(parentTransform, "Physics");
-            } catch (IllegalArgumentException ex) {
-                throw failure(bodyEntityId, ex.getMessage());
-            }
-            current = parentEntityId;
+    public static int validateLightingChange(World world, GameObjectTopologyState topology,
+            int root, int parent, boolean ownFootprint, String operation) {
+        ComponentMapper<SpatialFootprintComponent> footprints = world.getMapper(SpatialFootprintComponent.class);
+        ComponentMapper<SurfaceLightingComponent> surfaces = world.getMapper(SurfaceLightingComponent.class);
+        if (parent >= 0 && (topology == null || parent >= topology.getEntityCapacity())) {
+            throw new IllegalArgumentException("A candidate parent requires a published hierarchy.");
         }
+        int inherited = parent;
+        while (inherited >= 0 && !footprints.has(inherited)) {
+            inherited = topology.parentEntityId[inherited];
+        }
+        int owner = GameObjectCompositionState.resolveSpatialOwner(root, ownFootprint, inherited);
+        StringBuilder conflicts = null;
+        int current = root;
+        while (current >= 0) {
+            if (current == root || !footprints.has(current)) {
+                SurfaceLightingComponent surface = surfaces.getSafe(current, null);
+                String error = surface == null ? null : surface.incompatibility(owner);
+                if (error != null) {
+                    if (conflicts == null) {
+                        conflicts = new StringBuilder("Cannot ").append(operation).append(" for ").append(label(world, root));
+                        if (parent >= 0) {
+                            conflicts.append(" under ").append(label(world, parent));
+                        }
+                    }
+                    conflicts.append("\n").append(lightingDetail(world, current, owner, error));
+                }
+                if (topology == null || current >= topology.getEntityCapacity()) {
+                    break;
+                }
+                if (topology.firstChildEntityId[current] >= 0) {
+                    current = topology.firstChildEntityId[current];
+                    continue;
+                }
+            }
+            while (current != root && topology.nextSiblingEntityId[current] < 0) {
+                current = topology.parentEntityId[current];
+            }
+            current = current == root ? -1 : topology.nextSiblingEntityId[current];
+        }
+        if (conflicts != null) {
+            throw new IllegalArgumentException(conflicts.toString());
+        }
+        return inherited;
+    }
+
+    private static String lightingDetail(World world, int entity, int owner, String error) {
+        String detail = "SurfaceLightingComponent on " + label(world, entity) + ": " + error;
+        if (owner >= 0) {
+            detail += (owner == entity ? " (own footprint, " : " (inherited footprint, ")
+                    + label(world, owner) + ")";
+        }
+        return detail;
+    }
+
+    private static String label(World world, int entity) {
+        PixscapeIdentityComponent id = world.getMapper(PixscapeIdentityComponent.class).getSafe(entity, null);
+        String name = id == null || id.name == null || id.name.isEmpty() ? "" : "'" + id.name + "' ";
+        return name + "entityId=" + entity + (id == null ? "" : ", stableId=" + id.stableId);
     }
 
     private int requireDirectParent(int memberEntityId) {
@@ -338,8 +392,7 @@ public final class GameObjectHierarchyValidator {
 
     private void ensureStateCapacity(int entityId) {
         if (entityId < visitState.length) return;
-        int next = visitState.length;
-        while (next <= entityId) next <<= 1;
+        int next = GameObjectTopologyState.grownCapacity(visitState.length, entityId);
         byte[] expanded = new byte[next];
         System.arraycopy(visitState, 0, expanded, 0, visitState.length);
         visitState = expanded;
@@ -350,6 +403,8 @@ public final class GameObjectHierarchyValidator {
             visitState[touchedStates.get(i)] = 0;
         }
         touchedStates.clear();
+        owners.clear();
+        scaledChains.clear();
     }
 
     private IllegalArgumentException failure(int entityId, String detail) {

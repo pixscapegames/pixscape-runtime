@@ -9,19 +9,19 @@ public final class RenderCompositionList {
 
     public byte[] sourceDomain;
     public int[] sourceIndex;
-    public long[] sortKey;
+    public long[] compositionKey;
     public int size;
 
     public RenderCompositionList() {
     }
 
     public void setCapacity(int capacity) {
-        if (capacity <= 0) {
-            throw new IllegalArgumentException("RenderCompositionList capacity must be > 0");
+        if (capacity <= 0 || capacity > (1 << 27)) {
+            throw new IllegalArgumentException("RenderCompositionList capacity outside supported range");
         }
         sourceDomain = new byte[capacity];
         sourceIndex = new int[capacity];
-        sortKey = new long[capacity];
+        compositionKey = new long[capacity];
         size = 0;
     }
 
@@ -29,35 +29,49 @@ public final class RenderCompositionList {
         size = 0;
     }
 
-    public void add(byte domain, int index, long key) {
+    /** Capture a validated source order, prefixing the effective layer exactly once. */
+    public void captureLocal(byte domain, int index, int layer, long local) {
+        long key = SortKey64.compose(layer, local);
         ensureCapacity(size + 1);
         sourceDomain[size] = domain;
         sourceIndex[size] = index;
-        sortKey[size] = key;
+        compositionKey[size] = key;
         size++;
     }
 
+    /** INTERNAL. Composition-only reference to a group with an ordered prefix. */
+    public void captureActor(int slot, int layer, int z) {
+        captureLocal(RenderSourceDomain.SOURCE_VFX, slot, layer, SortKey64.orderedAnchor(z));
+    }
+
     public void ensureCapacity(int required) {
-        if (sourceIndex == null || sourceDomain == null || sortKey == null) {
+        if (required < 0 || required > (1 << 27)) {
+            throw new IllegalArgumentException("Unsafe column growth " + required);
+        }
+        if (sourceIndex == null || sourceDomain == null || compositionKey == null) {
             throw new IllegalStateException(
                     "RenderCompositionList capacity not initialized. Call setCapacity(...)."
             );
         }
-        if (required <= sourceIndex.length) return;
+        if (required <= sourceIndex.length) {
+            return;
+        }
 
         int next = Math.max(MIN_CAPACITY, sourceIndex.length);
-        while (next < required) next <<= 1;
+        while (next < required) {
+            next <<= 1;
+        }
 
         byte[] oldDomains = sourceDomain;
         int[] oldIndices = sourceIndex;
-        long[] oldKeys = sortKey;
+        long[] oldKeys = compositionKey;
         sourceDomain = new byte[next];
         sourceIndex = new int[next];
-        sortKey = new long[next];
+        compositionKey = new long[next];
         if (size > 0) {
             System.arraycopy(oldDomains, 0, sourceDomain, 0, size);
             System.arraycopy(oldIndices, 0, sourceIndex, 0, size);
-            System.arraycopy(oldKeys, 0, sortKey, 0, size);
+            System.arraycopy(oldKeys, 0, compositionKey, 0, size);
         }
     }
 }

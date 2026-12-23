@@ -1,6 +1,8 @@
 package games.pixscape.runtime.render.batch;
 
+import com.badlogic.gdx.Application;
 import com.badlogic.gdx.Gdx;
+import com.badlogic.gdx.graphics.Mesh;
 import games.pixscape.runtime.render.ShaderMode;
 import games.pixscape.runtime.service.AtlasRuntimeService;
 import games.pixscape.runtime.service.ShaderRegistry;
@@ -27,6 +29,16 @@ public final class BatchFactory {
     }
 
     private BatchFactory() {
+    }
+
+    /**
+     * LibGDX 1.14.2 recreates the VAO on context loss but keeps its attribute locations.
+     * A plain managed VBO rebinds the attributes even when the new shader uses identical locations.
+     */
+    public static Mesh.VertexDataType vertexDataType() {
+        return Gdx.gl30 == null || (Gdx.app != null && Gdx.app.getType() == Application.ApplicationType.Android)
+                ? Mesh.VertexDataType.VertexBufferObject
+                : Mesh.VertexDataType.VertexBufferObjectWithVAO;
     }
 
     public static Result create(AtlasRuntimeService atlasRuntimeService) {

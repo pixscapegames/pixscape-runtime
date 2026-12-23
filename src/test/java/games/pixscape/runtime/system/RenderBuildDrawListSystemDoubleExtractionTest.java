@@ -105,7 +105,7 @@ public class RenderBuildDrawListSystemDoubleExtractionTest {
     public void reservedVfxRangeIsExtractedOutsideEcsBound() {
         Fixture fixture = new Fixture(2_000, 64, 1_500, 2_000);
 
-        fixture.addVfx(12L);
+        fixture.addVfx(12);
 
         fixture.world.process();
 
@@ -124,7 +124,7 @@ public class RenderBuildDrawListSystemDoubleExtractionTest {
         fixture.enableSprite(10, 0, 40L);     // ECS
         fixture.setTiledSource(900, 0, 30L);  // tiled
         fixture.setTiledSource(901, 0, 20L);  // tiled
-        fixture.addVfx(10L);
+        fixture.addVfx(10);
         int tiledRefStart = fixture.addVisibleTiledRange(900, 2);
 
         fixture.world.process();
@@ -206,7 +206,7 @@ public class RenderBuildDrawListSystemDoubleExtractionTest {
             int ref = tiledState.registerRef();
             writeTiledRenderData(ref, sourceSlot);
             tiledState.addVisibleRef(ref);
-            tiledState.addVisibleTileLayer(ref, state.layerIndex[sourceSlot], 0,
+            tiledState.addLocalTileLayer(ref, state.layerIndex[sourceSlot], 0,
                     state.sortKey[sourceSlot], tiledState.getVisibleRefCount() - 1, 1);
             return ref;
         }
@@ -216,14 +216,14 @@ public class RenderBuildDrawListSystemDoubleExtractionTest {
             for (int i = 0; i < count; i++) {
                 writeTiledRenderData(refStart + i, startInclusive + i);
                 tiledState.addVisibleRef(refStart + i);
-                tiledState.addVisibleTileLayer(refStart + i, state.layerIndex[startInclusive + i], 0,
+                tiledState.addLocalTileLayer(refStart + i, state.layerIndex[startInclusive + i], 0,
                         state.sortKey[startInclusive + i], tiledState.getVisibleRefCount() - 1, 1);
             }
             return refStart;
         }
 
         void writeTiledRenderData(int ref, int sourceSlot) {
-            tiledState.setRenderDataForRef(ref, 1, 2, 3, state.layerIndex[sourceSlot], 0, 0,
+            tiledState.setLocalRenderDataForRef(ref, 1, 2, 3, state.layerIndex[sourceSlot], 0, 0,
                     state.sortKey[sourceSlot],
                     0f, 0f, 1f, 0f, 1f, 1f, 0f, 1f,
                     0f, 0f, 1f, 1f, 1f, 1f, RenderRepeatFlags.NONE);
@@ -235,19 +235,19 @@ public class RenderBuildDrawListSystemDoubleExtractionTest {
             ecsState.enabled[renderSlot] = true;
             ecsState.visible[renderSlot] = true;
             ecsState.layerIndex[renderSlot] = layerIdx;
-            ecsState.sortKey[renderSlot] = sortKey;
+            ecsState.sortKey[renderSlot] = SortKey64.packLocalForBlend(2, 3, layerIdx, 0, (int) sortKey);
         }
 
         void setTiledSource(int slot, int layerIdx, long sortKey) {
             state.layerIndex[slot] = layerIdx;
-            state.sortKey[slot] = sortKey;
+            state.sortKey[slot] = SortKey64.packLocalForBlend(2, 3, layerIdx, 0, (int) sortKey);
         }
 
         int renderSlotFor(int entity) {
             return ecsState.renderSlotForEntity(entity);
         }
 
-        void addVfx(long sortKey) {
+        void addVfx(int rank) {
             vfxState.addParticleQuad(
                     1,
                     2,
@@ -256,7 +256,7 @@ public class RenderBuildDrawListSystemDoubleExtractionTest {
                     0,
                     0,
                     0,
-                    sortKey,
+                    rank,
                     0f,
                     0f,
                     1f,
@@ -271,8 +271,8 @@ public class RenderBuildDrawListSystemDoubleExtractionTest {
                     1f,
                     1f,
                     RenderRepeatFlags.NONE,
-                    -1
-            );
+                    -1,
+                games.pixscape.runtime.render.VfxAdmission.Priority.EXPLICIT);
         }
     }
 }

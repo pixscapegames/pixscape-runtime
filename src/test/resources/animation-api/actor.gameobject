@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 7, "rootSourceEntityId": 1,
+  "entities": [
+    {
+      "sourceEntityId": 1, "parentSourceEntityId": -1, "gameObject": {},
+      "identity": {"name": "Root"}, "meta": {"kind": "GAME_OBJECT"},
+      "transform": {"scaleX": 1, "scaleY": 1}, "entityIndex": {"zIndex": 0}
+    },
+    {
+      "sourceEntityId": 2, "parentSourceEntityId": 1,
+      "identity": {"name": "Unit"}, "meta": {"kind": "ANIMATION"},
+      "transform": {"x": 5, "y": 2, "scaleX": 1, "scaleY": 1, "originX": 5, "originY": 2},
+      "entityIndex": {"zIndex": 0}, "visibility": {"visible": true},
+      "boundsFlags": {"hasAabb": true, "hasObb": true},
+      "dimensions": {"width": 10, "height": 20},
+      "renderMaterial": {"shaderIdx": 0, "blendModeId": 1},
+      "assetRef": {"assetId": 1, "atlasTag": "scene1"},
+      "tint": {"rgba": -1},
+      "animation": {
+        "animationAssetIds": {"items": [1, 2], "size": 2, "ordered": true},
+        "reference": {"width": 10, "height": 20, "x": 5, "y": 2},
+        "fps": 12, "currentClip": "idle", "playing": false, "loop": true, "frame": 0
+      }
+    }
+  ],
+  "joints": []
+}

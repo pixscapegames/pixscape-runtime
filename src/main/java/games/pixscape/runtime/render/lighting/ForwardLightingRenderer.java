@@ -1,5 +1,8 @@
 package games.pixscape.runtime.render.lighting;
 
+import games.pixscape.runtime.render.batch.BatchFactory;
+import com.badlogic.gdx.utils.NumberUtils;
+
 import com.artemis.World;
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.graphics.*;
@@ -18,11 +21,11 @@ import games.pixscape.runtime.service.TextureRegistry;
 import java.nio.IntBuffer;
 
 /**
- * Ordered one-light renderer. Units: color array 0; existing material table reserves 1;
- * one borrowed normal page 2; borrowed d1/id1/d2 shadow atlases 3/4/5. Eleven attributes with normal maps, nine without;
- * twelve varying declarations (identity and region are flat),
- * eight sampler uniforms (the four normal samplers alias unit 2),
- * no texture uploads or topology work.
+ * Ordered one-light renderer. Native colors and normals share the world array on unit 0.
+ * Their layers and UVs are independent. Changing a normal alone never flushes the batch.
+ * The material table uses unit 1. Units 3 to 5 hold the borrowed shadow atlases.
+ * Unit 2 is reserved for standalone preview textures.
+ * The vertex layout uses eleven attributes with normal maps and nine without.
  */
 public class ForwardLightingRenderer {
     static final int VERTEX_STRIDE = 32;
@@ -33,6 +36,7 @@ public class ForwardLightingRenderer {
     private static final int MATERIAL_OFFSET = 12, NORMAL_UV_OFFSET = 16, NORMAL_BASIS_OFFSET = 19, CURVE_NORMAL_OFFSET = 23;
     private float[] data;
     private final float[] quad = new float[8];
+    private final NormalMapBasis basis = new NormalMapBasis();
     private boolean useNormalMaps = true, preparedNormalMaps = true;
     private int vertexStride = VERTEX_STRIDE, curveNormalOffset = CURVE_NORMAL_OFFSET;
     private final ForwardWorldTarget target = new ForwardWorldTarget();
@@ -124,13 +128,12 @@ public class ForwardLightingRenderer {
             attributes.add(new VertexAttribute(VertexAttributes.Usage.Generic, 3, "a_curveNormal"));
             attributes.add(new VertexAttribute(VertexAttributes.Usage.Generic, 2, "a_surfaceMaterial"));
             attributes.add(new VertexAttribute(VertexAttributes.Usage.Generic, 4, "a_surfaceRegion"));
-            mesh = new Mesh(false, CAPACITY, 0, attributes.toArray(VertexAttribute.class));
+            mesh = new Mesh(BatchFactory.vertexDataType(), false, CAPACITY, 0, attributes.toArray(VertexAttribute.class));
             shader.bind();
             shader.setUniformi("u_array", 0);
             shader.setUniformi("u_shadow", 3);
             shader.setUniformi("u_shadowIdentity", 4);
             shader.setUniformi("u_shadowSecond", 5);
-            if (useNormalMaps) for (int i = 0; i < 4; i++) shader.setUniformi("u_normal" + i, 2);
             unlitShader.bind();
             unlitShader.setUniformi("u_array", 0);
         }
@@ -188,6 +191,7 @@ public class ForwardLightingRenderer {
 
     public void render(FrameRenderQueue queue, LayerStateSOA layers, OrthographicCamera camera,
                        LightingRenderer shadows, float ambientR, float ambientG, float ambientB, RenderStats stats) {
+        shadows.checkForwardPublication(bundle);
         admitQueue(queue, bundle, preparedNormalMaps);
         this.stats = stats;
         worldDraws = presentationDraws = normalFlushes = blendFlushes = capacityFlushes = endFlushes = 0;
@@ -205,8 +209,11 @@ public class ForwardLightingRenderer {
             if (queue.lighting.timer != null) queue.lighting.timer.begin(LightingPassTimer.RECEIVERS);
             receiverShader = packedShader;
             bindReceiverUniforms(queue, camera, shadows, ambientR, ambientG, ambientB);
-            bundle.textureArray.bind(0);
-            stats.textureBinds++;
+            // Studio can admit a standalone-only queue before the first snapshot exists.
+            if (bundle != null) {
+                bundle.textureArray.bind(0);
+                stats.textureBinds++;
+            }
             Gdx.gl.glEnable(GL20.GL_BLEND);
             Gdx.gl.glBlendEquation(GL20.GL_FUNC_ADD);
             renderEntries(queue, layers, camera, shadows, ambientR, ambientG, ambientB);
@@ -277,12 +284,7 @@ public class ForwardLightingRenderer {
             shader.setUniformi("u_shadow", 3);
             shader.setUniformi("u_shadowIdentity", 4);
             shader.setUniformi("u_shadowSecond", 5);
-            if (preparedNormalMaps) {
-                shader.setUniformi("u_normal0", 2);
-                shader.setUniformi("u_normal1", 2);
-                shader.setUniformi("u_normal2", 2);
-                shader.setUniformi("u_normal3", 2);
-            }
+
         }
         // Borrowed receiver programs retain the existing general-light uniform contract.
         if (receiverShader != unlitShader) lightUniforms(queue.lighting, shadows);
@@ -327,13 +329,13 @@ public class ForwardLightingRenderer {
             (second == null ? TextureRegistry.getByHandle(TextureRegistry.WHITE_HANDLE) : second).bind(5);
             stats.textureBinds += 3;
         }
-        if (preparedNormalMaps && normalHandle != page) {
+        if (preparedNormalMaps && receiverShader != packedShader && normalHandle != page) {
             if (vertices != 0) normalFlushes++;
             flush();
             TextureRegistry.getByHandle(page).bind(2);
             stats.textureBinds++;
         }
-        normalHandle = page;
+        normalHandle = receiverShader == packedShader ? 0 : page;
         int mode = q.blend[i];
         if (blend != mode) {
             if (vertices != 0) blendFlushes++;
@@ -352,28 +354,19 @@ public class ForwardLightingRenderer {
         quad[5] = q.sourceY(i, 2);
         quad[6] = q.x4[i];
         quad[7] = q.sourceY(i, 3);
-        float ex = 1, ey = 0, ux = 0, uy = 1;
+        boolean mirrorNormalX = s != null && s.actor && (s.rotated ? q.atlasTopV(i) > q.atlasBottomV(i) : q.u1[i] > q.u2[i]);
+        boolean mirrorNormalY = s != null && s.actor && (s.rotated ? q.u1[i] > q.u2[i] : q.atlasTopV(i) > q.atlasBottomV(i));
+        boolean groundMap = normal != null && s.groundReceiver;
         if (normal != null) {
-            float ax = (quad[6] - quad[0]) / normal.colorWidth, ay = (quad[7] - quad[1]) / normal.colorWidth, bx = (quad[2] - quad[0]) / normal.colorHeight, by = (quad[3] - quad[1]) / normal.colorHeight;
-            float det = ax * by - ay * bx;
-            if (Math.abs(det) > .000001f) {
-                float scale = (float) Math.sqrt(bx * bx + by * by) / det;
-                ex = by * scale;
-                ey = -bx * scale;
-                ux = -ay * scale;
-                uy = ax * scale;
+            basis.set(normal, quad, groundMap, false, mirrorNormalX, mirrorNormalY);
+        }
+        int encodedSlot = groundMap ? NormalMapBasis.GROUND_OFFSET : normal == null ? -1 : 0;
+        if (preparedNormalMaps && receiverShader == packedShader) {
+            encodedSlot = 0;
+            if (normal != null) {
+                int mappedLayer = bundle.normalLayer(normal.textureHandle);
+                encodedSlot = groundMap ? -mappedLayer : mappedLayer;
             }
-        }
-        // Match actor normal sampling and tangent directions to the effective color UVs.
-        boolean mirrorNormalX = s != null && s.actor && q.u1[i] > q.u2[i];
-        boolean mirrorNormalY = s != null && s.actor && q.atlasTopV(i) > q.atlasBottomV(i);
-        if (mirrorNormalX) {
-            ex = -ex;
-            ey = -ey;
-        }
-        if (mirrorNormalY) {
-            ux = -ux;
-            uy = -uy;
         }
         ForwardTopology topology = s == null ? ForwardTopology.NATIVE : s.forwardTopology;
         games.pixscape.runtime.render.TileCornerSplit.Piece piece = q.tilePiece[i];
@@ -381,6 +374,13 @@ public class ForwardLightingRenderer {
         float[] physical = s == null ? null : s.receiverVertices == null ? s.vertices : s.receiverVertices;
         float[] curve = s != null && roundedLightingEnabled ? s.curveNormals : null;
         float[] immutable = piece != null ? piece.forwardAttributes : s == null ? null : s.forwardAttributes;
+        float minU = Math.min(q.u1[i], q.u2[i]);
+        float minV = Math.min(q.atlasTopV(i), q.atlasBottomV(i));
+        float maxU = Math.max(q.u1[i], q.u2[i]);
+        float maxV = Math.max(q.atlasTopV(i), q.atlasBottomV(i));
+        boolean cornerUvs = q.hasVfxUvs(i) || q.rotated[i] != 0;
+        boolean vertexColors = q.hasVertexColors(i);
+        float materialMode = mode + (games.pixscape.runtime.render.AmbientContributionRenderer.ignoresAmbient(q, i) ? 16 : 0);
         for (int k = 0; k < topology.vertexCount; k++) {
             if (vertices == CAPACITY) {
                 capacityFlushes++;
@@ -395,25 +395,35 @@ public class ForwardLightingRenderer {
             data[out + SCREEN_OFFSET + 1] = ca * quad[c0 * 2 + 1] + cb * quad[c1 * 2 + 1] + cc * quad[c2 * 2 + 1];
             float u = ca * (c0 >= 2 ? 1 : 0) + cb * (c1 >= 2 ? 1 : 0) + cc * (c2 >= 2 ? 1 : 0), v = ca * (c0 == 1 || c0 == 2 ? 1 : 0) + cb * (c1 == 1 || c1 == 2 ? 1 : 0) + cc * (c2 == 1 || c2 == 2 ? 1 : 0);
             int cached = k * 11;
-            data[out + UV_OFFSET] = q.u1[i] + u * (q.u2[i] - q.u1[i]);
-            data[out + UV_OFFSET + 1] = q.atlasBottomV(i) + v * (q.atlasTopV(i) - q.atlasBottomV(i));
+            if (cornerUvs) {
+                // Use the same triangle and barycentric weights as the screen position.
+                data[out + UV_OFFSET] = ca * q.drawU(i, c0) + cb * q.drawU(i, c1) + cc * q.drawU(i, c2);
+                data[out + UV_OFFSET + 1] = ca * q.drawV(i, c0) + cb * q.drawV(i, c1) + cc * q.drawV(i, c2);
+            } else {
+                data[out + UV_OFFSET] = q.u1[i] + u * (q.u2[i] - q.u1[i]);
+                data[out + UV_OFFSET + 1] = q.atlasBottomV(i) + v * (q.atlasTopV(i) - q.atlasBottomV(i));
+            }
             for (int c = 0; c < 3; c++) {
                 data[out + PHYSICAL_OFFSET + c] = source < 0 ? 0 : immutable != null ? immutable[cached + c] : pa * physical[source + c] + pb * physical[source + 8 + c] + pc * physical[source + 16 + c];
                 data[out + NORMAL_OFFSET + c] = source < 0 ? 0 : immutable != null ? immutable[cached + 3 + c] : pa * physical[source + 5 + c] + pb * physical[source + 13 + c] + pc * physical[source + 21 + c];
             }
             data[out + PHYSICAL_OFFSET + 3] = s == null ? 0 : s.receiverShadowGroup(source);
-            data[out + COLOR_OFFSET] = q.colorPacked[i];
+            data[out + COLOR_OFFSET] = vertexColors
+                    ? vertexColor(q, i, c0, c1, c2, ca, cb, cc) : q.colorPacked[i];
             data[out + vertexStride - 6] = material;
             data[out + vertexStride - 5] = parameterRows.currentId();
-            data[out + vertexStride - 4] = Math.min(q.u1[i], q.u2[i]);
-            data[out + vertexStride - 3] = Math.min(q.atlasTopV(i), q.atlasBottomV(i));
-            data[out + vertexStride - 2] = Math.max(q.u1[i], q.u2[i]);
-            data[out + vertexStride - 1] = Math.max(q.atlasTopV(i), q.atlasBottomV(i));
+            data[out + vertexStride - 4] = minU;
+            data[out + vertexStride - 3] = minV;
+            data[out + vertexStride - 2] = maxU;
+            data[out + vertexStride - 1] = maxV;
             data[out + MATERIAL_OFFSET] = layer;
-            data[out + MATERIAL_OFFSET + 1] = mode + (games.pixscape.runtime.render.AmbientContributionRenderer.ignoresAmbient(q, i) ? 16 : 0);
+            data[out + MATERIAL_OFFSET + 1] = materialMode;
             data[out + MATERIAL_OFFSET + 2] = s != null && s.receiveLight && !ShaderRegistry.isUnlit(q.shader[i]) && source >= 0 && mode != 3 && mode != 4 ? 1 : -1;
             data[out + MATERIAL_OFFSET + 3] = s == null ? 0 : s.receiverLightingMode(source);
             if (preparedNormalMaps) {
+                if (groundMap && k == 3) {
+                    basis.set(normal, quad, true, true, mirrorNormalX, mirrorNormalY);
+                }
                 float pu = source < 0 ? u : immutable != null ? immutable[cached + 6] : pa * physical[source + 3] + pb * physical[source + 11] + pc * physical[source + 19], pv = source < 0 ? v : immutable != null ? immutable[cached + 7] : pa * physical[source + 4] + pb * physical[source + 12] + pc * physical[source + 20];
                 if (mirrorNormalX) {
                     pu = 1f - pu;
@@ -423,11 +433,11 @@ public class ForwardLightingRenderer {
                 }
                 data[out + NORMAL_UV_OFFSET] = normal == null ? 0 : normal.u0 + normal.ux * pu + normal.uy * pv;
                 data[out + NORMAL_UV_OFFSET + 1] = normal == null ? 0 : normal.v0 + normal.vx * pu + normal.vy * pv;
-                data[out + NORMAL_UV_OFFSET + 2] = normal == null ? -1 : 0;
-                data[out + NORMAL_BASIS_OFFSET] = ex;
-                data[out + NORMAL_BASIS_OFFSET + 1] = ey;
-                data[out + NORMAL_BASIS_OFFSET + 2] = ux;
-                data[out + NORMAL_BASIS_OFFSET + 3] = uy;
+                data[out + NORMAL_UV_OFFSET + 2] = encodedSlot;
+                data[out + NORMAL_BASIS_OFFSET] = basis.ux;
+                data[out + NORMAL_BASIS_OFFSET + 1] = basis.uy;
+                data[out + NORMAL_BASIS_OFFSET + 2] = basis.vx;
+                data[out + NORMAL_BASIS_OFFSET + 3] = basis.vy;
             }
             int csource = source / 8 * 3;
             for (int c = 0; c < 3; c++)
@@ -483,5 +493,27 @@ public class ForwardLightingRenderer {
         receiverShader = null;
         bundle = null;
         admittedWorld = null;
+    }
+
+    static float vertexColor(FrameRenderQueue queue, int i, int a, int b, int c, float wa, float wb, float wc) {
+        if (wa == 1f) {
+            return queue.drawColor(i, a);
+        }
+        if (wb == 1f) {
+            return queue.drawColor(i, b);
+        }
+        if (wc == 1f) {
+            return queue.drawColor(i, c);
+        }
+        int x = NumberUtils.floatToRawIntBits(queue.drawColor(i, a));
+        int y = NumberUtils.floatToRawIntBits(queue.drawColor(i, b));
+        int z = NumberUtils.floatToRawIntBits(queue.drawColor(i, c));
+        int bits = 0;
+        for (int shift = 0; shift <= 24; shift += 8) {
+            float value = wa * ((x >>> shift) & 255) + wb * ((y >>> shift) & 255) + wc * ((z >>> shift) & 255);
+            int channel = shift == 24 ? 2 * Math.round(value * 0.5f) : Math.round(value);
+            bits |= channel << shift;
+        }
+        return NumberUtils.intToFloatColor(bits);
     }
 }

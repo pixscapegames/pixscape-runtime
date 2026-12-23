@@ -58,8 +58,13 @@ public final class LegacyRoundedGlCheck {
         pixel.setColor(Color.WHITE);
         pixel.fill();
         Texture texture = new Texture(pixel);
-        pixel.dispose();
-        AtlasRuntimeService.TextureArrayBundle bundle = AtlasRuntimeService.buildTextureArrayFromTextures(Array.with(texture), 1, 1, GLCaps.detect());
+        AtlasRuntimeService.TextureArrayBundle bundle;
+        try {
+            // The array builder reads the texture's source Pixmap during upload.
+            bundle = AtlasRuntimeService.buildTextureArrayFromTextures(Array.with(texture), 1, 1, GLCaps.detect());
+        } finally {
+            pixel.dispose();
+        }
         TextureArrayMeshBatch batch = new TextureArrayMeshBatch(64);
         batch.setTextureArrayBundle(bundle);
         FrameRenderQueue q = new FrameRenderQueue(4);
@@ -74,6 +79,9 @@ public final class LegacyRoundedGlCheck {
         submit.setEnabled(false);
         world.getMapper(PointLightComponent.class).create(world.create());
         world.process();
+        // A window manager may widen the hidden window. Keep pixels 31 and 32
+        // on opposite sides of the intended seam in the 64-unit camera.
+        Gdx.gl.glViewport(0, 0, 64, 32);
         submit.prepareComposition();
         int shader = ShaderRegistry.indexOf(ShaderMode.TEXTURE_ARRAY.defaultShaderName());
         for (int side = 0; side < 2; side++) {

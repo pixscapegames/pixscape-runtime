@@ -87,14 +87,14 @@ public class TiledRenderOrderTest {
         TiledRenderOrder order = state.prepareOrderForLayer(7, map(state));
         order.prepare(state);
         Assert.assertTrue(order.isPrepared());
-        state.setRenderDataForRef(0, 1, 0, 1, 0, 0, 0, Long.MAX_VALUE,
+        state.setLocalRenderDataForRef(0, 1, 0, 1, 0, 0, 0, Long.MAX_VALUE,
                 0, 0, 1, 0, 1, 1, 0, 1, 0, 0, 1, 1, 1, 1, (byte) 0);
         Assert.assertFalse(order.isPrepared());
         order.prepare(state);
         Assert.assertTrue(order.isPrepared());
         state.addVisibleRef(3);
         state.addVisibleRef(0);
-        state.addVisibleTileLayer(7, 0, 0, 0, 0, 2);
+        state.addLocalTileLayer(7, 0, 0, 0, 0, 2);
         Assert.assertFalse(order.isPrepared());
         Assert.assertNull(state.visibleTileLayerPreparedOrder(0));
         state.removeOrderForLayer(7);
@@ -117,11 +117,11 @@ public class TiledRenderOrderTest {
         TiledRenderOrder order = state.prepareOrderForLayer(7, map);
         order.prepare(state);
         Assert.assertNull(state.preparedOrderOwner[0]);
-        state.setRenderDataForRef(0, 1, 0, 1, 0, 0, 0, 99,
+        state.setLocalRenderDataForRef(0, 1, 0, 1, 0, 0, 0, 99,
                 0, 0, 1, 0, 1, 1, 0, 1, 0, 0, 1, 1, 1, 1, (byte) 0);
         chunk.setRenderableLocalIndex(0, true);
         state.addVisibleRef(0);
-        state.addVisibleTileLayer(7, 0, 0, 0, 0, 1);
+        state.addLocalTileLayer(7, 0, 0, 0, 0, 1);
         Assert.assertFalse(order.isPrepared());
         order.prepare(state);
         int[] refs = {0, 3};

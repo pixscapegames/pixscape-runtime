@@ -20,9 +20,16 @@ public final class ParallaxHelper {
             float factorY,
             Vector2 out
     ) {
-        float offsetX = (1f - factorX) * cameraX;
-        float offsetY = (1f - factorY) * cameraY;
-        out.set(offsetX, offsetY);
+        out.set(offsetBetween(factorX, 1f, cameraX), offsetBetween(factorY, 1f, cameraY));
+    }
+
+    /** Source display offset minus destination display offset, subtracting before scaling. */
+    public static float offsetBetween(float from, float to, float camera) {
+        return (to - from) * camera;
+    }
+
+    public static float factor(float value) {
+        return Float.isNaN(value) ? 1f : value;
     }
 
 }

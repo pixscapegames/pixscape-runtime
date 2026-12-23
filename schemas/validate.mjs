@@ -1,5 +1,6 @@
 import Ajv2020 from 'ajv/dist/2020.js';
-import { readFileSync, existsSync, readdirSync } from 'node:fs';
+import { readFileSync, existsSync, readdirSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { resolve, join, dirname, basename, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -73,9 +74,45 @@ function atlasPages(path) {
   }
   return ids;
 }
+function loadTileAnimations(root) {
+  const path = join(root, 'tiled-animations.json');
+  const byId = new Map();
+  if (!existsSync(path)) return byId;
+  const registry = readJson(path);
+  check('tiled-animations/1.schema.json', registry, path);
+  if (!Array.isArray(registry?.animations)) return byId;
+  for (const animation of registry.animations) {
+    const { id, frameAssetIds, frameDurationsMs } = animation || {};
+    if (!Number.isInteger(id) || id <= 0) {
+      error(path, 'Tiled animation requires a positive ID');
+      continue;
+    }
+    if (byId.has(id)) {
+      error(path, `duplicate Tiled animation ID ${id}`);
+      continue;
+    }
+    if (!Array.isArray(frameAssetIds) || !frameAssetIds.length ||
+        !Array.isArray(frameDurationsMs) || frameDurationsMs.length !== frameAssetIds.length) {
+      error(path, `Tiled animation ${id} requires at least one frame and one duration per frame`);
+      continue;
+    }
+    // TileAnimationDef stores the total in a signed Java int, even for unused animations.
+    let totalMs = 0;
+    for (const duration of frameDurationsMs) {
+      if (!Number.isInteger(duration) || duration <= 0) break; // Reported by the schema.
+      totalMs += duration;
+      if (totalMs > 2147483647) {
+        error(path, `Tiled animation ${id} total duration exceeds 2147483647 ms`);
+        break;
+      }
+    }
+    byId.set(id, animation);
+  }
+  return byId;
+}
 function validateScene(scene, path) {
   check('scene/8.schema.json', scene, path);
-  const dependencies = { assetIds: new Set(), effects: new Set() };
+  const dependencies = { assetIds: new Set(), tileIds: new Set(), effects: new Set() };
   if (!scene?.componentIdentifiers || !scene?.archetypes || !scene?.entities) return dependencies;
   const componentTypes = schemas.get('components/8.schema.json');
   const byAlias = new Map();
@@ -109,8 +146,9 @@ function validateScene(scene, path) {
         if (name === 'AssetRefComponent' && value?.assetId > 0) dependencies.assetIds.add(value.assetId);
         if (name === 'TiledLayerComponent') {
           const tiles = value?.tileAssetIds;
-          for (const id of (tiles?.items || []).slice(0, tiles?.size || 0)) {
-            if (id > 0) dependencies.assetIds.add(id);
+          if (!Array.isArray(tiles?.items)) continue;
+          for (const id of tiles.items.slice(0, tiles.size || 0)) {
+            if (id > 0) dependencies.tileIds.add(id);
           }
         }
         if (name === 'ParticleEmitterComponent' && value?.effectPath) dependencies.effects.add(value.effectPath);
@@ -155,13 +193,13 @@ function validateExport(root) {
   if (!project?.scenes) return;
   const optional = [
     ['animations.json', 'animations/unversioned.schema.json'],
-    ['tiled-animations.json', 'tiled-animations/1.schema.json'],
     ['tileset-profiles.json', 'tileset-profiles/3.schema.json'],
   ];
   for (const [file, schema] of optional) {
     const path = join(root, file);
     if (existsSync(path)) check(schema, readJson(path), path);
   }
+  const tileAnimations = loadTileAnimations(root);
   const sceneDir = project.scenesDir || 'scenes';
   const atlasDir = project.atlasesDir || 'atlases';
   for (const [key, meta] of Object.entries(project.scenes)) {
@@ -174,6 +212,26 @@ function validateExport(root) {
     const atlas = safe(root, join(atlasDir, tag + '.atlas'));
     const regions = atlas ? atlasPages(atlas) : new Set();
     const available = meta.runtimeAvailability || {};
+    // Only layer cells can denote either a static tile or a logical animation.
+    const animationIds = new Set(Array.isArray(available.tiledAnimations) ? available.tiledAnimations : []);
+    for (const id of dependencies.tileIds) {
+      if (tileAnimations.has(id)) animationIds.add(id);
+      else dependencies.assetIds.add(id);
+    }
+    for (const id of animationIds) {
+      const animation = tileAnimations.get(id);
+      if (!animation) {
+        error(scenePath, `unknown Tiled animation ${id} in runtimeAvailability.tiledAnimations`);
+        continue;
+      }
+      const { baseTileAssetId, frameAssetIds } = animation;
+      if (Number.isInteger(baseTileAssetId) && baseTileAssetId > 0 && !regions.has(baseTileAssetId)) {
+        error(scenePath, `Tiled animation ${id} base asset ID ${baseTileAssetId} has no region in ${atlas}`);
+      }
+      for (const frame of new Set(frameAssetIds)) {
+        if (!regions.has(frame)) error(scenePath, `Tiled animation ${id} frame asset ID ${frame} has no region in ${atlas}`);
+      }
+    }
     for (const id of [...(available.sprites || []), ...(available.tiledTiles || [])]) {
       if (id > 0) dependencies.assetIds.add(id);
     }
@@ -220,14 +278,87 @@ function validateExport(root) {
   }
 }
 
+function testTiledExports(mustReject) {
+  const root = mkdtempSync(join(tmpdir(), 'pixscape-tiled-'));
+  const animation = { id: 16, baseTileAssetId: 0, frameAssetIds: [13, 14], frameDurationsMs: [100, 100] };
+  const registry = join(root, 'tiled-animations.json');
+  function run({ tiles = [13, 16], regions = [13, 14], available = {}, animations = [animation] } = {}) {
+    const main = { sceneSchemaVersion: 8, file: 'main.json', nextEntityStableId: 2,
+      nextPhysicsShapeId: 1, runtimeAvailability: available };
+    writeFileSync(join(root, 'project.json'), JSON.stringify({
+      projectFileName: 'tiled', scenesDir: '.', atlasesDir: '.', scenes: { main },
+    }));
+    writeFileSync(join(root, 'main.json'), JSON.stringify({
+      metadata: { version: 1 }, componentIdentifiers: { 'games.pixscape.runtime.component.TiledLayerComponent': 'map' },
+      archetypes: { 1: ['map'] }, entities: { 0: { archetype: 1, components: {
+        map: { tileAssetIds: { items: [...tiles, 99], size: tiles.length } },
+      } } },
+    }));
+    writeFileSync(join(root, 'main.atlas'), regions.map(id => `tile__a${id}\n  index: -1\n`).join(''));
+    if (animations === null) rmSync(registry, { force: true });
+    else writeFileSync(registry, JSON.stringify({ version: '1', animations }));
+    validateExport(root);
+  }
+  try {
+    run(); // Logical ID 16 has no region. Only the two frames are packed.
+    run({ animations: [{ ...animation, frameDurationsMs: [2147483646, 1] }] });
+    run({ animations: [{ id: 16, frameAssetIds: [13], frameDurationsMs: [100] }] });
+    run({ tiles: [13], regions: [13] }); // Another scene uses the animation.
+    run({ tiles: [16], animations: [animation, { ...animation, id: 14, frameAssetIds: [17, 18] }] });
+    run({ tiles: [], available: { tiledAnimations: [16] }, animations: [{ ...animation, baseTileAssetId: 13 }] });
+    run({ animations: null, regions: [13, 16] }); // Without a registry, 16 is static.
+    mustReject('missing frame despite logical region', () => run({ regions: [13, 16] }), 'animation 16 frame asset ID 14');
+    mustReject('missing base tile', () => run({ animations: [{ ...animation, baseTileAssetId: 15 }] }),
+      'animation 16 base asset ID 15');
+    for (const baseTileAssetId of ['bad', '13', -1, 0.5, true, null, [], {}, 2147483648]) {
+      mustReject('invalid base tile ' + JSON.stringify(baseTileAssetId),
+        () => run({ animations: [{ ...animation, baseTileAssetId }] }), '/baseTileAssetId');
+    }
+    mustReject('total duration overflow', () => run({
+      tiles: [13], animations: [{ ...animation, frameDurationsMs: [2147483647, 1] }],
+    }), 'animation 16 total duration');
+    mustReject('available animation missing frame', () => run({
+      tiles: [], available: { tiledAnimations: [16] }, regions: [13],
+    }), 'animation 16 frame asset ID 14');
+    mustReject('unknown declared animation', () => run({
+      tiles: [], available: { tiledAnimations: [16] }, regions: [16], animations: null,
+    }), 'unknown Tiled animation 16');
+    mustReject('missing static tile', () => run({ tiles: [15] }), 'asset ID 15 has no region');
+    for (const key of ['sprites', 'tiledTiles']) {
+      mustReject(key + ' still requires a region', () => run({ available: { [key]: [16] } }), 'asset ID 16 has no region');
+    }
+    mustReject('invalid animation availability', () => run({ available: { tiledAnimations: 16 } }));
+    mustReject('empty animation', () => run({ animations: [{ id: 16, frameAssetIds: [], frameDurationsMs: [] }] }),
+      'requires at least one frame');
+    mustReject('missing duration', () => run({ animations: [{ ...animation, frameDurationsMs: [100] }] }),
+      'one duration per frame');
+    mustReject('ambiguous animation ID', () => run({ animations: [animation, animation] }), 'duplicate Tiled animation ID 16');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
 function invalidSelfTest() {
   let cases = 0;
-  function mustReject(label, run) {
+  function mustReject(label, run, expected) {
     const before = failures.length;
     run();
     if (failures.length === before) throw new Error(`Invalid fixture was accepted: ${label}`);
+    if (expected && !failures.slice(before).some(message => message.includes(expected))) {
+      throw new Error(`Unexpected diagnostic for ${label}: ${failures.slice(before).join(', ')}`);
+    }
     failures.length = before;
     cases++;
+  }
+  testTiledExports(mustReject);
+  for (const key of ['sceneAtlasMinFilter', 'sceneAtlasMagFilter', 'hudAtlasMinFilter', 'hudAtlasMagFilter']) {
+    for (const value of ['Nearest', 'Linear']) {
+      check('project/1.schema.json', { projectFileName: 'x', scenes: {}, [key]: value }, key);
+    }
+    for (const value of [null, 1, true, [], {}, 'linear', 'Nearest ', 'MipMap', '']) {
+      mustReject(key + '=' + JSON.stringify(value), () => check('project/1.schema.json',
+        { projectFileName: 'x', scenes: {}, [key]: value }, key));
+    }
   }
   mustReject('wrong project version', () => check('project/1.schema.json',
     { projectFileName: 'x', version: '2', scenes: {} }, 'invalid project'));
@@ -237,6 +368,13 @@ function invalidSelfTest() {
   check('project/1.schema.json', { projectFileName: 'x', version: '1', scenes: {
     main: { sceneSchemaVersion: 8, file: 'main.json', nextEntityStableId: 1, nextPhysicsShapeId: 1 }
   } }, 'current project');
+  const lighting = 'components/8.schema.json#/$defs/SurfaceLightingComponent';
+  for (const settings of [{}, { surface: 'SPRITE' }, { surface: 'GROUND', altitude: -0.5 }]) {
+    check(lighting, settings, 'lighting surface');
+  }
+  for (const mode of [null, 'ground', 'WALL', 0]) {
+    mustReject('invalid lighting surface', () => check(lighting, { surface: mode }, 'invalid surface'));
+  }
   for (const inclinationDeg of [-91, 91, null, '0', Infinity]) {
     mustReject('invalid cone inclination', () => check('components/8.schema.json#/$defs/ConeLightComponent',
       { inclinationDeg }, 'invalid cone'));

@@ -13,11 +13,12 @@ public enum SceneLoadPhase {
      */
     SCENE,
     /**
-     * Runtime services and the candidate World are being prepared and published.
+     * Runtime services and the candidate World are being prepared. Default HUD activation must succeed here.
      */
     RUNTIME,
     /**
-     * The requested scene is active and all known heavyweight preparation is complete.
+     * The scene is active with its declared default HUD attached, or no HUD if none was declared.
+     * All known heavyweight preparation is complete.
      */
     READY
 }

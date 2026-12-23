@@ -227,12 +227,12 @@ public class RenderExtractFrameQueueSystemTest {
         state.addParticleQuad(
                 base + 1,
                 base + 2,
-                base + 3,
+                base / 10 + 3,
                 base + 4,
                 base + 6,
                 base + 5,
                 base + 6,
-                base + 7L,
+                base + 7,
                 base + 0.1f,
                 base + 0.2f,
                 base + 0.3f,
@@ -247,12 +247,12 @@ public class RenderExtractFrameQueueSystemTest {
                 base + 1.3f,
                 base + 1.4f,
                 RenderRepeatFlags.REPEAT_X,
-                99
-        );
+                99,
+                games.pixscape.runtime.render.VfxAdmission.Priority.EXPLICIT);
     }
 
     private static void writeTiled(TiledRenderState state, int ref, int base) {
-        state.setRenderDataForRef(
+        state.setLocalRenderDataForRef(
                 ref,
                 base + 1,
                 base + 2,
@@ -289,11 +289,13 @@ public class RenderExtractFrameQueueSystemTest {
                                          byte sourceDomain) {
         Assert.assertEquals(base + 1, queue.textureHandle[index]);
         Assert.assertEquals(base + 2, queue.shader[index]);
-        Assert.assertEquals(base + 3, queue.blend[index]);
+        Assert.assertEquals(sourceDomain == FrameRenderQueue.SOURCE_VFX ? base / 10 + 3 : base + 3, queue.blend[index]);
         Assert.assertEquals(base + 4, queue.layerIndex[index]);
         Assert.assertEquals(base + 5, queue.paramsId[index]);
         Assert.assertEquals(base + 6, queue.customParamsId[index]);
-        Assert.assertEquals(base + 7L, queue.sortKey[index]);
+        Assert.assertEquals(sourceDomain == FrameRenderQueue.SOURCE_VFX
+                ? SortKey64.packLocalForBlend(base + 2, base / 10 + 3, base + 4, base + 6, base + 7)
+                : base + 7L, queue.sortKey[index]);
         Assert.assertEquals(base + 0.1f + offsetX, queue.x1[index], 0f);
         Assert.assertEquals(base + 0.2f + offsetY, queue.y1[index], 0f);
         Assert.assertEquals(base + 0.3f + offsetX, queue.x2[index], 0f);

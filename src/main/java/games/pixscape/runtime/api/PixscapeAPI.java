@@ -9,6 +9,27 @@ public interface PixscapeAPI {
      */
     EntitiesAPI entities();
 
+    /** Orthographic scene camera. Requires READY. Reacquire on scene replacement. */
+    default CameraAPI camera() {
+        throw new UnsupportedOperationException("Camera control is not supported by this implementation.");
+    }
+
+    /** Scene actions. Requires READY. Third-party implementations may omit this capability. */
+    default ActionsAPI actions() {
+        throw new UnsupportedOperationException("Scene actions are not supported by this implementation.");
+    }
+
+    /** Read-only scene layers. Requires READY. Reacquire after scene replacement. */
+    LayersAPI layers();
+
+    /** Scene coordinate conversions. Requires READY. Reacquire after scene replacement. */
+    default CoordinatesAPI coordinates() {
+        throw new UnsupportedOperationException("Scene coordinates are not supported by this implementation.");
+    }
+
+    /** Scene drawing registrations. Requires a READY scene on its rendering thread. */
+    RenderAPI render();
+
     /**
      * Runtime tile-layer access, tile definitions and tile animation APIs.
      */
@@ -51,7 +72,7 @@ public interface PixscapeAPI {
     PhysicsAPI physics();
 
     /**
-     * GameObject spawning API.
+     * Game Object root queries, spawning and hierarchy operations.
      */
     GameObjectsAPI gameObjects();
 }

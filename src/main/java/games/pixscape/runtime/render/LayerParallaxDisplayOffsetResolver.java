@@ -35,8 +35,8 @@ public final class LayerParallaxDisplayOffsetResolver implements LayerDisplayOff
         ParallaxHelper.computeParallaxOffset(
                 camera.position.x,
                 camera.position.y,
-                safeParallax(layerState.parallaxX[layerIndex]) * safeParallax(factorX),
-                safeParallax(layerState.parallaxY[layerIndex]) * safeParallax(factorY),
+                ParallaxHelper.factor(layerState.parallaxX[layerIndex]) * ParallaxHelper.factor(factorX),
+                ParallaxHelper.factor(layerState.parallaxY[layerIndex]) * ParallaxHelper.factor(factorY),
                 out
         );
     }
@@ -53,13 +53,9 @@ public final class LayerParallaxDisplayOffsetResolver implements LayerDisplayOff
         ParallaxHelper.computeParallaxOffset(
                 camera.position.x,
                 camera.position.y,
-                safeParallax(layerState.physicsParallaxX),
-                safeParallax(layerState.physicsParallaxY),
+                ParallaxHelper.factor(layerState.physicsParallaxX),
+                ParallaxHelper.factor(layerState.physicsParallaxY),
                 out
         );
-    }
-
-    private static float safeParallax(float value) {
-        return Float.isNaN(value) ? 1f : value;
     }
 }

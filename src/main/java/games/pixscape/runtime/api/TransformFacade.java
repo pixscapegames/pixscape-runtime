@@ -1,5 +1,6 @@
 package games.pixscape.runtime.api;
 
+import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.math.Vector2;
 
 /**
@@ -98,6 +99,50 @@ public interface TransformFacade {
     float scaleX();
 
     float scaleY();
+
+    /**
+     * Set position and rotation together in the same authored space as setPosition.
+     * Validates the entire pose first. An unchanged pose does not dirty geometry.
+     */
+    default TransformFacade setPose(float x, float y, float radians) {
+        throw new UnsupportedOperationException("Combined poses are not supported");
+    }
+
+    /**
+     * Visual pivot in layer pixels before parallax, using the published world pose
+     * (standalone authored pose when unpublished). Unlike xy(), resolves parents.
+     * Visual queries below use the same pose and current logical image dimensions
+     * and pivot, excluding frame trim, deformation, altitude and Spatial offsets.
+     * They reject missing data and stale or unresolved dependent poses.
+     */
+    default Vector2 origin(Vector2 out) {
+        throw new UnsupportedOperationException("Visual origin is not supported");
+    }
+
+    /** Logical image pixels from bottom left, Y up, to layer pixels as in origin(). */
+    default Vector2 imageToWorld(float x, float y, Vector2 out) {
+        throw new UnsupportedOperationException("Image points are not supported");
+    }
+
+    /** Transformed center of the logical image rectangle in layer pixels. */
+    default Vector2 center(Vector2 out) {
+        throw new UnsupportedOperationException("Visual center is not supported");
+    }
+
+    /** Midpoint of the transformed image's local bottom edge, independent of Spatial feet. */
+    default Vector2 bottomCenter(Vector2 out) {
+        throw new UnsupportedOperationException("Visual bottom center is not supported");
+    }
+
+    /** Layer-axis bounds of all four transformed logical image corners, in layer pixels. */
+    default Rectangle bounds(Rectangle out) {
+        throw new UnsupportedOperationException("Visual bounds are not supported");
+    }
+
+    /** Maximum distance in layer pixels from the pivot to a scaled logical image corner. */
+    default float scaledRectangleRadiusFromOrigin() {
+        throw new UnsupportedOperationException("Visual radius is not supported");
+    }
 
     TransformFacade setPosition(float x, float y);
 

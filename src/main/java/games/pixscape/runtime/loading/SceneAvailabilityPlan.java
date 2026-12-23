@@ -2,12 +2,16 @@ package games.pixscape.runtime.loading;
 
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.files.FileHandle;
-import com.badlogic.gdx.graphics.g2d.TextureAtlas;
+import com.badlogic.gdx.graphics.g2d.TextureAtlas.TextureAtlasData;
+import games.pixscape.runtime.api.GameObjectFactory.Footprints;
+import games.pixscape.runtime.configuration.AtlasFilter;
+import games.pixscape.runtime.loading.RuntimeSceneAtlasLoader.Descriptor;
 import com.badlogic.gdx.utils.Array;
 import com.badlogic.gdx.utils.ObjectMap;
 import com.badlogic.gdx.utils.ObjectSet;
 import games.pixscape.runtime.configuration.RuntimeConfig;
 import games.pixscape.runtime.gameobject.GameObjectAssetId;
+import games.pixscape.runtime.gameobject.GameObjectAssetLoader;
 import games.pixscape.runtime.gameobject.GameObjectRuntimeFragmentSpawner;
 import games.pixscape.runtime.gameobject.GameObjectRuntimeFragmentSpawner.PreparedGameObject;
 import games.pixscape.runtime.helper.RuntimeFs;
@@ -40,16 +44,32 @@ public final class SceneAvailabilityPlan {
     private final ObjectSet<String> gameObjectPathSet = new ObjectSet<>();
     private final Array<String> requestedFiles = new Array<>();
     private boolean atlasRequested;
+    private boolean atlasPagesRequested, normalPagesRequested;
     private boolean dependenciesExpanded;
     private boolean released;
     private final FileHandle runtimeProjectDir;
     private final String hudAtlasId;
+    private final AtlasFilter.Pair hudFilter;
     private final SceneHudFiles hudFiles;
     private HudResources hudResources;
     private boolean hudPrepared;
     private final ObjectMap<String, PreparedGameObject> gameObjects = new ObjectMap<>();
+    private Array<GameObjectAssetLoader.Source> definitions;
     private boolean gameObjectsPrepared;
     private GameObjectRuntimeFragmentSpawner gameObjectSpawner;
+
+    /** Snapshot declared files before retiring the active World. Atlas bindings still wait for RUNTIME. */
+    public void stageGameObjects() {
+        requireActive();
+        if (gameObjectsPrepared || definitions != null) {
+            return;
+        }
+        Array<GameObjectAssetLoader.Source> sources = new Array<>(gameObjectPaths.size);
+        for (int i = 0; i < gameObjectPaths.size; i++) {
+            sources.add(new GameObjectAssetLoader.Source(availability.file(gameObjectPaths.get(i))));
+        }
+        definitions = sources;
+    }
 
     /**
      * Called after atlas publication and before READY. This plan owns the models until release.
@@ -58,12 +78,14 @@ public final class SceneAvailabilityPlan {
         requireActive();
         if (!isComplete()) throw new IllegalStateException("Scene files are not available: " + sceneName);
         if (gameObjectsPrepared) return;
+        stageGameObjects();
         ObjectMap<String, PreparedGameObject> candidates = new ObjectMap<>();
         for (int i = 0; i < gameObjectPaths.size; i++) {
             FileHandle file = availability.file(gameObjectPaths.get(i));
             String id = GameObjectAssetId.normalize(file.name());
-            candidates.put(id, spawner.prepare(file, id));
+            candidates.put(id, spawner.bindDefinition(definitions.get(i), id));
         }
+        definitions = null;
         gameObjects.putAll(candidates);
         gameObjectSpawner = spawner;
         gameObjectsPrepared = true;
@@ -94,8 +116,13 @@ public final class SceneAvailabilityPlan {
     /** Reuses scene-owned remapping buffers; instance results never borrow those buffers. */
     public games.pixscape.runtime.gameobject.SpawnResult spawnGameObject(com.artemis.World world,
                                                                         String logicalId, float x, float y, int layerIndex) {
+        return spawnGameObject(world, logicalId, x, y, layerIndex, 1f, Footprints.KEEP_AUTHORED);
+    }
+
+    public games.pixscape.runtime.gameobject.SpawnResult spawnGameObject(com.artemis.World world,
+            String logicalId, float x, float y, int layerIndex, float size, Footprints footprints) {
         PreparedGameObject model = requireGameObject(logicalId);
-        return gameObjectSpawner.spawnPreparedRuntime(world, model, x, y, layerIndex);
+        return gameObjectSpawner.spawnPreparedRuntime(world, model, x, y, layerIndex, size, footprints);
     }
 
     public SceneAvailabilityPlan(FileAvailabilityService availability,
@@ -132,14 +159,16 @@ public final class SceneAvailabilityPlan {
         }
         this.scenePath = runtimeProjectDir.child(config.scenesDir)
                 .child(RuntimeFs.withExt(sceneTag, RuntimeFs.EXT_JSON)).path();
-        this.atlasPath = runtimeProjectDir.child(config.atlasesDir)
-                .child(RuntimeFs.withExt(sceneTag, RuntimeFs.EXT_ATLAS)).path();
-        this.normalCandidatePath = runtimeProjectDir.child(config.atlasesDir).child(sceneTag + games.pixscape.runtime.service.NormalMapAtlas.SUFFIX + ".atlas").path();
+        this.atlasPath = RuntimeSceneAtlasLoader.key(runtimeProjectDir.child(config.atlasesDir)
+                .child(RuntimeFs.withExt(sceneTag, RuntimeFs.EXT_ATLAS)).path());
+        this.normalCandidatePath = RuntimeSceneAtlasLoader.key(runtimeProjectDir.child(config.atlasesDir)
+                .child(sceneTag + games.pixscape.runtime.service.NormalMapAtlas.SUFFIX + ".atlas").path());
         this.normalProfiles = profiles;
-        this.normalRequirementsChecked = !meta.lightingEnabled || !meta.useNormalMaps;
+        this.normalRequirementsChecked = !meta.useNormalMaps;
         this.effectsRoot = runtimeProjectDir.child(config.effectsDir);
         this.gameObjectsRoot = runtimeProjectDir.child(config.gameObjectsDir);
         this.runtimeProjectDir = runtimeProjectDir;
+        this.hudFilter = config.hudFilters();
         this.hudAtlasId = RuntimeFs.DIR_ATLASES + "/hud/" + sceneTag + "/hud.atlas";
         List<String> hudRoots = roots == null ? SceneHudRoots.collect(meta) : roots;
         this.hudFiles = hudRoots.isEmpty() ? null : new SceneHudFiles(availability, runtimeProjectDir, hudAtlasId, hudRoots);
@@ -172,16 +201,35 @@ public final class SceneAvailabilityPlan {
         requireActive();
         availability.update();
         expandIfSceneAvailable();
-        if (!normalRequirementsChecked && dependenciesExpanded && availability.isAvailable(atlasPath, TextureAtlas.class)) {
-            if (games.pixscape.runtime.service.NormalMapAtlas.requiresNormals(availability.get(atlasPath, TextureAtlas.class), normalProfiles)) {
-                availability.request(normalCandidatePath, TextureAtlas.class);
+        if (!normalRequirementsChecked && dependenciesExpanded && availability.isAvailable(atlasPath, Descriptor.class)) {
+            if (games.pixscape.runtime.service.NormalMapAtlas.requiresNormals(availability.get(atlasPath, Descriptor.class).data, normalProfiles)) {
+                availability.request(normalCandidatePath, Descriptor.class);
                 normalAtlasPath = normalCandidatePath;
                 normalAtlasRequested = true;
             }
             normalRequirementsChecked = true;
         }
+        if (RuntimeSceneAtlasLoader.web()) {
+            if (!atlasPagesRequested && dependenciesExpanded && availability.isAvailable(atlasPath, Descriptor.class)) {
+                requestPages(atlasPath);
+                atlasPagesRequested = true;
+            }
+            if (!normalPagesRequested && normalAtlasPath != null && availability.isAvailable(normalAtlasPath, Descriptor.class)) {
+                requestPages(normalAtlasPath);
+                normalPagesRequested = true;
+            }
+        }
         if (hudFiles != null) hudFiles.advance();
         return isComplete();
+    }
+
+    // PixelTransfer borrows preloaded images on WebGL. Use the existing Scene
+    // file leases so only pages of selected descriptors are fetched and retired.
+    private void requestPages(String descriptor) {
+        Array<TextureAtlasData.Page> pages = availability.get(descriptor, Descriptor.class).data.getPages();
+        for (int i = 0; i < pages.size; i++) {
+            requestFile(pages.get(i).textureFile.path());
+        }
     }
 
     public void finishOnNative() {
@@ -196,57 +244,67 @@ public final class SceneAvailabilityPlan {
         if (!dependenciesExpanded) return false;
         if (!normalRequirementsChecked) return false;
         if (hudFiles != null && !hudFiles.isComplete()) return false;
-        if (!availability.isAvailable(atlasPath, TextureAtlas.class)) return false;
-        if (normalAtlasPath != null && !availability.isAvailable(normalAtlasPath, TextureAtlas.class)) return false;
-        for (int i = 0; i < particlePaths.size; i++) {
-            if (!availability.isFileAvailable(particlePaths.get(i))) return false;
+        if (!availability.isAvailable(atlasPath, Descriptor.class)) return false;
+        if (normalAtlasPath != null && !availability.isAvailable(normalAtlasPath, Descriptor.class)) return false;
+        if (RuntimeSceneAtlasLoader.web() && (!atlasPagesRequested || normalAtlasPath != null && !normalPagesRequested)) {
+            return false;
         }
-        for (int i = 0; i < gameObjectPaths.size; i++) {
-            if (!availability.isFileAvailable(gameObjectPaths.get(i))) return false;
+        for (int i = 0; i < requestedFiles.size; i++) {
+            if (!availability.isFileAvailable(requestedFiles.get(i))) {
+                return false;
+            }
         }
         return true;
     }
 
     public float progress() {
         requireActive();
-        int total = 2 + particlePaths.size + gameObjectPaths.size;
+        int total = dependenciesExpanded ? 1 + requestedFiles.size : 2 + particlePaths.size + gameObjectPaths.size;
         if (normalAtlasPath != null) total++;
         if (hudFiles != null) total += hudFiles.fileCount();
-        int complete = availability.isFileAvailable(scenePath) ? 1 : 0;
+        int complete = 0;
         if (hudFiles != null) complete += hudFiles.completeFileCount();
-        if (dependenciesExpanded && availability.isAvailable(atlasPath, TextureAtlas.class)) complete++;
-        if (dependenciesExpanded && normalAtlasPath != null && availability.isAvailable(normalAtlasPath, TextureAtlas.class))
+        if (dependenciesExpanded && availability.isAvailable(atlasPath, Descriptor.class)) complete++;
+        if (dependenciesExpanded && normalAtlasPath != null && availability.isAvailable(normalAtlasPath, Descriptor.class))
             complete++;
-        for (int i = 0; i < particlePaths.size; i++) {
-            if (availability.isFileAvailable(particlePaths.get(i))) complete++;
-        }
-        for (int i = 0; i < gameObjectPaths.size; i++) {
-            if (availability.isFileAvailable(gameObjectPaths.get(i))) complete++;
+        for (int i = 0; i < requestedFiles.size; i++) {
+            if (availability.isFileAvailable(requestedFiles.get(i))) {
+                complete++;
+            }
         }
         return (float) complete / (float) total;
     }
 
-    public TextureAtlas atlas() {
+    public TextureAtlasData atlas() {
         if (!isComplete()) throw new IllegalStateException("Scene resources are not available: " + sceneName);
-        return availability.get(atlasPath, TextureAtlas.class);
+        return availability.get(atlasPath, Descriptor.class).data;
     }
 
-    public TextureAtlas normalAtlas() {
+    public TextureAtlasData normalAtlas() {
         if (!isComplete()) throw new IllegalStateException("Scene resources are not available: " + sceneName);
-        return normalAtlasPath == null ? null : availability.get(normalAtlasPath, TextureAtlas.class);
+        return normalAtlasPath == null ? null : availability.get(normalAtlasPath, Descriptor.class).data;
     }
 
     public void release() {
         if (released) return;
         released = true;
+        definitions = null;
         gameObjects.clear();
         gameObjectsPrepared = false;
         gameObjectSpawner = null;
         try {
             releaseHudResources();
-        } finally {
-            releaseFiles();
+        } catch (RuntimeException failure) {
+            try {
+                releaseFiles();
+            } catch (RuntimeException secondary) {
+                if (secondary != failure) {
+                    failure.addSuppressed(secondary);
+                }
+            }
+            throw failure;
         }
+        releaseFiles();
     }
 
     /**
@@ -260,6 +318,7 @@ public final class SceneAvailabilityPlan {
             hudResources = HudResources.prepareEnvironment(runtimeProjectDir, hudAtlasId,
                     HudTextureProfile.DEFAULT_ID, hudFiles.skinIds(),
                     hudFiles.bitmapFontAssetIds());
+            hudResources.setAtlasFilter(hudFilter);
         }
         hudPrepared = true;
     }
@@ -299,7 +358,7 @@ public final class SceneAvailabilityPlan {
         if (normalAtlasRequested) {
             normalAtlasRequested = false;
             try {
-                availability.release(normalAtlasPath, TextureAtlas.class);
+                availability.release(normalAtlasPath, Descriptor.class);
             } catch (RuntimeException cleanupFailure) {
                 if (failure == null) failure = cleanupFailure;
             }
@@ -307,7 +366,7 @@ public final class SceneAvailabilityPlan {
         if (atlasRequested) {
             atlasRequested = false;
             try {
-                availability.release(atlasPath, TextureAtlas.class);
+                availability.release(atlasPath, Descriptor.class);
             } catch (RuntimeException cleanupFailure) {
                 if (failure == null) failure = cleanupFailure;
             }
@@ -349,7 +408,7 @@ public final class SceneAvailabilityPlan {
             addParticle(it.next());
         }
 
-        availability.request(atlasPath, TextureAtlas.class);
+        availability.request(atlasPath, Descriptor.class);
         atlasRequested = true;
         for (int i = 0; i < particlePaths.size; i++) {
             requestFile(particlePaths.get(i));

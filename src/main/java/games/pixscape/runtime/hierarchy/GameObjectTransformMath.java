@@ -55,15 +55,21 @@ public final class GameObjectTransformMath {
      * Writes the pivot-aware frame of a Game Object root.
      */
     public static Affine2 toFrame(TransformComponent transform, Affine2 out) {
+        return toFrame(transform, 1f, out);
+    }
+
+    /** Applies a multiplier to both initial scales without moving the hierarchy pivot. */
+    public static Affine2 toFrame(TransformComponent transform, float size, Affine2 out) {
         if (transform == null || out == null) {
             throw new IllegalArgumentException("Transform and output frame are required.");
         }
         float cos = (float) Math.cos(transform.rotationRad);
         float sin = (float) Math.sin(transform.rotationRad);
-        out.m00 = cos * transform.scaleX;
-        out.m01 = -sin * transform.scaleY;
-        out.m10 = sin * transform.scaleX;
-        out.m11 = cos * transform.scaleY;
+        float sx = transform.scaleX * size, sy = transform.scaleY * size;
+        out.m00 = cos * sx;
+        out.m01 = -sin * sy;
+        out.m10 = sin * sx;
+        out.m11 = cos * sy;
         out.m02 = transform.x + transform.originX
                 - out.m00 * transform.originX - out.m01 * transform.originY;
         out.m12 = transform.y + transform.originY

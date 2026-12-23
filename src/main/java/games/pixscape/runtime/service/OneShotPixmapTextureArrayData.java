@@ -82,7 +82,7 @@ final class OneShotPixmapTextureArrayData implements TextureArrayData {
                     false,
                     disposeLayersAfterUpload
             );
-            textureArray = new TextureArray(data);
+            textureArray = new ContextTextureArray(data);
             textureArray.setFilter(Texture.TextureFilter.Linear, Texture.TextureFilter.Linear);
             textureArray.setWrap(Texture.TextureWrap.ClampToEdge, Texture.TextureWrap.ClampToEdge);
             return textureArray;

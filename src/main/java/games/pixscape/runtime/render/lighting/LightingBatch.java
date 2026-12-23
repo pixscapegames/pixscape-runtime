@@ -1,5 +1,6 @@
 package games.pixscape.runtime.render.lighting;
 
+import games.pixscape.runtime.render.batch.BatchFactory;
 import com.badlogic.gdx.Application;
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.graphics.*;
@@ -9,11 +10,13 @@ import games.pixscape.runtime.component.ShaderParamsComponent;
 import games.pixscape.runtime.render.batch.ShaderParameterRows;
 import games.pixscape.runtime.render.batch.ShaderParameterTexture;
 import games.pixscape.runtime.render.batch.performance.RenderStats;
+import games.pixscape.runtime.render.FrameRenderQueue;
+import games.pixscape.runtime.service.AtlasRuntimeService.TextureArrayBundle;
 import games.pixscape.runtime.service.ShaderRegistry;
 import games.pixscape.runtime.service.TextureRegistry;
 
 /**
- * Ordered triangles: four receiver pages, capability-sized shadow pages.
+ * Ordered triangles: four receiver pages, array layers or classic slots for shadows.
  */
 final class LightingBatch {
     // Shadow vertices are deliberately independent of receiver vertices: only these fields reach d1/d2.
@@ -24,7 +27,8 @@ final class LightingBatch {
     private int colorSlots = 4;
     private final float[] data = new float[CAPACITY * MAPPED_STRIDE];
     private final int[] handles = new int[8];
-    private final int[] planningHandles = new int[8];
+    private TextureArrayBundle colorArray;
+    private boolean planning;
 
     private static final class ReplayBatch {
         final Mesh mesh;
@@ -43,6 +47,7 @@ final class LightingBatch {
     int uploads;
     private final int[] normalHandles = new int[4], boundNormals = new int[4];
     private int normalTextures;
+    private final NormalMapBasis basis = new NormalMapBasis();
     private boolean mapped;
     private final Mesh mesh;
     private Mesh mappedMesh;
@@ -97,7 +102,7 @@ final class LightingBatch {
             return;
         }
         if (mappedMesh == null)
-            mappedMesh = new Mesh(false, CAPACITY, 0, new VertexAttribute(VertexAttributes.Usage.Position, 3, "a_position"),
+            mappedMesh = new Mesh(BatchFactory.vertexDataType(), false, CAPACITY, 0, new VertexAttribute(VertexAttributes.Usage.Position, 3, "a_position"),
                     new VertexAttribute(VertexAttributes.Usage.TextureCoordinates, 2, "a_uv"),
                     new VertexAttribute(VertexAttributes.Usage.Normal, 3, "a_normal"),
                     new VertexAttribute(VertexAttributes.Usage.ColorUnpacked, 4, "a_color"),
@@ -112,7 +117,7 @@ final class LightingBatch {
     }
 
     private static Mesh shadowMesh() {
-        return new Mesh(false, CAPACITY, 0,
+        return new Mesh(BatchFactory.vertexDataType(), false, CAPACITY, 0,
                 new VertexAttribute(VertexAttributes.Usage.Position, 3, "a_position"),
                 new VertexAttribute(VertexAttributes.Usage.TextureCoordinates, 2, "a_uv"),
                 new VertexAttribute(VertexAttributes.Usage.ColorUnpacked, 4, "a_color"),
@@ -134,7 +139,7 @@ final class LightingBatch {
                 new VertexAttribute(VertexAttributes.Usage.Generic, 3, "a_curveNormal"),
                 new VertexAttribute(VertexAttributes.Usage.Generic, 2, "a_surfaceMaterial"),
                 new VertexAttribute(VertexAttributes.Usage.Generic, 4, "a_surfaceRegion")};
-        return new Mesh(false, CAPACITY, 0, attributes);
+        return new Mesh(BatchFactory.vertexDataType(), false, CAPACITY, 0, attributes);
     }
 
     /**
@@ -167,6 +172,7 @@ final class LightingBatch {
         this.shader = shader;
         this.stats = stats;
         this.retainReplay = retainReplay;
+        colorArray = null;
         vertices = textures = 0;
         blend = -1;
         replayCount = 0;
@@ -185,56 +191,109 @@ final class LightingBatch {
         for (int i = 0; i < 4; i++) boundNormals[i] = 0;
     }
 
-    /**
-     * Allocation-free conservative batch plan, using the published light-independent caster topology.
-     */
+    void beginReceivers(ShaderProgram program, RenderStats stats, TextureArrayBundle array, boolean mapped) {
+        if (mapped) {
+            beginMapped(program, stats);
+        } else {
+            begin(program, stats);
+        }
+        colorArray = array;
+        colorSlots = array == null ? 4 : 1;
+    }
+
+    void beginShadows(ShaderProgram program, RenderStats stats, TextureArrayBundle array) {
+        begin(program, stats, true);
+        colorArray = array;
+        colorSlots = array == null ? shadowSlots : 1;
+    }
+
+    static int shadowVertices(LightingFrame.Caster caster) {
+        if (caster == null || caster.surface == null || caster.surface.vertices == null
+                || caster.surface.vertices.length % 8 != 0) {
+            throw new LightingAdmissionException("Shadow caster has no valid prepared geometry");
+        }
+        LightingSurface surface = caster.surface;
+        return surface.shadowVertices == null ? surface.vertices.length / 8 : surface.shadowVertexCount;
+    }
+
     int requiredReplayBatches(LightingFrame frame, com.badlogic.gdx.utils.IntArray candidates) {
-        int total = 0, textureCount = 0, batches = 0, material = -1, parameterCount = 0;
-        for (int i = 0; i < candidates.size; i++) {
-            LightingFrame.Caster caster = frame.casters.get(candidates.get(i));
-            if (caster == null || caster.surface == null || caster.surface.vertices == null || caster.surface.vertices.length % 8 != 0 ||
-                    caster.texture == 0 || TextureRegistry.getByHandle(caster.texture) == null)
-                throw new LightingAdmissionException("Shadow caster has no valid prepared geometry/texture");
-            int count = caster.surface.shadowVertices != null
-                    ? caster.surface.shadowVertexCount : caster.surface.vertices.length / 8;
-            if (count == 0) continue;
-            int next = ShaderRegistry.getSurface(caster.surface.materialShader) == null ? -1 : caster.surface.materialShader;
-            if (next != material || parameterCount >= ShaderParameterRows.DEFAULT_CAPACITY - 2) {
-                if (total > 0) batches++;
-                total = textureCount = parameterCount = 0;
-                material = next;
+        return requiredReplayBatches(frame, candidates, null);
+    }
+
+    /** Dry run over the selected casters. Shares material rows, slot admission and flush boundaries with draw. */
+    int requiredReplayBatches(LightingFrame frame, com.badlogic.gdx.utils.IntArray candidates, TextureArrayBundle array) {
+        beginShadows(null, null, array);
+        planning = true;
+        try {
+            for (int i = 0; i < candidates.size; i++) {
+                LightingFrame.Caster caster = frame.casters.get(candidates.get(i));
+                int count = shadowVertices(caster);
+                if (count == 0) {
+                    continue;
+                }
+                if (array == null) {
+                    Texture page = TextureRegistry.getByHandle(caster.texture);
+                    if (page == null || page.getTextureObjectHandle() == 0) {
+                        throw new LightingAdmissionException("Missing classic shadow texture " + caster.texture);
+                    }
+                }
+                material(caster.surface.materialShader, caster.surface.materialParameters);
+                colorSlot(caster.texture);
+                while (count > 0) {
+                    if (vertices == CAPACITY) {
+                        flush();
+                        colorSlot(caster.texture);
+                    }
+                    int n = Math.min(count, CAPACITY - vertices);
+                    vertices += n;
+                    count -= n;
+                }
             }
-            parameterCount++;
-            boolean found = false;
-            for (int j = 0; j < textureCount; j++)
-                if (planningHandles[j] == caster.texture) {
-                    found = true;
-                    break;
-                }
-            if (!found) {
-                if (textureCount == shadowSlots) {
-                    if (total > 0) batches++;
-                    total = textureCount = 0;
-                }
-                planningHandles[textureCount++] = caster.texture;
-            }
-            while (count > 0) {
-                if (total == CAPACITY) {
-                    batches++;
-                    total = 0;
-                    textureCount = 1;
-                    planningHandles[0] = caster.texture;
-                }
-                int n = Math.min(count, CAPACITY - total);
-                total += n;
-                count -= n;
+            flush();
+            return replayCount;
+        } finally {
+            planning = false;
+            abort();
+        }
+    }
+
+    private int colorSlot(int texture) {
+        if (colorArray != null) {
+            return LightingRenderer.colorLayer(colorArray, texture, false);
+        }
+        for (int i = 0; i < textures; i++) {
+            if (handles[i] == texture) {
+                return i;
             }
         }
-        return batches + (total == 0 ? 0 : 1);
+        if (textures == colorSlots) {
+            flush();
+        }
+        handles[textures] = texture;
+        return textures++;
+    }
+
+    /** End the synchronous twelve-face sequence without retaining the borrowed GPU snapshot. */
+    void finishShadows() {
+        colorArray = null;
+        retainReplay = false;
     }
 
     void replay() {
+        if (!retainReplay) {
+            return;
+        }
         shader.bind();
+        replayBound(shader, stats);
+    }
+
+    /** Only for immediate replay after binding the face program and its uniforms. */
+    void replayBound(ShaderProgram shader, RenderStats stats) {
+        if (!retainReplay) {
+            return;
+        }
+        this.shader = shader;
+        this.stats = stats;
         for (int i = 0; i < replayCount; i++) {
             ReplayBatch b = replayBatches.get(i);
             bindTextures(b.handles, b.textures);
@@ -259,7 +318,8 @@ final class LightingBatch {
     }
 
     void draw(LightingSurface surface, int texture, float u1, float v1, float u2, float v2, float color,
-              int blendMode, float[] quad, float offsetX, float offsetY, boolean shadow, boolean supported) {
+              int blendMode, float[] quad, float offsetX, float offsetY, boolean shadow, boolean supported,
+              FrameRenderQueue vfx, int entry) {
         if (blend != blendMode) {
             flush();
             blend = blendMode;
@@ -271,20 +331,12 @@ final class LightingBatch {
                         alpha ? GL20.GL_ONE_MINUS_SRC_ALPHA : GL20.GL_ZERO, GL20.GL_ONE, alpha ? GL20.GL_ONE_MINUS_SRC_ALPHA : GL20.GL_ZERO);
             }
         }
-        int slot = -1;
-        for (int i = 0; i < textures; i++)
-            if (handles[i] == texture) {
-                slot = i;
-                break;
-            }
-        if (slot < 0) {
-            if (textures == colorSlots) flush();
-            slot = textures;
-            handles[textures++] = texture;
-        }
+        int slot = colorSlot(texture);
         games.pixscape.runtime.service.NormalMapBinding normal = shadow ? null : surface.normalMap;
         int normalSlot = -1;
-        if (!shadow && mapped && normal != null) {
+        if (!shadow && mapped && normal != null && colorArray != null) {
+            normalSlot = colorArray.normalLayer(normal.textureHandle);
+        } else if (!shadow && mapped && normal != null) {
             for (int i = 0; i < normalTextures; i++)
                 if (normalHandles[i] == normal.textureHandle) {
                     normalSlot = i;
@@ -294,40 +346,21 @@ final class LightingBatch {
                 if (normalTextures == 4) {
                     flush();
                     normalTextures = 0;
-                    textures = 1;
-                    handles[0] = texture;
-                    slot = 0;
+                    slot = colorSlot(texture);
                 }
                 normalSlot = normalTextures;
                 normalHandles[normalTextures++] = normal.textureHandle;
             }
         }
-        float ex = 1, ey = 0, ux = 0, uy = 1;
+        boolean mirrorNormalX = surface.actor && (surface.rotated ? v1 > v2 : u1 > u2);
+        boolean mirrorNormalY = surface.actor && (surface.rotated ? u1 > u2 : v1 > v2);
+        boolean groundMap = normalSlot >= 0 && quad != null && surface.groundReceiver;
         if (normalSlot >= 0 && quad != null) {
-            float ax = (quad[6] - quad[0]) / normal.colorWidth, ay = (quad[7] - quad[1]) / normal.colorWidth;
-            float bx = (quad[2] - quad[0]) / normal.colorHeight, by = (quad[3] - quad[1]) / normal.colorHeight;
-            float determinant = ax * by - ay * bx, depthScale = (float) Math.sqrt(bx * bx + by * by);
-            // Normal covectors use the inverse transpose of the whole image transform.
-            // Image-up sets depth scale, matching LocalSurface transforms; uniform scale cancels.
-            if (Math.abs(determinant) > .000001f) {
-                float scale = depthScale / determinant;
-                ex = by * scale;
-                ey = -bx * scale;
-                ux = -ay * scale;
-                uy = ax * scale;
-            }
+            basis.set(normal, quad, groundMap, false, mirrorNormalX, mirrorNormalY);
         }
-        // Actor UV mirrors affect both the sampled normal and its tangent basis.
-        // Tiled retains its existing geometry/binding orientation.
-        boolean mirrorNormalX = surface.actor && u1 > u2;
-        boolean mirrorNormalY = surface.actor && v1 > v2;
-        if (mirrorNormalX) {
-            ex = -ex;
-            ey = -ey;
-        }
-        if (mirrorNormalY) {
-            ux = -ux;
-            uy = -uy;
+        int encodedSlot = groundMap ? NormalMapBasis.GROUND_OFFSET + normalSlot : normalSlot;
+        if (colorArray != null) {
+            encodedSlot = normalSlot < 0 ? 0 : groundMap ? -normalSlot : normalSlot;
         }
         int packed = NumberUtils.floatToIntColor(color);
         float r = (packed & 255) / 255f, g = ((packed >>> 8) & 255) / 255f, b = ((packed >>> 16) & 255) / 255f, a = ((packed >>> 24) & 255) / 255f;
@@ -338,9 +371,7 @@ final class LightingBatch {
         for (int i = 0; i < sourceLength; i += 8) {
             if (vertices == CAPACITY) {
                 flush();
-                textures = 1;
-                handles[0] = texture;
-                slot = 0;
+                slot = colorSlot(texture);
             }
             int o = vertices++ * stride;
             if (shadow) {
@@ -350,8 +381,8 @@ final class LightingBatch {
                     data[o + SHADOW_POSITION + 2] = source[i + 2];
                 } else System.arraycopy(source, i, data, o + SHADOW_POSITION, 3);
                 float u = source[i + 3], v = source[i + 4];
-                data[o + SHADOW_UV] = u1 + u * (u2 - u1);
-                data[o + SHADOW_UV + 1] = v2 + v * (v1 - v2);
+                data[o + SHADOW_UV] = u1 + (surface.rotated ? 1f - v : u) * (u2 - u1);
+                data[o + SHADOW_UV + 1] = v2 + (surface.rotated ? u : v) * (v1 - v2);
                 data[o + SHADOW_COLOR] = r;
                 data[o + SHADOW_COLOR + 1] = g;
                 data[o + SHADOW_COLOR + 2] = b;
@@ -365,8 +396,8 @@ final class LightingBatch {
                 data[o + SHADOW_STRIDE - 5] = parameterRows.currentId();
                 region(o + SHADOW_STRIDE - 4, u1, v1, u2, v2);
                 if (surface.actorShadowRectangle != null && source == surface.actorShadowRectangle.lightVertices) {
-                    data[o + SHADOW_UV] = u;
-                    data[o + SHADOW_UV + 1] = v;
+                    data[o + SHADOW_UV] = surface.rotated ? 1f - v : u;
+                    data[o + SHADOW_UV + 1] = surface.rotated ? u : v;
                     // Carry actor atlas bounds in color RGB and flags.z; alpha remains the image alpha multiplier.
                     data[o + SHADOW_COLOR] = u1;
                     data[o + SHADOW_COLOR + 1] = v2;
@@ -382,18 +413,35 @@ final class LightingBatch {
                 data[o + 2] = source[i + 2];
             } else System.arraycopy(source, i, data, o, 3);
             float u = source[i + 3], v = source[i + 4];
-            data[o + 3] = u1 + u * (u2 - u1);
-            data[o + 4] = v2 + v * (v1 - v2);
+            if (vfx != null) {
+                // Unlit VFX mask light with the six vertices of the native coverage quad.
+                int corner = ForwardTopology.CORNERS[i / 8];
+                if (vfx.hasVertexColors(entry)) {
+                    packed = NumberUtils.floatToIntColor(vfx.drawColor(entry, corner));
+                    r = (packed & 255) / 255f;
+                    g = ((packed >>> 8) & 255) / 255f;
+                    b = ((packed >>> 16) & 255) / 255f;
+                    a = (packed >>> 24) / 255f;
+                }
+                data[o + 3] = vfx.drawU(entry, corner);
+                data[o + 4] = vfx.drawV(entry, corner);
+            } else {
+                data[o + 3] = u1 + (surface.rotated ? 1f - v : u) * (u2 - u1);
+                data[o + 4] = v2 + (surface.rotated ? u : v) * (v1 - v2);
+            }
             if (mapped) {
+                if (groundMap && i == 24) {
+                    basis.set(normal, quad, true, true, mirrorNormalX, mirrorNormalY);
+                }
                 float nu = mirrorNormalX ? 1f - u : u;
                 float nv = mirrorNormalY ? 1f - v : v;
                 data[o + 18] = normalSlot < 0 ? 0 : normal.u0 + normal.ux * nu + normal.uy * nv;
                 data[o + 19] = normalSlot < 0 ? 0 : normal.v0 + normal.vx * nu + normal.vy * nv;
-                data[o + 20] = normalSlot;
-                data[o + 21] = ex;
-                data[o + 22] = ey;
-                data[o + 23] = ux;
-                data[o + 24] = uy;
+                data[o + 20] = encodedSlot;
+                data[o + 21] = basis.ux;
+                data[o + 22] = basis.uy;
+                data[o + 23] = basis.vx;
+                data[o + 24] = basis.vy;
             }
             if (htmlVertexCopies) {
                 data[o + 5] = source[i + 5];
@@ -445,9 +493,15 @@ final class LightingBatch {
 
     void flush() {
         if (vertices == 0) return;
+        if (planning) {
+            replayCount++;
+            vertices = textures = 0;
+            parameterRows.afterFlush();
+            return;
+        }
         shader.bind();
         bindTextures(handles, textures);
-        if (mapped) bindNormalTextures();
+        if (mapped && colorArray == null) { bindNormalTextures(); }
         Mesh active = mapped ? mappedMesh : mesh;
         if (retainReplay) {
             if (mapped || replayCount >= replayBatches.size)
@@ -456,7 +510,9 @@ final class LightingBatch {
             active = b.mesh;
             b.vertices = vertices;
             b.textures = textures;
-            System.arraycopy(handles, 0, b.handles, 0, textures);
+            if (colorArray == null) {
+                System.arraycopy(handles, 0, b.handles, 0, textures);
+            }
             if (b.parameters != null)
                 b.parameters.upload(parameterRows.data(), parameterRows.rowCount(), PARAMETER_UNIT);
         }
@@ -481,6 +537,11 @@ final class LightingBatch {
     }
 
     private void bindTextures(int[] source, int count) {
+        if (colorArray != null) {
+            colorArray.publicationToken();
+            colorArray.textureArray.bind(0);
+            return;
+        }
         for (int i = 0; i < count; i++) {
             Texture t = TextureRegistry.getByHandle(source[i]);
             if (t == null) throw new IllegalStateException("Lighting texture handle is not registered: " + source[i]);
@@ -510,6 +571,7 @@ final class LightingBatch {
         vertices = textures = replayCount = 0;
         blend = -1;
         retainReplay = false;
+        colorArray = null;
     }
 
     void dispose() {

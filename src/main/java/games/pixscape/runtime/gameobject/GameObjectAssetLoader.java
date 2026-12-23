@@ -2,8 +2,10 @@ package games.pixscape.runtime.gameobject;
 
 import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.utils.*;
+import games.pixscape.runtime.component.SurfaceLightingComponent;
 import games.pixscape.runtime.component.physics.PhysicsBodyComponent;
 import games.pixscape.runtime.component.physics.PhysicsJointComponent;
+import games.pixscape.runtime.hierarchy.GameObjectCompositionState;
 import games.pixscape.runtime.physics.PhysicsShapeData;
 import games.pixscape.runtime.property.PropertySet;
 import games.pixscape.runtime.render.SortKey64;
@@ -16,13 +18,50 @@ public final class GameObjectAssetLoader {
     private final Json json = createJson();
 
     public GameObjectAsset load(FileHandle file) {
+        return read(parse(file), file);
+    }
+
+    private static JsonValue parse(FileHandle file) {
         requireExtension(file);
-        if (!file.exists()) throw failure(file, "asset does not exist");
-        String serialized = file.readString("UTF-8");
-        JsonValue root = new JsonReader().parse(serialized);
+        if (!file.exists()) {
+            throw failure(file, "asset does not exist");
+        }
+        return new JsonReader().parse(file.readString("UTF-8"));
+    }
+
+    /** Snapshot of a declared resource, before the next scene's atlas is bound. */
+    public static final class Source {
+        private final FileHandle file;
+        private JsonValue document;
+        private GameObjectAsset asset;
+
+        public Source(FileHandle file) {
+            this.file = file;
+            document = parse(file);
+            // Keep the usual binding phase for definitions without Lighting data.
+            JsonValue entities = document.get("entities");
+            for (JsonValue node = entities == null ? null : entities.child; node != null; node = node.next) {
+                JsonValue lighting = node.get("surfaceLighting");
+                if (lighting != null && !lighting.isNull()) {
+                    validated();
+                    break;
+                }
+            }
+        }
+
+        GameObjectAsset validated() {
+            if (asset == null) {
+                asset = new GameObjectAssetLoader().read(document, file);
+                document = null;
+            }
+            return asset;
+        }
+    }
+
+    private GameObjectAsset read(JsonValue root, FileHandle file) {
         requireSchemaVersion(root, file);
-        rejectLayerComponents(root, file);
-        GameObjectAsset asset = json.fromJson(GameObjectAsset.class, serialized);
+        validateSerializedEntities(root, file);
+        GameObjectAsset asset = json.readValue(GameObjectAsset.class, root);
         validate(asset, file);
         return asset;
     }
@@ -41,12 +80,7 @@ public final class GameObjectAssetLoader {
 
     public GameObjectAsset fromJson(String serialized) {
         if (serialized == null) throw failure(null, "JSON is required");
-        JsonValue root = new JsonReader().parse(serialized);
-        requireSchemaVersion(root, null);
-        rejectLayerComponents(root, null);
-        GameObjectAsset asset = json.fromJson(GameObjectAsset.class, serialized);
-        validate(asset, null);
-        return asset;
+        return read(new JsonReader().parse(serialized), null);
     }
 
     public void validate(GameObjectAsset asset, FileHandle file) {
@@ -111,11 +145,10 @@ public final class GameObjectAssetLoader {
         for (GameObjectAsset.GameObjectEntityData entity : asset.entities) {
             validateObjectReferences(entity.customProperties, byId, file, entity.sourceEntityId);
         }
-        validatePhysics(asset, byId, file);
         validateJoints(asset, byId, file);
     }
 
-    private static void rejectLayerComponents(JsonValue root, FileHandle file) {
+    private static void validateSerializedEntities(JsonValue root, FileHandle file) {
         JsonValue entities = root.get("entities");
         if (entities == null || !entities.isArray()) return;
         for (JsonValue entity = entities.child; entity != null; entity = entity.next) {
@@ -123,6 +156,12 @@ public final class GameObjectAssetLoader {
                 JsonValue id = entity.get("sourceEntityId");
                 throw failure(file, "sourceEntityId " + (id != null ? id.asInt() : -1)
                         + " contains LayerComponent; Game Object entities are content.");
+            }
+            JsonValue lighting = entity.get("surfaceLighting");
+            JsonValue mode = lighting == null ? null : lighting.get("surface");
+            if (mode != null && (!mode.isString() || !SurfaceLightingComponent.Surface.accepts(mode.asString()))) {
+                throw failure(file, "sourceEntityId " + entity.getInt("sourceEntityId", -1)
+                        + " invalid surface " + mode + " (expected SPRITE or GROUND)");
             }
             JsonValue index = entity.get("entityIndex");
             if (index != null && index.has("layerIndex")) {
@@ -225,28 +264,6 @@ public final class GameObjectAssetLoader {
             } catch (IllegalArgumentException ex) {
                 throw failure(file, "sourceEntityId " + entity.sourceEntityId
                         + " has invalid Physics shape: " + ex.getMessage());
-            }
-        }
-    }
-
-    private static void validatePhysics(GameObjectAsset asset,
-                                        IntMap<GameObjectAsset.GameObjectEntityData> byId,
-                                        FileHandle file) {
-        for (GameObjectAsset.GameObjectEntityData entity : asset.entities) {
-            if (entity.physicsBody == null) continue;
-            int parentId = entity.parentSourceEntityId;
-            while (parentId != -1) {
-                GameObjectAsset.GameObjectEntityData parent = byId.get(parentId);
-                if (parent == null || parent.gameObject == null) {
-                    throw failure(file, "sourceEntityId " + entity.sourceEntityId
-                            + " has invalid Physics hierarchy parent");
-                }
-                if (Float.compare(parent.transform.scaleX, 1f) != 0
-                        || Float.compare(parent.transform.scaleY, 1f) != 0) {
-                    throw failure(file, "sourceEntityId " + entity.sourceEntityId
-                            + " requires every Game Object Physics ancestor scale to be (1,1)");
-                }
-                parentId = parent.parentSourceEntityId;
             }
         }
     }
@@ -389,7 +406,8 @@ public final class GameObjectAssetLoader {
             FileHandle file) {
         IntSet visiting = new IntSet();
         IntSet complete = new IntSet();
-        IntSet spatial = new IntSet();
+        IntIntMap owners = new IntIntMap();
+        IntSet scaledChains = new IntSet();
         IntArray path = new IntArray();
         for (GameObjectAsset.GameObjectEntityData entity : asset.entities) {
             int current = entity.sourceEntityId;
@@ -403,8 +421,29 @@ public final class GameObjectAssetLoader {
             }
             for (int i = path.size - 1; i >= 0; i--) {
                 GameObjectAsset.GameObjectEntityData data = byId.get(path.get(i));
-                if (data.spatialFootprint != null || spatial.contains(data.parentSourceEntityId)) {
-                    spatial.add(data.sourceEntityId);
+                int id = data.sourceEntityId;
+                int parent = data.parentSourceEntityId;
+                int owner = GameObjectCompositionState.resolveSpatialOwner(id,
+                        data.spatialFootprint != null, owners.get(parent, -1));
+                String error = data.surfaceLighting == null ? null : data.surfaceLighting.incompatibility(owner);
+                if (error != null) {
+                    String detail = assetLabel(data) + " surfaceLighting: " + error;
+                    if (owner >= 0) {
+                        detail += (owner == id ? " (own footprint, " : " (inherited footprint, ")
+                                + assetLabel(byId.get(owner)) + ")";
+                    }
+                    throw failure(file, detail);
+                }
+                boolean scaledParent = scaledChains.contains(parent);
+                if (scaledParent && data.physicsBody != null) {
+                    throw failure(file, "sourceEntityId " + id
+                            + " requires every Game Object Physics ancestor scale to be (1,1)");
+                }
+                if (scaledParent || data.transform.scaleX != 1f || data.transform.scaleY != 1f) {
+                    scaledChains.add(id);
+                }
+                if (owner >= 0) {
+                    owners.put(id, owner);
                     if (data.assetRef != null) {
                         // Match the animation component materialized by the Runtime spawner.
                         String clip = data.animation == null ? null
@@ -422,6 +461,12 @@ public final class GameObjectAssetLoader {
                 complete.add(data.sourceEntityId);
             }
         }
+    }
+
+    private static String assetLabel(GameObjectAsset.GameObjectEntityData entity) {
+        String name = entity.identity == null ? null : entity.identity.name;
+        return "sourceEntityId " + entity.sourceEntityId
+                + (name == null || name.isEmpty() ? "" : " '" + name + "'");
     }
 
     private static void validateObjectReferences(

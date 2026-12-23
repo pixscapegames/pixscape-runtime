@@ -1,5 +1,6 @@
 package games.pixscape.runtime.system;
 
+import games.pixscape.runtime.service.TextureRegistry;
 import com.artemis.World;
 import com.artemis.WorldConfigurationBuilder;
 import games.pixscape.runtime.render.*;
@@ -52,7 +53,9 @@ public class RenderMapCompositionSystemTest {
 
         fixture.tiledState.clearVisibleSlots();
         int[] firstCollision = fixture.addMap(1, 20, 9L, 10L);
-        int[] secondCollision = fixture.addMap(1 + SortKey64.MAX_TIE + 1, 20, 1L, 2L);
+        Assert.assertThrows(IllegalArgumentException.class,
+                () -> SortKey64.packLocalForBlend(1, 1, 0, 20, SortKey64.MAX_TIE + 1));
+        int[] secondCollision = fixture.addMapAtRank(2, 1, 20, 1L, 2L);
         fixture.process();
         fixture.assertTiledOrder(firstCollision[0], firstCollision[1],
                 secondCollision[0], secondCollision[1]);
@@ -83,7 +86,7 @@ public class RenderMapCompositionSystemTest {
         int below = fixture.addSprite(1, 10, BlendMode.ALPHA, 1);
         int[] refs = fixture.addMap(2, 20, 2L, 1L);
         int above = fixture.addSprite(3, 30, BlendMode.ALPHA, 3);
-        fixture.tiledState.textureHandle[refs[0]] = SortKey64.MAX_TEXTURE_HANDLE;
+        fixture.tiledState.textureHandle[refs[0]] = TextureRegistry.MAX_TEXTURE_HANDLE;
         fixture.tiledState.sortKey[refs[0]] = Long.MAX_VALUE;
 
         fixture.process();
@@ -96,7 +99,7 @@ public class RenderMapCompositionSystemTest {
 
     private static void assertMaterialPathCannotSplitMap(BlendMode mode) {
         Fixture fixture = new Fixture();
-        int below = fixture.addSprite(1, 10, mode, SortKey64.MAX_TEXTURE_HANDLE);
+        int below = fixture.addSprite(1, 10, mode, TextureRegistry.MAX_TEXTURE_HANDLE);
         int[] refs = fixture.addMap(2, 20, Long.MAX_VALUE, 0L, 100L);
         int above = fixture.addSprite(3, 30, mode, 1);
 
@@ -139,26 +142,30 @@ public class RenderMapCompositionSystemTest {
             ecsState.layerIndex[slot] = 0;
             ecsState.z[slot] = zIndex;
             ecsState.runtimeOrder[slot] = entityId;
-            ecsState.sortKey[slot] = SortKey64.packForBlend(
-                    1, blendMode.id, texture, 0, zIndex, entityId);
+            ecsState.sortKey[slot] = SortKey64.packLocalForBlend(
+                    1, blendMode.id, 0, zIndex, entityId);
             return slot;
         }
 
         int[] addMap(int mapEntityId, int zIndex, long... internalKeys) {
+            return addMapAtRank(mapEntityId, mapEntityId, zIndex, internalKeys);
+        }
+
+        int[] addMapAtRank(int mapEntityId, int rank, int zIndex, long... internalKeys) {
             int start = tiledState.getVisibleRefCount();
             int[] refs = new int[internalKeys.length];
             for (int i = 0; i < internalKeys.length; i++) {
                 int ref = tiledState.registerRef();
                 refs[i] = ref;
-                tiledState.setRenderDataForRef(
+                tiledState.setLocalRenderDataForRef(
                         ref, i + 1, 1, BlendMode.ALPHA.id, 0, 0, 0, internalKeys[i],
                         0f, 0f, 1f, 0f, 1f, 1f, 0f, 1f,
                         0f, 0f, 1f, 1f, 1f, 1f, RenderRepeatFlags.NONE);
                 tiledState.addVisibleRef(ref);
             }
-            long groupKey = SortKey64.packForBlend(
-                    1, BlendMode.ALPHA.id, 0, 0, zIndex, mapEntityId);
-            tiledState.addVisibleTileLayer(mapEntityId, 0, zIndex, groupKey, start, refs.length);
+            long groupKey = SortKey64.packLocalForBlend(
+                    1, BlendMode.ALPHA.id, 0, zIndex, rank);
+            tiledState.addLocalTileLayer(mapEntityId, 0, zIndex, groupKey, start, refs.length);
             return refs;
         }
 

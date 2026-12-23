@@ -17,9 +17,11 @@
 package games.pixscape.runtime.particle;
 
 import com.badlogic.gdx.Gdx;
+import games.pixscape.runtime.service.AtlasRegionMetadata;
 import com.badlogic.gdx.graphics.GL20;
 import com.badlogic.gdx.graphics.g2d.Batch;
 import com.badlogic.gdx.graphics.g2d.Sprite;
+import com.badlogic.gdx.graphics.g2d.TextureAtlas;
 import com.badlogic.gdx.math.MathUtils;
 import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.math.collision.BoundingBox;
@@ -82,6 +84,8 @@ public class ParticleEmitter {
 
     private float accumulator;
     private Array<Sprite> sprites;
+    private AtlasRegionMetadata[] images;
+    private boolean detached;
     private SpriteMode spriteMode = SpriteMode.single;
     /**
      * Emitter-owned particle storage retained for Runtime/Studio extraction compatibility.
@@ -92,6 +96,69 @@ public class ParticleEmitter {
     private float x, y;
     private String name;
     private Array<String> imagePaths;
+    // Runtime multipliers belong to this borrowed simulation, never to its template.
+    private float velocityFactor = 1, rateFactor = 1;
+    private float sizeX = 1, sizeY = 1, opacity = 1;
+    private int tint = -1;
+
+    public float sizeX() {
+        return sizeX;
+    }
+    public float sizeY() {
+        return sizeY;
+    }
+    public float opacity() {
+        return opacity;
+    }
+    public int tint() {
+        return tint;
+    }
+
+    void resetControls(ParticleEmitter template) {
+        velocityFactor = rateFactor = sizeX = sizeY = opacity = 1;
+        tint = -1;
+        angleValue.set(template.angleValue);
+        angleValue.setActive(template.angleValue.isActive());
+    }
+
+    void direction(ParticleEmitter template, float degrees, boolean mirror) {
+        ScaledNumericValue base = template.angleValue;
+        angleValue.set(base);
+        angleValue.setActive(base.isActive());
+        if (mirror) {
+            angleValue.setLow(180 - base.getLowMax(), 180 - base.getLowMin());
+            float high = base.isRelative() ? 0 : 180;
+            angleValue.setHigh(high - base.getHighMax(), high - base.getHighMin());
+        }
+        if (degrees != 0) {
+            angleValue.setLow(angleValue.getLowMin() + degrees, angleValue.getLowMax() + degrees);
+            if (!base.isRelative()) {
+                angleValue.setHigh(angleValue.getHighMin() + degrees, angleValue.getHighMax() + degrees);
+            }
+        }
+    }
+
+    void size(float x, float y) {
+        sizeX = x;
+        sizeY = y;
+    }
+
+    void speed(float factor) {
+        velocityFactor = factor;
+    }
+
+    void rate(float factor) {
+        rateFactor = factor;
+    }
+
+    void opacity(float factor) {
+        opacity = factor;
+    }
+
+    void tint(int rgba) {
+        tint = rgba;
+    }
+
     private int activeCount;
     private boolean[] active;
     private boolean firstUpdate;
@@ -126,6 +193,8 @@ public class ParticleEmitter {
     }
 
     public ParticleEmitter(ParticleEmitter emitter) {
+        images = emitter.images;
+        detached = emitter.detached;
         sprites = new Array<Sprite>(emitter.sprites);
         name = emitter.name;
         imagePaths = new Array<String>(emitter.imagePaths);
@@ -163,7 +232,9 @@ public class ParticleEmitter {
 
     /**
      * Returns the emitter-owned active-slot array used by Runtime extraction.
-     * The returned mutable array is borrowed and must not be retained or resized.
+     * Read only active slots. A particle is borrowed until death, reset, capacity change,
+     * pool return or effect invalidation. Reacquire after any of these events.
+     * The array must not be replaced or resized.
      */
     public boolean[] getActiveArray() {
         return active;
@@ -254,8 +325,8 @@ public class ParticleEmitter {
             }
 
             if (!done) {
-                emissionDelta += deltaMillis;
-                float emissionTime = emission + emissionDiff * emissionValue.getScale(durationTimer / (float) duration);
+                emissionDelta += rateFactor == 0 ? 0 : deltaMillis;
+                float emissionTime = rateFactor * (emission + emissionDiff * emissionValue.getScale(durationTimer / (float) duration));
                 if (emissionTime > 0) {
                     emissionTime = 1000 / emissionTime;
                     if (emissionDelta >= emissionTime) {
@@ -282,7 +353,13 @@ public class ParticleEmitter {
         this.activeCount = activeCount;
     }
 
+    final void requireClassicImages() {
+        ParticleImages.requireClassic(images != null || detached);
+    }
+
+    /** @throws IllegalStateException for native images, even without active particles */
     public void draw(Batch batch) {
+        requireClassicImages();
         if (premultipliedAlpha) {
             batch.setBlendFunction(GL20.GL_ONE, GL20.GL_ONE_MINUS_SRC_ALPHA);
         } else if (additive) {
@@ -304,8 +381,10 @@ public class ParticleEmitter {
     /**
      * Updates and draws the particles. This is slightly more efficient than calling {@link #update(float)} and
      * {@link #draw(Batch)} separately.
+     * @throws IllegalStateException before simulation for native images
      */
     public void draw(Batch batch, float delta) {
+        requireClassicImages();
         accumulator += delta * 1000;
         if (accumulator < 1) {
             draw(batch);
@@ -358,8 +437,8 @@ public class ParticleEmitter {
             restart();
         }
 
-        emissionDelta += deltaMillis;
-        float emissionTime = emission + emissionDiff * emissionValue.getScale(durationTimer / (float) duration);
+        emissionDelta += rateFactor == 0 ? 0 : deltaMillis;
+        float emissionTime = rateFactor * (emission + emissionDiff * emissionValue.getScale(durationTimer / (float) duration));
         if (emissionTime > 0) {
             emissionTime = 1000 / emissionTime;
             if (emissionDelta >= emissionTime) {
@@ -434,31 +513,54 @@ public class ParticleEmitter {
 
     /**
      * Returns the emitter-owned particle array used by Runtime extraction.
-     * The returned mutable array is borrowed and must not be retained or resized.
+     * Read only active slots. A particle is borrowed until death, reset, capacity change,
+     * pool return or effect invalidation. Reacquire after any of these events.
+     * The array must not be replaced or resized.
      */
     public Particle[] getParticles() {
         return particles;
     }
 
-    private void activateParticle(int index) {
-        Sprite sprite = null;
-        switch (spriteMode) {
-            case single:
-            case animated:
-                sprite = sprites.first();
-                break;
-            case random:
-                sprite = sprites.random();
-                break;
-        }
+    Particle nativeParticle(int index) {
+        return new Particle();
+    }
 
-        Particle particle = particles[index];
-        if (particle == null) {
-            particles[index] = particle = newParticle(sprite);
-            particle.flip(flipX, flipY);
-        } else {
-            particle.set(sprite);
+    final void copyFlips(ParticleEmitter source) {
+        flipX = source.flipX;
+        flipY = source.flipY;
+    }
+
+    final boolean nativeImages() {
+        return images != null && sprites.size == 0;
+    }
+
+    final void detachImages() {
+        detached = true;
+        images = null;
+        for (Particle particle : particles) {
+            if (particle != null) {
+                particle.detachImage();
+            }
         }
+    }
+
+    private void activateParticle(int index) {
+        int slot = spriteMode == SpriteMode.random ? MathUtils.random(imageCount() - 1) : 0;
+        Sprite sprite = images == null ? sprites.get(slot) : null;
+        Particle particle = particles[index];
+        boolean fresh = particle == null;
+        if (images != null) {
+            if (fresh) {
+                particles[index] = particle = nativeParticle(index);
+            }
+            particle.initialize(images[slot]);
+        } else if (fresh) {
+            particles[index] = particle = newParticle(sprite);
+        } else {
+            particle.copySprite(sprite);
+        }
+        particle.slot = slot;
+        particle.flip(flipX, flipY);
 
         float percent = durationTimer / (float) duration;
         int updateFlags = this.updateFlags;
@@ -486,8 +588,8 @@ public class ParticleEmitter {
             particle.angleSin = MathUtils.sinDeg(angle);
         }
 
-        float spriteWidth = sprite.getWidth();
-        float spriteHeight = sprite.getHeight();
+        float spriteWidth = sprite == null ? particle.getWidth() : sprite.getWidth();
+        float spriteHeight = sprite == null ? particle.getHeight() : sprite.getHeight();
 
         particle.xScale = xScaleValue.newLowValue() / spriteWidth;
         particle.xScaleDiff = xScaleValue.newHighValue() / spriteWidth;
@@ -525,7 +627,6 @@ public class ParticleEmitter {
         }
 
         float[] color = particle.tint;
-        if (color == null) particle.tint = color = new float[3];
         float[] temp = tintValue.getColor(0);
         color[0] = temp[0];
         color[1] = temp[1];
@@ -630,7 +731,7 @@ public class ParticleEmitter {
         }
 
         if ((updateFlags & UPDATE_VELOCITY) != 0) {
-            float velocity = (particle.velocity + particle.velocityDiff * velocityValue.getScale(percent)) * delta;
+            float velocity = (particle.velocity + particle.velocityDiff * velocityValue.getScale(percent)) * delta * velocityFactor;
 
             float velocityX, velocityY;
             if ((updateFlags & UPDATE_ANGLE) != 0) {
@@ -680,15 +781,21 @@ public class ParticleEmitter {
         }
 
         if ((updateFlags & UPDATE_SPRITE) != 0) {
-            int frame = Math.min((int) (percent * sprites.size), sprites.size - 1);
+            int count = imageCount();
+            int frame = Math.min((int) (percent * count), count - 1);
             if (particle.frame != frame) {
-                Sprite sprite = sprites.get(frame);
-                float prevSpriteWidth = particle.getWidth();
-                float prevSpriteHeight = particle.getHeight();
-                particle.setRegion(sprite);
-                particle.setSize(sprite.getWidth(), sprite.getHeight());
-                particle.setOrigin(sprite.getOriginX(), sprite.getOriginY());
-                particle.translate((prevSpriteWidth - sprite.getWidth()) * 0.5f, (prevSpriteHeight - sprite.getHeight()) * 0.5f);
+                particle.slot = frame;
+                if (images != null) {
+                    particle.animate(images[frame]);
+                } else {
+                    Sprite sprite = sprites.get(frame);
+                    float prevSpriteWidth = particle.getWidth();
+                    float prevSpriteHeight = particle.getHeight();
+                    particle.setRegion(sprite);
+                    particle.setSize(sprite.getWidth(), sprite.getHeight());
+                    particle.setOrigin(sprite.getOriginX(), sprite.getOriginY());
+                    particle.translate((prevSpriteWidth - sprite.getWidth()) * 0.5f, (prevSpriteHeight - sprite.getHeight()) * 0.5f);
+                }
                 particle.frame = frame;
             }
         }
@@ -709,18 +816,69 @@ public class ParticleEmitter {
     }
 
     public void setPosition(float x, float y) {
-        if (attached) {
+        setPosition(x, y, false);
+    }
+
+    void setPosition(float x, float y, boolean whole) {
+        if (attached || whole) {
             float xAmount = x - this.x;
             float yAmount = y - this.y;
             boolean[] active = this.active;
-            for (int i = 0, n = active.length; i < n; i++)
-                if (active[i]) particles[i].translate(xAmount, yAmount);
+            for (int i = 0, n = active.length; i < n; i++) {
+                if (active[i]) {
+                    particles[i].translate(xAmount, yAmount);
+                }
+            }
         }
         this.x = x;
         this.y = y;
     }
 
+    int imageCount() {
+        return images == null ? sprites.size : images.length;
+    }
+
+    String boundImageName(int slot) {
+        if (images == null || slot >= images.length || images[slot] == null) {
+            return null;
+        }
+        return images[slot].regionName();
+    }
+
+    void bindImages(AtlasRegionMetadata[] next) {
+        if (next == images) {
+            return;
+        }
+        images = next;
+        if (sprites.size > 0) {
+            sprites = new Array<>();
+        }
+        for (Particle p : particles) {
+            if (p != null) {
+                if (p.slot >= next.length) {
+                    p.slot = 0;
+                }
+                p.bind(next[p.slot]);
+            }
+        }
+    }
+
+    boolean transferredFrom(ParticleEmitter template) {
+        return images != null && template.images == null;
+    }
+
+    void restoreImages(ParticleEmitter template) {
+        if (template.images != null) {
+            bindImages(template.images);
+        }
+    }
+
+    /**
+     * Borrows sprites for a classic emitter.
+     * @throws IllegalStateException if this emitter uses native scene images
+     */
     public void setSprites(Array<Sprite> sprites) {
+        requireClassicImages();
         this.sprites = sprites;
         if (sprites.size == 0) return;
         for (int i = 0, n = particles.length; i < n; i++) {
@@ -729,14 +887,17 @@ public class ParticleEmitter {
             Sprite sprite = null;
             switch (spriteMode) {
                 case single:
+                    particle.slot = 0;
                     sprite = sprites.first();
                     break;
                 case random:
-                    sprite = sprites.random();
+                    particle.slot = MathUtils.random(sprites.size - 1);
+                    sprite = sprites.get(particle.slot);
                     break;
                 case animated:
                     float percent = 1 - particle.currentLife / (float) particle.life;
                     particle.frame = Math.min((int) (percent * sprites.size), sprites.size - 1);
+                    particle.slot = particle.frame;
                     sprite = sprites.get(particle.frame);
                     break;
             }
@@ -754,12 +915,18 @@ public class ParticleEmitter {
      * {@link #setSprites(Array)} must have been set before calling this method
      */
     public void preAllocateParticles() {
-        if (sprites.isEmpty())
+        if (imageCount() == 0) {
             throw new IllegalStateException("ParticleEmitter.setSprites() must have been called before preAllocateParticles()");
+        }
         for (int index = 0; index < particles.length; index++) {
             Particle particle = particles[index];
             if (particle == null) {
-                particles[index] = particle = newParticle(sprites.first());
+                if (images != null) {
+                    particles[index] = particle = nativeParticle(index);
+                    particle.initialize(images[0]);
+                } else {
+                    particles[index] = particle = newParticle(sprites.first());
+                }
                 particle.flip(flipX, flipY);
             }
         }
@@ -778,7 +945,12 @@ public class ParticleEmitter {
         return allowCompletion;
     }
 
+    /**
+     * Returns the mutable sprite list of a classic emitter.
+     * @throws IllegalStateException if this emitter uses native scene images
+     */
     public Array<Sprite> getSprites() {
+        requireClassicImages();
         return sprites;
     }
 
@@ -970,12 +1142,16 @@ public class ParticleEmitter {
     }
 
     public void setFlip(boolean flipX, boolean flipY) {
+        boolean changeX = this.flipX != flipX;
+        boolean changeY = this.flipY != flipY;
         this.flipX = flipX;
         this.flipY = flipY;
         if (particles == null) return;
         for (int i = 0, n = particles.length; i < n; i++) {
             Particle particle = particles[i];
-            if (particle != null) particle.flip(flipX, flipY);
+            if (particle != null) {
+                particle.flip(changeX, changeY);
+            }
         }
     }
 
@@ -1280,7 +1456,11 @@ public class ParticleEmitter {
         return Float.parseFloat(readString(reader, name));
     }
 
-    public static class Particle extends Sprite {
+    /** A mutable quad owned by an emitter slot. Its identity does not identify a future occupant. */
+    public static class Particle extends ParticleQuad {
+        Particle() {
+        }
+
         protected int life, currentLife;
         protected float xScale, xScaleDiff;
         protected float yScale, yScaleDiff;
@@ -1291,11 +1471,48 @@ public class ParticleEmitter {
         protected float transparency, transparencyDiff;
         protected float wind, windDiff;
         protected float gravity, gravityDiff;
-        protected float[] tint;
+        protected float[] tint = new float[3];
         protected int frame;
 
+        /** Zero-based selection in this emitter's image list, including random and animated modes. */
+        public int getImageSlot() {
+            return slot;
+        }
+
         public Particle(Sprite sprite) {
-            super(sprite);
+            copySprite(sprite);
+        }
+
+        // Copy values only. The emitter or external application owns the texture.
+        private void copySprite(Sprite sprite) {
+            resetClassicOrientation();
+            useClassic(sprite.getTexture());
+            float ox = sprite.getOriginX();
+            float oy = sprite.getOriginY();
+            float x = sprite.getX();
+            float y = sprite.getY();
+            float w = sprite.getWidth();
+            float h = sprite.getHeight();
+            if (sprite instanceof TextureAtlas.AtlasSprite) {
+                TextureAtlas.AtlasRegion r = ((TextureAtlas.AtlasSprite) sprite).getAtlasRegion();
+                ox -= r.offsetX;
+                oy -= r.offsetY;
+                x += r.offsetX;
+                y += r.offsetY;
+                w = r.getRotatedPackedWidth() * w / r.originalWidth;
+                h = r.getRotatedPackedHeight() * h / r.originalHeight;
+            }
+            setOrigin(ox, oy);
+            setScale(sprite.getScaleX(), sprite.getScaleY());
+            setRotation(sprite.getRotation());
+            setBounds(x, y, w, h);
+            getColor().set(sprite.getColor());
+            System.arraycopy(sprite.getVertices(), 0, getVertices(), 0, 20);
+        }
+
+        private void setRegion(Sprite sprite) {
+            useClassic(sprite.getTexture());
+            classicFrame(sprite.getVertices());
         }
     }
 
