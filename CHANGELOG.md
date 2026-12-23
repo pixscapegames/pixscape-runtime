@@ -1,114 +1,56 @@
 # Changelog
 
-## Unreleased
+## [0.5.0]
 
-* Find published scene roots by source asset with `api.gameObjects().findRoots("enemy")`.
+### Breaking changes
+* Both Runtime modules now require Java 21. Rebuild applications and update bundled JVMs. See the [Java migration notes](pixscape-runtime-teavm/INTEGRATION.md#migrating-the-java-baseline).
+* TeaVM replaces GWT for web builds. Removed the GWT module descriptor and super-source files. The web module still uses the non-transitive `gdx-box2d-gwt` Java binary. See [Migration from GWT](pixscape-runtime-teavm/INTEGRATION.md#migration-from-gwt).
+* Repack scenes with normal maps in the matching version of Pixscape Studio, export the project again and recompile consumers. Both lighting paths now read normal maps from the world texture array.
+* Removed `AssetRegionRef.region()` and `CommonBatch.draw(Texture, Quad)`, including the inherited world and screen overloads. Draw an `AssetsAPI.region(...)` reference directly. For a separate LibGDX batch, use `AssetsAPI.createPixmap(ref)` and dispose of both the pixmap and the texture you create.
+* Native scene particles reject classic texture, sprite and LibGDX `Batch` operations before changing state. Use `CommonBatch.draw(particle)` or `ParticlesAPI.copyQuad(...)`. Standalone classic effects are unchanged.
+* Expert render clients must rebuild cached sort keys, use `captureLocal` with a local order independent of texture handles, pass an integer rank to `addParticleQuad` and set VFX priority at insertion. See [Render order and VFX migration](RUNTIME_API_SUPPORT_POLICY.md#render-order-and-vfx-migration).
+* Custom `PixscapeAPI` implementations must provide `layers()` and `render()`. Custom `AnimationDefinition` implementations must provide `clipInfo(String)`. Update and recompile custom `RenderAPI`, `AssetsAPI`, `ParticlesAPI` and `CommonBatch` implementations. See the [API support policy](RUNTIME_API_SUPPORT_POLICY.md).
 
-* Require a declared default HUD at READY. Failed activation now fails both progressive and
-  synchronous loading. Scenes without a default HUD remain valid. After a late failure,
-  start a new load on the same engine.
+### Added
+* Added the optional `pixscape-runtime-teavm` module for WebGL2 builds targeting JavaScript and WasmGC. The bundled Gradle convention discovers Artemis components, injection fields and nested JSON models in game projects and dependency JARs. See the [TeaVM integration guide](pixscape-runtime-teavm/INTEGRATION.md).
+* Added `PixscapeAPI.actions()` for movement, rotation, scaling, fades and delays with LibGDX interpolations. Combine reusable actions with `sequence`, `parallel`, `repeat`, `forever` and `run`. One token controls the composition. Actions capture their starting values on the next positive update. A conflicting action replaces the entire composition on that entity.
+* Added target tracking, path following, arcs and orbits. `PixscapeAPI.camera()` supports actor tracking, offsets, dead zones, smoothing, bounds, zoom and shake.
+* Added `PixscapeAPI.layers()` for layer lookup, visibility, Spatial participation, point conversion, camera centers and visible bounds. `PixscapeAPI.coordinates()` converts between world, screen and HUD coordinates. Acquire both at `READY` and reacquire them after scene replacement.
+* Added a standalone [EventBus](RUNTIME_API_SUPPORT_POLICY.md#deferred-gameplay-events) for deferred events carrying points or entity IDs and positions. On Java 21, publishing and delivering events with preallocated channels and non-allocating listeners measured zero allocated bytes on the calling thread after warm-up.
+* Added `gameObjects().findRoots("enemy")` to find scene roots by source asset. Use `GameObjectFactory.requireMemberInfo(name)` to check animations, initial placement and Spatial ownership before spawning.
+* Added `PixscapeAPI.render()` for custom drawing in the sorted world pass and before or after the HUD. `RenderAPI.represent()` draws before, after or instead of a sprite. `RenderAPI.actor()` registers a Spatial actor without creating a sprite or entity.
+* Added reusable `Quad` geometry with local UVs, per-corner colors, pivot transforms and 20-float import and export. World and screen batches accept image references, quads and vertex ranges.
+* Added zero-based `AssetsAPI.region(assetId, frameIndex)` with immutable frame metadata and validity checks. `AssetsAPI.createPixmap(region)` returns a caller-owned RGBA8888 copy.
+* Added `ParticlesAPI.createSource(effectPath)` to control independent emissions. Use `copyPrepared` and `releaseCopy` for application-controlled simulation or `copyQuad` to capture particle geometry.
+* Added `PixscapeEngine.setVfxReserve(int)` to prepare UV and color storage before `READY` on future scene loads, even without declared effects. The default reserve is 16,384 quads. Storage grows on demand. Explicit budgets still apply after visibility checks.
 
-* Add a standalone [EventBus](RUNTIME_API_SUPPORT_POLICY.md#deferred-gameplay-events) for deferred entity positions and points.
+### Animation and lighting
+* Added `AnimationFacade.hasAnimation(...)` to check an animation and clip without changing playback. A null clip selects the authored default. Use `addAnimation(int)` or `addAnimation(String)` to associate an available animation with one live sprite, then select it with `play` or `setAnimation`. Third-party facades throw `UnsupportedOperationException` unless they override these methods.
+* Added `AnimationDefinition.clipInfo(name)` and `defaultClipInfo()` for immutable clip bounds, frame counts, duration at the authored FPS and horizontal flip. Use `setLocalFrame` or `sampleClip` on the animation facade for manual playback.
+* Sprites keep a stable logical rectangle across clips and assets. The optional `reference` stores native `width`, `height` and the support point `x`, `y` in pixels. Without it, the initial clip defines the reference once. Resizing changes the pixel ratio for every clip.
+* Set `anchorX` and `anchorY` together in untrimmed pixels from the bottom left, before flipping. Omit both to center each frame. Zero is an explicit value. Drawing and culling account for trim, signed transforms and overflow while Spatial zones retain the logical reference.
+* Added `SpriteFacade.altitude()` and `setAltitude(float)` for classic sprites and animations. The image, light receiver and shadow caster move together in world pixels without changing the transform.
+* Added independent `sceneAtlasMinFilter`, `sceneAtlasMagFilter`, `hudAtlasMinFilter` and `hudAtlasMagFilter` settings. Each defaults to `Linear` and accepts `Nearest`. `PixscapeEngine.applyFilter(min, mag)` temporarily overrides scene sampling. Scene publication, array reconstruction and context restoration reapply the project settings.
 
-* Run Artemis discovery for named gdx-teavm JavaScript and WasmGC targets,
-  including release builds without a prior development build. Re-extract
-  the Gradle convention from the updated Web JAR.
+### Changed
+* Native world pages stream directly into one texture array. Use equal page sizes, reserve one layer for white and keep exported pages accessible for pixel copies and reconstruction. Explicit LibGDX atlases remain independent.
+* Removed the 4,095-handle limit. Scene handles increase monotonically and expire when the scene retires. Use indexed frame metadata for native scenes. Compatible atlas repacks preserve the active animation frame and live particles.
+* Both lighting paths sample the scene color array for shadow depth. Changes between color pages no longer split shadow draws. Multipass lighting and ambient contributions use the same array. Lighting resources are prepared before `READY`.
+* Stable 58-bit sort keys preserve submission order for equal keys across atlas repacks. VFX extraction processes contiguous runs column by column while preserving frame snapshots and draw order.
+* Tiled chunks store one-based positions in 16 bits for up to 65,535 cells and 32 bits for larger chunks.
+* `publishToMavenLocal` publishes both modules with sources and Javadoc. [centralBundleZip](RELEASE.md) prepares a signed archive for manual upload to Maven Central.
 
-* **Breaking JVM change.** Both Runtime modules now require Java 21.
-  Rebuild applications and update bundled runtimes. See the [Java migration notes](pixscape-runtime-teavm/INTEGRATION.md#migrating-the-java-baseline).
+### Fixed
+* If a scene declares a default HUD, activation must succeed before `READY`. Both synchronous and progressive loads report failures. Scenes without a default HUD remain valid. After a late failure, start a new load on the same engine.
+* Restored animated sprites in WebGL2 scenes. Signed sizes preserve pivots and orientation. At zero FPS, new frame selections still appear, including reverse clips and atlas replacements.
+* Animation updates now precede world geometry. Clips without Spatial overrides inherit the visual's initial occlusion rectangle and shadow pivot until edited. Game Object members can play newly associated animations immediately.
+* The multipass renderer isolates blend equations, depth testing and face culling. It restores these states and the depth write mask even if drawing stops early.
+* `RenderAPI.worldToScreen()` keeps using the current World's camera until the next World is built, including during progressive loading. Screen buffers are released after the last screen producer's phase ends, even if world producers remain.
+* Artemis discovery now runs for named TeaVM targets, including release builds without a prior development build. Extract the Gradle convention again after updating the web JAR.
+* Fixed reflection and class retention for scenes, prefabs, tileset properties, effects and HUD progress bars on TeaVM. Games can remove duplicate registration and retention rules. Added a WasmGC workaround for annotated fields on TeaVM 0.17.1.
 
-* **Breaking for GWT consumers.** Remove the GWT module descriptor and
-  super-source files. Follow the [TeaVM migration guide](pixscape-runtime-teavm/INTEGRATION.md#migration-from-gwt).
-  The Web module still needs the non-transitive `gdx-box2d-gwt` Java binary.
-  The common and Web modules retain their sources and Javadoc artifacts.
 
-* Publish the common Runtime and optional TeaVM module together with
-  `publishToMavenLocal`. Both provide Java 21 binaries, sources and Javadoc.
-  Use [centralBundleZip](RELEASE.md) to prepare a signed, non-SNAPSHOT
-  distribution locally. The task performs no upload.
-
-* Provide TeaVM reflection and class retention for standard scene data,
-  prefab records, tileset properties, effects and HUD progress bars in the
-  Web module. Games using those formats can remove duplicate policies,
-  service registrations and prefab class lists.
-
-* Add an optional TeaVM integration for WebGL2 JavaScript and WasmGC builds.
-  The bundled Gradle convention discovers Artemis components, injection
-  fields and nested JSON models in game projects and dependency JARs.
-  Include a targeted WasmGC workaround for annotated fields on TeaVM 0.17.1.
-  See [the integration notes](pixscape-runtime-teavm/INTEGRATION.md).
-* Protect the original multipass world draw from inherited blend equations,
-  depth testing and face culling. Restore those states and the depth write mask
-  when the pass finishes or aborts.
-
-* Schedule movement, rotation, scale, alpha and delays through `PixscapeAPI.actions()`.
-  Definitions are reusable. Each execution captures its own start on the next positive
-  update. Compose actions with `sequence`, `parallel`, `repeat`, `forever` and `run`.
-  A single token controls the composition. Starting a conflicting action replaces
-  the entire composition on that entity.
-
-* Inspect a prepared Game Object before spawning with `GameObjectFactory.requireMemberInfo(name)`.
-  Check authored animations and copy the initial placement and Spatial ownership into reusable storage.
-
-* Read immutable clip bounds, frame counts, duration at authored FPS and horizontal flip with
-  `AnimationDefinition.clipInfo(name)` and `defaultClipInfo()`. Third-party implementations
-  of `AnimationDefinition` must implement `clipInfo(String)` when recompiling.
-
-* Configure world VFX storage for future scene loads with `PixscapeEngine.setVfxReserve(int)`.
-  An explicit reserve prepares UV and color snapshots before READY even in scenes without
-  declared effects. The default remains 16,384 quads. Storage grows on demand.
-
-* Animated Spatial visuals inherit their own initial occlusion rectangle and shadow pivot when a clip has no override. A first change creates an independent variant. Game Object members can play newly associated animations immediately.
-
-* Animated sprites load in WebGL2 scenes again. Signed logical sizes preserve the pivot and drawing orientation. Zero FPS freezes time while still displaying new selections, including reverse clips and atlas replacements.
-
-* Use `AnimationFacade.addAnimation(int)` or `addAnimation(String)` to associate an exported animation with one live sprite without interrupting playback. The asset must already be available in the entity's atlas. Select it separately with `play` or `setAnimation`. Third-party facades inherit defaults that throw `UnsupportedOperationException`.
-
-* Sprite animations keep a stable logical rectangle across clips and assets. The optional entity `reference` stores native `width`, `height` and support `x`, `y` in reference pixels. Absent references initialize once from the active creation clip. Optional paired clip `anchorX` and `anchorY` use untrimmed bottom-left pixels before flipping. Omit both for per-frame centering. Zero is explicit. Logical resizing changes the pixel ratio for every clip. The visual quad and culling bounds include trim, signed transforms and overflow, while Spatial zones retain their logical reference. Animation now publishes before world geometry.
-
-* Use `engine.api().layers()` from scene READY to resolve names, query visibility and Spatial admission, convert world points between layers and find the camera center. Reacquire after scene replacement. Implementors of `PixscapeAPI` must add `layers()` and recompile.
-
-* Animate classic images and animations with `SpriteFacade.altitude()` and `setAltitude(float)`. The visual, light receiver and shadow caster rise together in world pixels while the transform stays fixed.
-
-* Read `sceneAtlasMinFilter`, `sceneAtlasMagFilter`, `hudAtlasMinFilter` and `hudAtlasMagFilter` independently. Each defaults to `Linear` and accepts `Nearest`. Scene publication, reconstruction and context restoration reapply project sampling, including on retained color pages. A game can still override scene sampling temporarily with `PixscapeEngine.applyFilter(min, mag)`.
-
-* Stream native world pages directly into one texture array. Use equal page sizes and allow one layer for white. Keep exports accessible for pixel copies and reconstruction. Explicit classic atlases remain independent.
-* Remove the 4,095 handle ceiling. Scene handles are monotonic and expire on retirement. Recompile expert integrations and use frame metadata for native scenes.
-
-* Forward and multipass lighting sample normal maps from the world array. Repack and re-export scenes with normal maps in the matching Studio. Recompile consumers. Lighting activation uses the scene publication prepared before READY.
-* Tiled chunks store one-based positions in 16 bits up to 65,535 cells and use 32 bits for larger chunks.
-
-* Breaking change. Removed `AssetRegionRef.region()` and `CommonBatch.draw(Texture, Quad)`, including the inherited world and screen overloads. Migrate and recompile callers. Use `AssetsAPI.region(...)` and draw the reference directly. For a separate LibGDX batch, call `AssetsAPI.createPixmap(ref)` and own both the pixmap and the texture you create from it.
-* Native scene particles reject classic texture, sprite and Batch operations before changing state. Draw application particles with `CommonBatch.draw(particle)` or capture them with `ParticlesAPI.copyQuad`. Standalone classic effects keep their existing behavior.
-
-* Copy prepared particle effects for application-controlled simulation, draw active particles and capture reusable quads. Custom ParticlesAPI and CommonBatch implementations must implement the new methods and recompile.
-
-* Extract an independent, caller-owned RGBA8888 image from a scene frame with `AssetsAPI.createPixmap(region)`. Custom `AssetsAPI` implementations must implement this new method.
-
-* Draw a scene-owned Spatial actor with RenderAPI.actor(SpatialActorDef, ActorProducer) without creating a sprite or entity. Custom RenderAPI implementations must implement actor and recompile.
-
-* Attach WorldBatch drawings to a live sprite with RenderAPI.represent(). Draw before, after or instead of its native image at the same resolved position. Custom RenderAPI implementations must supply the new method.
-
-* Keep `RenderAPI.worldToScreen()` on the current World's camera until the next World build, including during progressive loading.
-* Release screen drawing buffers after the last screen producer is removed and its phase completes, even when world producers remain registered.
-
-* Register custom world and screen drawing with PixscapeAPI.render(). Recompile custom PixscapeAPI implementations and supply the new scene-bound RenderAPI. Draw images, reusable quads and vertex ranges before or after HUD rendering or in the sorted world pass.
-
-* Breaking change. Recompile expert render clients. Use `captureLocal` with a handle-free local order and supply an integer rank to `addParticleQuad`. Raw composition keys were removed. Stable 58-bit composition preserves submission order across equal keys and atlas repacks. The 16,384 VFX slots are an initial reserve. Explicit budgets still apply after visibility checks.
-* Expert API break. Recompile callers, migrate local key construction and declare VFX priority at insertion. See [the rendering migration](RUNTIME_API_SUPPORT_POLICY.md#render-order-and-vfx-migration).
-
-* Extract contiguous VFX runs column by column while preserving frame snapshots and draw order.
-
-* Added `games.pixscape.runtime.api.Quad` for reusable CPU geometry with local UVs, per-corner colors, pivot transforms and twenty-float import and export.
-
-* Sprite animations and native particles use indexed atlas frames. Compatible repacks keep the active frame and live particles. Explicit LibGDX sprite access remains available.
-
-* Legacy lighting and standard ambient contributions now sample the scene color array. Normal maps keep their own texture slots.
-* Forward and Legacy now sample the scene color array for both shadow depths. Shadow replay no longer splits on native color page changes.
-
-* Added indexed per-frame atlas metadata and zero-based `AssetsAPI.region(assetId, frameIndex)`. Region references share immutable values and report publication validity.
-
-## [0.2.5-SNAPSHOT]
+## [0.2.5]
 
 ### Custom properties
 * Added `TiledAPI.tilesetProperties(int)` for O(1), allocation-free access to global tileset properties using existing tileset asset IDs. Missing tilesets return null; present empty tilesets return an empty set. Published snapshots, including nested CLASS/LIST/ENUM values, are read-only and remain valid after replacement.
@@ -133,8 +75,6 @@
 * Renamed tile-layer APIs: `TiledMapRef` becomes `TiledLayerRef`, `map()` becomes `layer()`, `TiledMapFacade` becomes `TiledLayerFacade`, and `TiledMapLayerData` becomes `TiledLayerData`.
 
 ### Added
-* Added `AnimationFacade.hasAnimation(int, String)` and `hasAnimation(String, String)` to check entity capability, animation ownership, exact clip resolution and entity-atlas availability without mutation. A null clip selects the authored default, matching the corresponding `play` overloads.
-* Added one-shot `PixscapeEngine.applyFilter(min, mag)` for current scene color atlas pages and an existing texture array after scene readiness, on the Runtime/GL thread. Both filters accept only `Nearest` or `Linear`; mipmap filters are unsupported. Publication/rebuild restores Linear; independent normal-map, font and HUD resources are unaffected.
 * Added `PixscapeEngine.hasScene(String)` to check exact scene declarations after project loading, without accessing files, loading a scene or changing the active scene.
 * SpriteFacade exposes per-instance `flipX()`, `flipY()` and idempotent `setFlip(x, y)` for sprites and animations. Runtime-only state survives asset/clip/frame and atlas binding changes, composes with signed scale, and mirrors UV content without changing transforms, children or physics. Spatial rectangles/shadows follow effective UVs; actor normal sampling and tangent directions now follow the same orientation in both lighting paths. Flip state is excluded from serialization.
 * EntityRef exposes the published composition parent, direct children and descendants, including prepared spawns. Navigation offers independent snapshots and reusable caller-owned arrays; spawn-time GameObjectInstance inventories retain their existing semantics.
