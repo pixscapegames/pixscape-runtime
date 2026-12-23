@@ -13,7 +13,7 @@ Build scenes in Pixscape Studio and write gameplay in Java. Use altitude, spatia
 
 [Documentation](https://pixscape.games/docs) · [Studio Free](https://github.com/pixscapegames/pixscape-studio-free) · [Changelog](CHANGELOG.md)
 
-[![Pixscape — Enchanted Forest](https://raw.githubusercontent.com/lrobbens/lrobbens/5418af6b5a14f668ad77162400faa8a9e360361f/pixscape.gif)](https://pixscape.games/)
+[![Pixscape — Enchanted Forest](assets/readme/pixscape.gif)](https://pixscape.games/)
 
 ## What you can build
 
