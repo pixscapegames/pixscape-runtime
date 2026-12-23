@@ -16,7 +16,7 @@ command. Run it again after changing the Runtime.
 Both publications use the same development version from `appVersion`.
 This snapshot is for Maven Local. It is not a Maven Central release. The local task needs no signing key.
 Use the value of `appVersion` from the Runtime's `gradle.properties`. For a new game, set
-`pixscapeRuntimeVersion=0.5.0-SNAPSHOT` in `gradle.properties` and configure
+`pixscapeRuntimeVersion=0.5.0` in `gradle.properties` and configure
 the repositories in `settings.gradle`. The filter restricts Maven Local to the two Pixscape coordinates. An existing game can use the same repository filter in
 its project repositories instead.
 
