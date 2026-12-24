@@ -35,6 +35,8 @@ tasks.named('test', Test).configure {
   dependsOn reservedPlacementTest
   useJUnit()
   filter { excludeTestsMatching placementMeasurement }
+  inputs.dir('examples/minimal-export')
+  exclude '**/MinimalExportGlSmokeTest.class'
   exclude '**/HudMaterializerGlSmokeTest.class'
   exclude '**/TextraHudBatchGlPrototypeTest.class'
   exclude '**/ShaderParameterBatchGlSmokeTest.class'
@@ -43,6 +45,17 @@ tasks.named('test', Test).configure {
   exclude '**/AmbientContributionGlSmokeTest.class'
   exclude '**/AmbientContributionOptimizationGlTest.class'
   exclude '**/LightingInfluenceBoundsGlTest.class'
+}
+
+tasks.register('minimalExportGlSmoke', Test) {
+  description = 'Checks the minimal export against the desktop GL framebuffer.'
+  group = 'verification'
+  testClassesDirs = sourceSets.test.output.classesDirs
+  classpath = sourceSets.test.runtimeClasspath
+  inputs.dir('examples/minimal-export')
+  useJUnit()
+  include '**/MinimalExportGlSmokeTest.class'
+  shouldRunAfter tasks.named('test')
 }
 
 tasks.register('hudGlSmoke', Test) {

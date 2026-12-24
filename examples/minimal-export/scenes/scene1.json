@@ -7,13 +7,15 @@
     "games.pixscape.runtime.component.TransformComponent": "TransformComponent",
     "games.pixscape.runtime.component.VisibilityComponent": "VisibilityComponent",
     "games.pixscape.runtime.component.DimensionsComponent": "DimensionsComponent",
+    "games.pixscape.runtime.component.OrientedBoundsComponent": "OrientedBoundsComponent",
+    "games.pixscape.runtime.component.AABBComponent": "AABBComponent",
     "games.pixscape.runtime.component.AssetRefComponent": "AssetRefComponent",
     "games.pixscape.runtime.component.TextureRegionComponent": "TextureRegionComponent",
     "games.pixscape.runtime.component.RenderMaterialComponent": "RenderMaterialComponent"
   },
   "archetypes": {
     "1": ["LayerComponent", "PixscapeIdentityComponent", "VisibilityComponent"],
-    "2": ["EntityIndexComponent", "PixscapeIdentityComponent", "TransformComponent", "VisibilityComponent", "DimensionsComponent", "AssetRefComponent", "TextureRegionComponent", "RenderMaterialComponent"]
+    "2": ["EntityIndexComponent", "PixscapeIdentityComponent", "TransformComponent", "VisibilityComponent", "DimensionsComponent", "OrientedBoundsComponent", "AABBComponent", "AssetRefComponent", "TextureRegionComponent", "RenderMaterialComponent"]
   },
   "entities": {
     "0": {

@@ -1,10 +1,16 @@
 package games.pixscape.runtime.loading;
 
+import com.artemis.Aspect;
 import com.artemis.World;
 import com.artemis.WorldConfiguration;
 import com.artemis.managers.WorldSerializationManager;
+import com.artemis.utils.IntBag;
 import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.graphics.g2d.TextureAtlas;
+import games.pixscape.runtime.component.AABBComponent;
+import games.pixscape.runtime.component.AssetRefComponent;
+import games.pixscape.runtime.component.OrientedBoundsComponent;
+import games.pixscape.runtime.component.PixscapeIdentityComponent;
 import games.pixscape.runtime.configuration.RuntimeConfig;
 import games.pixscape.runtime.gameobject.GameObjectAssetLoader;
 import games.pixscape.runtime.hud.HudScreenAsset;
@@ -19,6 +25,7 @@ import org.junit.Assume;
 import org.junit.Test;
 
 import java.io.File;
+import java.util.function.Consumer;
 
 /**
  * GL-free loading evidence for the published example and the optional local demo corpus.
@@ -41,7 +48,7 @@ public class PublishedExportLoadTest {
     public void minimalExampleLoadsWithRuntimeAndAtlasDescriptor() {
         FileHandle root = new FileHandle(new File("examples/minimal-export"));
         Assert.assertTrue(root.child("project.json").exists());
-        loadEveryScene(root);
+        loadEveryScene(root, PublishedExportLoadTest::assertSquareGeometry);
         TextureAtlas.TextureAtlasData atlas = new TextureAtlas.TextureAtlasData(
                 root.child("atlases/scene1.atlas"), root.child("atlases"), false);
         Assert.assertEquals(1, atlas.getPages().size);
@@ -70,7 +77,21 @@ public class PublishedExportLoadTest {
         }
     }
 
+    private static void assertSquareGeometry(World world) {
+        IntBag sprites = world.getAspectSubscriptionManager().get(Aspect.all(AssetRefComponent.class)).getEntities();
+        Assert.assertEquals(1, sprites.size());
+        int sprite = sprites.get(0);
+        Assert.assertEquals(1, world.getMapper(AssetRefComponent.class).get(sprite).assetId);
+        Assert.assertEquals("Square", world.getMapper(PixscapeIdentityComponent.class).get(sprite).name);
+        Assert.assertTrue("Square needs oriented bounds", world.getMapper(OrientedBoundsComponent.class).has(sprite));
+        Assert.assertTrue("Square needs an AABB", world.getMapper(AABBComponent.class).has(sprite));
+    }
+
     private static void loadEveryScene(FileHandle root) {
+        loadEveryScene(root, world -> {});
+    }
+
+    private static void loadEveryScene(FileHandle root, Consumer<World> verifyScene) {
         RuntimeConfig project = RuntimeProjectIO.loadProject(root);
         RuntimeProjectIO.loadAnimations(root, new AnimationRegistry());
         RuntimeProjectIO.loadTileAnimations(root, new TileAnimationRegistry());
@@ -82,6 +103,7 @@ public class PublishedExportLoadTest {
                 FileHandle scene = root.child(project.scenesDir).child(meta.file);
                 SceneLoader.loadScene(world, scene, true, meta);
                 TiledMapOwnership.validateWorld(world);
+                verifyScene.accept(world);
                 String tag = meta.file.substring(0, meta.file.lastIndexOf('.'));
                 TextureAtlas.TextureAtlasData atlas = new TextureAtlas.TextureAtlasData(
                         root.child(project.atlasesDir).child(tag + ".atlas"),
