@@ -29,9 +29,19 @@ public final class HudDocumentCodec {
     }
 
     public String write(HudDocumentV1 document) {
+        return serialize(document, false);
+    }
+
+    /** Deterministic JSON for in-memory snapshots. File output retains its readable formatting. */
+    public String writeCompact(HudDocumentV1 document) {
+        return serialize(document, true);
+    }
+
+    private String serialize(HudDocumentV1 document, boolean compact) {
         if (document == null) throw new IllegalArgumentException("HUD document is required.");
         try {
-            return createJson().prettyPrint(document);
+            Json json = createJson();
+            return compact ? json.toJson(document) : json.prettyPrint(document);
         } catch (RuntimeException failure) {
             throw failure(HudDocumentLoadCode.WRITE_FAILURE, MEMORY_SOURCE,
                     "Unable to serialize HUD document.", failure);
@@ -89,7 +99,7 @@ public final class HudDocumentCodec {
         requireUniformCellConstraints(root, source);
 
         try {
-            HudDocumentV1 document = createJson().fromJson(HudDocumentV1.class, serialized);
+            HudDocumentV1 document = createJson().readValue(HudDocumentV1.class, root);
             if (document == null) {
                 throw failure(HudDocumentLoadCode.DESERIALIZATION_FAILURE, source,
                         "HUD document did not deserialize to an object in " + source + ".", null);

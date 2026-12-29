@@ -204,6 +204,47 @@ public class HudDocumentCodecTest {
     }
 
     @Test
+    public void compactSnapshotsPreserveEscapesFloatsDefaultsAndReadableFileOutput() throws Exception {
+        HudDocumentV1 source = codec.read(fixture("managed-table.json"));
+        source.root.actor.width = 129.375f;
+        source.root.tooltip = new HudTooltipData();
+        source.root.tooltip.text = "line\n\"quoted\" \\ \t\u00e9";
+        String readable = codec.write(source);
+        String snapshot = codec.writeCompact(source);
+
+        Assert.assertEquals(snapshot, codec.writeCompact(source));
+        Assert.assertFalse(snapshot.contains("\n"));
+        Assert.assertTrue(snapshot.contains("\"uniformX\":false"));
+        Assert.assertNotEquals(readable, snapshot);
+        HudDocumentV1 restored = codec.read(snapshot);
+        Assert.assertEquals(source.root.actor.width, restored.root.actor.width, 0f);
+        Assert.assertEquals(source.root.tooltip.text, restored.root.tooltip.text);
+        Assert.assertEquals(snapshot, codec.writeCompact(restored));
+        FileHandle target = new FileHandle(temporaryFolder.newFile());
+        codec.write(target, restored);
+        Assert.assertEquals(readable, target.readString("UTF-8"));
+        Assert.assertEquals(readable, codec.write(codec.read(target)));
+    }
+
+    @Test
+    public void unknownFieldsKeepTheSourceAndDeserializationCauseForTextAndFile() throws Exception {
+        String json = "{\"schemaVersion\":2,\"root\":{\"unknownProperty\":true}}";
+        FileHandle file = new FileHandle(temporaryFolder.newFile());
+        file.writeString(json, false, "UTF-8");
+
+        HudDocumentLoadException textFailure = Assert.assertThrows(HudDocumentLoadException.class,
+                () -> codec.read(json));
+        HudDocumentLoadException fileFailure = Assert.assertThrows(HudDocumentLoadException.class,
+                () -> codec.read(file));
+        Assert.assertEquals("<memory>", textFailure.source());
+        Assert.assertEquals(file.path(), fileFailure.source());
+        Assert.assertEquals(HudDocumentLoadCode.DESERIALIZATION_FAILURE, textFailure.code());
+        Assert.assertEquals(textFailure.code(), fileFailure.code());
+        Assert.assertNotNull(textFailure.getCause());
+        Assert.assertNotNull(fileFailure.getCause());
+    }
+
+    @Test
     public void fileWriterAndReaderRoundTrip() throws Exception {
         HudDocumentV1 source = codec.read(fixture("stack.json"));
         File target = temporaryFolder.newFolder("nested").toPath()
