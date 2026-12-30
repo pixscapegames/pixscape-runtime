@@ -8,6 +8,7 @@ import games.pixscape.runtime.api.ActionTarget;
 import games.pixscape.runtime.api.CameraAPI;
 import games.pixscape.runtime.api.ECSAPI;
 import games.pixscape.runtime.api.EntityRef;
+import games.pixscape.runtime.api.PixscapeApiImpl;
 import games.pixscape.runtime.api.Motion.Anchor;
 import games.pixscape.runtime.api.TiledLayerFacade;
 import games.pixscape.runtime.engine.ActionExecutions.Channel;
@@ -168,7 +169,7 @@ final class SceneCamera implements CameraAPI {
         // An early direct sync already supplied this frame's view to gameplay.
         boolean due = !synced || smoothing > 0;
         synced = false;
-        if (isFollowing() && !touring && due && dt > 0 && Float.isFinite(dt)) {
+        if (isFollowing() && !touring && due && dt > 0) {
             track(dt);
             publish();
         }
@@ -179,7 +180,7 @@ final class SceneCamera implements CameraAPI {
         if (target instanceof EntityRef) {
             try {
                 MotionDestination.readEntity((EntityRef) target, anchor, 0, 0, point);
-            } catch (IllegalStateException missingAnchor) {
+            } catch (PixscapeApiImpl.UnavailableTransform | ActionExecutions.RejectedSample missingAnchor) {
                 stopFollowing();
                 return;
             }

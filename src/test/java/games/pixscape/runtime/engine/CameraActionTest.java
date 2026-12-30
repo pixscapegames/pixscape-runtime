@@ -183,6 +183,32 @@ public class CameraActionTest {
     }
 
     @Test
+    public void aDeadFollowTargetIsReleasedEvenBeforeAnotherFrame() throws Exception {
+        try (Harness h = new Harness(asset())) {
+            h.ready();
+            class Point extends Vector2 implements games.pixscape.runtime.api.ActionTarget {
+                boolean live = true;
+
+                @Override
+                public boolean alive() {
+                    return live;
+                }
+            }
+            Point point = new Point();
+            point.set(5, 6);
+            var camera = h.engine.api().camera().follow(point);
+            point.live = false;
+            assertFalse(camera.isFollowing());
+            point.set(17, 18);
+            point.live = true;
+            h.engine.update(1);
+            assertFalse(camera.isFollowing());
+            assertEquals(5, camera.x(), 0);
+            assertEquals(6, camera.y(), 0);
+        }
+    }
+
+    @Test
     public void retirementAndRecyclingNeverAdoptAnotherTargetOrCamera() throws Exception {
         try (Harness h = new Harness(asset()); Harness other = new Harness(asset())) {
             assertThrows(IllegalStateException.class, () -> h.engine.api().camera());

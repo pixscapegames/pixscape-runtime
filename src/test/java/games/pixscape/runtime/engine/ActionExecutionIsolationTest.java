@@ -59,6 +59,8 @@ public class ActionExecutionIsolationTest {
         try (Harness h = new Harness(asset())) {
             h.ready();
             var actions = h.engine.api().actions();
+            EntityRef next = target(h.engine, 0);
+            Probe probe = new Probe(next);
             class Target implements games.pixscape.runtime.api.ActionTarget {
                 long first, replacement;
 
@@ -68,12 +70,55 @@ public class ActionExecutionIsolationTest {
                         return true;
                     }
                     actions.cancel(first);
-                    replacement = actions.start(new com.badlogic.gdx.math.Vector2(), actions.delay(1));
+                    replacement = h.engine.actions().start(next, probe.timer(1));
                     return false;
                 }
             }
             Target target = new Target();
             target.first = actions.start(target, actions.delay(1));
+            Object slot = field(h.engine.actions(), "first");
+            assertFalse(actions.isRunning(target.first));
+            assertSame(slot, field(h.engine.actions(), "first"));
+            actions.cancel(target.first);
+            assertTrue(actions.isRunning(target.replacement));
+            h.engine.update(1);
+            h.engine.update(1);
+            assertFalse(actions.isRunning(target.replacement));
+            assertEquals(1, probe.finishes);
+            assertSame(next, probe.finished);
+        }
+    }
+
+    @Test
+    public void cancelDuringPositionCaptureCannotWriteWithTheReplacementToken() throws Exception {
+        try (Harness h = new Harness(asset())) {
+            h.ready();
+            var actions = h.engine.api().actions();
+            class Target implements games.pixscape.runtime.api.ActionTarget.Position {
+                long first, replacement;
+
+                @Override
+                public float x() {
+                    actions.cancel(first);
+                    replacement = actions.start(this, actions.delay(1));
+                    return 0;
+                }
+
+                @Override
+                public float y() {
+                    return 0;
+                }
+
+                @Override
+                public void setPosition(float x, float y) {
+                    fail("A canceled action cannot write through a reused slot.");
+                }
+            }
+            Target target = new Target();
+            target.first = actions.start(target, actions.moveTo(5, 6, 1));
+            Object slot = field(h.engine.actions(), "first");
+            h.engine.update(.5f);
+            assertSame(slot, field(h.engine.actions(), "first"));
             assertFalse(actions.isRunning(target.first));
             assertTrue(actions.isRunning(target.replacement));
             h.engine.update(1);

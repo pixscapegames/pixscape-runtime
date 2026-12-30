@@ -63,6 +63,18 @@ public final class SpatialTileOrderCompiler {
         target.publish(rankByCell, nodeCount, segmentCount, edgeCount);
     }
 
+    // Diagnostic sample only. Equivalent segments may have been coalesced across structures.
+    void copyAnchorSamples(int width, int[] byCell) {
+        for (int i = 0; i < segmentCount; i++) {
+            int node = segmentNode[i];
+            int cell = nodeGy[node] * width + nodeGx[node];
+            int structure = segmentStructure[i];
+            if (byCell[cell] == 0 || structure < byCell[cell]) {
+                byCell[cell] = structure;
+            }
+        }
+    }
+
     int[] compileGraphForTest(int layerEntity, int[] gx, int[] gy, int[] from, int[] to) {
         if (gx.length != gy.length || from.length != to.length) throw new IllegalArgumentException();
         isometricOrder = true;

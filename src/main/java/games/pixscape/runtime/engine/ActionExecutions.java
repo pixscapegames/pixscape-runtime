@@ -30,6 +30,17 @@ final class ActionExecutions implements EntitySubscription.SubscriptionListener 
         }
     }
 
+    /** A documented sample refusal. Unexpected failures still reach the caller. */
+    static final class RejectedSample extends IllegalArgumentException {
+        RejectedSample(String reason) {
+            super(reason);
+        }
+
+        RejectedSample(Throwable cause) {
+            super(cause);
+        }
+    }
+
     /** Reusable description. Elapsed time and target belong exclusively to an execution. */
     static class Definition implements ActionDefinition {
         static final double RUNNING = -1d;
@@ -118,7 +129,7 @@ final class ActionExecutions implements EntitySubscription.SubscriptionListener 
         boolean complete, synced;
 
         boolean live(long expected) {
-            return token == expected && ActionTargets.alive(target, attached);
+            return token == expected && ActionTargets.alive(target, attached) && token == expected;
         }
 
         void rewind() {
@@ -366,7 +377,7 @@ final class ActionExecutions implements EntitySubscription.SubscriptionListener 
         if (first == null) {
             return;
         }
-        if (!(dt > 0f) || !Float.isFinite(dt)) {
+        if (dt <= 0f) {
             // A paused update consumes this frame's sample too.
             for (Execution entry = first; entry != null; entry = entry.next) {
                 entry.synced = false;
@@ -403,7 +414,8 @@ final class ActionExecutions implements EntitySubscription.SubscriptionListener 
         double unused;
         try {
             unused = definition.advance(entry, dt);
-        } catch (IllegalArgumentException | IllegalStateException invalidSample) {
+        } catch (RejectedSample | PixscapeApiImpl.RejectedTransform
+                 | PixscapeApiImpl.UnavailableTransform invalidSample) {
             // A changed pose authority or rejected property must not stop unrelated actions.
             cancel(token);
             return;

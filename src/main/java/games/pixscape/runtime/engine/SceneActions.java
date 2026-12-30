@@ -276,13 +276,13 @@ final class SceneActions implements ActionsAPI {
             float weight = weight(curve, progress, done);
             float value = done ? to : (float) (from + ((double) to - from) * weight);
             if (!Float.isFinite(value)) {
-                throw new IllegalArgumentException("Invalid property sample.");
+                throw new ActionExecutions.RejectedSample("Invalid property sample.");
             }
             if (entry.live(token)) {
                 try {
                     properties[0].set(value);
                 } catch (RuntimeException failure) {
-                    throw new IllegalStateException("Action setter failed.", failure);
+                    throw new ActionExecutions.RejectedSample(failure);
                 }
             }
         }
@@ -296,10 +296,10 @@ final class SceneActions implements ActionsAPI {
         try {
             weight = curve.apply(progress);
         } catch (RuntimeException failure) {
-            throw new IllegalArgumentException("Action interpolation failed.", failure);
+            throw new ActionExecutions.RejectedSample(failure);
         }
         if (!Float.isFinite(weight)) {
-            throw new IllegalArgumentException("Invalid action interpolation result.");
+            throw new ActionExecutions.RejectedSample("Invalid action interpolation result.");
         }
         return weight;
     }
@@ -317,7 +317,7 @@ final class SceneActions implements ActionsAPI {
             try {
                 task.run();
             } catch (RuntimeException failure) {
-                throw new IllegalStateException("Action callback failed.", failure);
+                throw new ActionExecutions.RejectedSample(failure);
             }
         }
     }
@@ -374,14 +374,14 @@ final class SceneActions implements ActionsAPI {
 
         private static void finite(float x, float y) {
             if (!Float.isFinite(x) || !Float.isFinite(y)) {
-                throw new IllegalArgumentException("Invalid tween sample.");
+                throw new ActionExecutions.RejectedSample("Invalid tween sample.");
             }
         }
 
         private float endpoint(float start, float value) {
             float end = relative ? start + value : value;
             if (!Float.isFinite(end)) {
-                throw new IllegalArgumentException("Non-finite action destination.");
+                throw new ActionExecutions.RejectedSample("Non-finite action destination.");
             }
             return end;
         }
@@ -414,11 +414,18 @@ final class SceneActions implements ActionsAPI {
         @Override
         void apply(Execution entry, float progress, boolean firstStep, boolean done) {
             Object target = entry.target;
-            if (firstStep) {
-                validate(target, null);
-                capture(entry);
-            }
             long token = entry.token;
+            if (firstStep) {
+                // Both validation and capture can call a mobile's getters and recycle this slot.
+                validate(target, null);
+                if (entry.token != token) {
+                    return;
+                }
+                capture(entry);
+                if (entry.token != token) {
+                    return;
+                }
+            }
             boolean pulse = channel == Channel.SCALE && relative;
             float fraction = pulse ? 1f - Math.abs(2f * progress - 1f) : progress;
             float weight = weight(curve, fraction, pulse ? fraction == 1f || done : done);
@@ -426,7 +433,9 @@ final class SceneActions implements ActionsAPI {
                 return;
             }
             if (channel == Channel.ALPHA) {
-                ActionTargets.require(target, channel, x, y);
+                if (target instanceof EntityRef entity && !entity.sprite().exists()) {
+                    throw new ActionExecutions.RejectedSample("Sprite lost during action.");
+                }
                 float alpha = sample(entry.startX, x, weight, done);
                 if (tint == null) {
                     ActionTargets.alpha(target, alpha);
@@ -449,6 +458,9 @@ final class SceneActions implements ActionsAPI {
             finite(a, b);
             switch (channel) {
                 case ZOOM:
+                    if (a <= 0f) {
+                        throw new ActionExecutions.RejectedSample("Invalid zoom sample.");
+                    }
                     ((SceneCamera) target).zoom(a);
                     break;
                 case POSITION:

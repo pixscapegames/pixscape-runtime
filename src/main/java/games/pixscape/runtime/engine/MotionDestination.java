@@ -2,7 +2,7 @@ package games.pixscape.runtime.engine;
 
 import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.scenes.scene2d.Actor;
-import games.pixscape.runtime.api.ActionAnchor;
+import games.pixscape.runtime.api.PixscapeApiImpl;
 import games.pixscape.runtime.api.ActionTarget.LayerPoint;
 import games.pixscape.runtime.api.ActionTarget.Pose;
 import games.pixscape.runtime.api.ActionTarget.Point;
@@ -46,7 +46,9 @@ final class MotionDestination {
         }
     }
 
-    static boolean read(Execution entry, Object source, Anchor anchor, float imageX, float imageY, Space space) {
+    static boolean read(Execution entry, Object source, Anchor anchor, float imageX, float imageY,
+                        Space space, float angle, float sx, float sy) {
+        long token = entry.token;
         Vector2 out = entry.point;
         Object mobile = entry.target;
         CoordinatesAPI coordinates = entry.coordinates;
@@ -60,29 +62,36 @@ final class MotionDestination {
             } else {
                 LayerPoint point = (LayerPoint) source;
                 if (anchor == null) {
-                    ActionAnchor.imageToWorld((Pose) source, imageX, imageY, out);
+                    PixscapeApiImpl.actionImageToWorld((Pose) source, imageX, imageY, angle, sx, sy, out);
                 } else {
                     out.set(point.x(), point.y());
                 }
                 from = point.layer();
             }
-            if (hud) {
-                if (!coordinates.worldToHud(from, out.x, out.y, out)) {
-                    return false;
+            if (entry.token != token) {
+                return false;
+            }
+            MotionAction.checkPoint(out);
+            int to = mobile instanceof LayerPoint ? ((LayerPoint) mobile).layer()
+                    : mobile instanceof EntityRef ? ((EntityRef) mobile).renderOrder().layerIndex() : from;
+            if (entry.token != token) {
+                return false;
+            }
+            try {
+                if (hud) {
+                    if (!coordinates.worldToHud(from, out.x, out.y, out)) {
+                        return false;
+                    }
+                } else if (from != to) {
+                    if (mobile instanceof LayerPoint || source instanceof LayerPoint) {
+                        entry.clock.layers().convertPoint(from, to, out);
+                    } else if (!coordinates.worldToScreen(from, out.x, out.y, out)
+                            || !coordinates.screenToWorld(to, out.x, out.y, out)) {
+                        return false;
+                    }
                 }
-            } else if (mobile instanceof LayerPoint || (source instanceof LayerPoint && mobile instanceof EntityRef)) {
-                int to = mobile instanceof LayerPoint ? ((LayerPoint) mobile).layer()
-                        : ((EntityRef) mobile).renderOrder().layerIndex();
-                if (from != to) {
-                    entry.clock.layers().convertPoint(from, to, out);
-                }
-            } else if (mobile instanceof EntityRef) {
-                EntityRef receiver = (EntityRef) mobile;
-                int to = receiver.renderOrder().layerIndex();
-                if (from != to && (!coordinates.worldToScreen(from, out.x, out.y, out)
-                        || !coordinates.screenToWorld(to, out.x, out.y, out))) {
-                    return false;
-                }
+            } catch (IllegalArgumentException invalidLayer) {
+                throw new ActionExecutions.RejectedSample(invalidLayer);
             }
         } else if (source instanceof Actor) {
             Actor actor = (Actor) source;
@@ -97,8 +106,16 @@ final class MotionDestination {
             if (mobile instanceof EntityRef || mobile instanceof LayerPoint) {
                 int layer = mobile instanceof LayerPoint ? ((LayerPoint) mobile).layer()
                         : ((EntityRef) mobile).renderOrder().layerIndex();
-                if (!coordinates.hudToWorld(layer, out.x, out.y, out)) {
+                if (entry.token != token) {
                     return false;
+                }
+                MotionAction.checkPoint(out);
+                try {
+                    if (!coordinates.hudToWorld(layer, out.x, out.y, out)) {
+                        return false;
+                    }
+                } catch (IllegalArgumentException invalidLayer) {
+                    throw new ActionExecutions.RejectedSample(invalidLayer);
                 }
             }
         } else {
@@ -113,6 +130,7 @@ final class MotionDestination {
         } else if (mobile instanceof EntityRef) {
             EntityRef parent = ((EntityRef) mobile).parent();
             if (parent != null) {
+                MotionAction.checkPoint(out);
                 parent.transform().worldToLocal(out.x, out.y, out);
             }
         }
@@ -129,7 +147,7 @@ final class MotionDestination {
             pose.bottomCenter(out);
         } else if (anchor == Anchor.FOOTPRINT) {
             if (!entity.spatial().center(out)) {
-                throw new IllegalStateException("Spatial anchor was lost.");
+                throw new ActionExecutions.RejectedSample("Spatial anchor was lost.");
             }
         } else if (entity.parent() == null) {
             ActionTargets.checkTransform(entity);

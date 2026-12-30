@@ -30,6 +30,9 @@ public class SpatialOrthoRoofTest {
         int face = f.faces.membershipFace[f.faces.anchorMembershipHead[anchor]];
         assertTrue(f.faces.roofSupport[face]);
         assertEquals(-1, f.faces.faceCompiledIndex[face]);
+        assertEquals(-1, f.faces.membershipNext[f.faces.anchorMembershipHead[anchor]]);
+        assertEquals(1, f.order.anchorStructureId(6, 5));
+        assertEquals(0, f.order.anchorStructureId(5, 5));
         assertEquals(108, f.faces.screenMinX[face], 0);
         assertEquals(112, f.faces.screenMaxX[face], 0);
         assertEquals(80, f.faces.surfaceMinY[face], 0);

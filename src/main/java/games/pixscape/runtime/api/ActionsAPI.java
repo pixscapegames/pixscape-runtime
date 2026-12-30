@@ -15,7 +15,9 @@ import com.badlogic.gdx.math.Vector2;
  * may overshoot, and are not called at completion, which writes the exact endpoint.
  * Alpha alone is clamped. A non-finite result, an exception from the curve, a lost
  * capability or a forbidden write cancels that action without applying the sample.
- * A custom curve must be safe to share across executions.</p>
+ * A custom curve must be safe to share across executions. A follow samples inherited
+ * channels before changing the mobile. Side effects of custom Java target methods
+ * cannot be rolled back.</p>
  *
  * <p>Destinations can be EntityRef, Actor, Vector2 or ActionTarget.Point. Visual
  * anchors read the last published pose. An unparented origin reads current authored
@@ -74,13 +76,17 @@ public interface ActionsAPI {
 
     /**
      * Sample a standalone direct follow now, including while paused. Skips its next clock sample.
-     * No callbacks, simulation or time advancement. False for expired actions or an unavailable projection.
+     * Does not advance simulation or run scheduled tasks. Sampling may call target methods.
+     * False for expired actions, a rejected sample or an unavailable projection.
      */
     default boolean sync(long action) {
         throw new UnsupportedOperationException("Immediate follow is unavailable.");
     }
 
-    /** False for unknown, canceled, completed or retired executions. */
+    /**
+     * Checks target liveness, which may call user code and retire the execution.
+     * False for unknown, canceled, completed or retired executions.
+     */
     boolean isRunning(long token);
 
     /** Immediately stops the action. Unknown and expired tokens have no effect. */

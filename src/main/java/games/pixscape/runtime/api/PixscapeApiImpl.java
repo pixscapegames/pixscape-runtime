@@ -8,6 +8,7 @@ import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.OrthographicCamera;
 import com.badlogic.gdx.graphics.Pixmap;
+import com.badlogic.gdx.math.MathUtils;
 import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.physics.box2d.Body;
@@ -1395,6 +1396,33 @@ public final class PixscapeApiImpl implements PixscapeAPI {
 
     }
 
+    /** INTERNAL. Use the same sampled axes for the attachment point and inherited channels. */
+    public static Vector2 actionImageToWorld(ActionTarget.Pose pose, float x, float y,
+                                            float angle, float sx, float sy, Vector2 out) {
+        float dx = (x - pose.originX()) * sx;
+        float dy = (y - pose.originY()) * sy;
+        float cos = MathUtils.cos(angle), sin = MathUtils.sin(angle);
+        return out.set(pose.x() + dx * cos - dy * sin, pose.y() + dx * sin + dy * cos);
+    }
+
+    /** INTERNAL. A value rejected by a transform constraint, including during an action. */
+    public static final class RejectedTransform extends IllegalArgumentException {
+        private RejectedTransform(String message) {
+            super(message);
+        }
+
+        private RejectedTransform(IllegalArgumentException reason) {
+            super(reason.getMessage(), reason);
+        }
+    }
+
+    /** INTERNAL. A pose is unavailable for projection or owned by Physics. */
+    public static final class UnavailableTransform extends IllegalStateException {
+        private UnavailableTransform(String message) {
+            super(message);
+        }
+    }
+
     /** INTERNAL. Validate the existing capability without creating a component or writing a pose. */
     private static TransformFacadeImpl actionTransform(EntityRef target) {
         if (!(target instanceof EntityRefImpl)) {
@@ -1402,7 +1430,7 @@ public final class PixscapeApiImpl implements PixscapeAPI {
         }
         TransformFacadeImpl transform = (TransformFacadeImpl) target.transform();
         if (transform.t(false) == null) {
-            throw new IllegalArgumentException("Action requires an existing transform.");
+            throw new RejectedTransform("Action requires an existing transform.");
         }
         return transform;
     }
@@ -1468,12 +1496,12 @@ public final class PixscapeApiImpl implements PixscapeAPI {
 
         private WorldTransformState pose(TransformComponent transform) {
             if (transform == null) {
-                throw new IllegalStateException("Coordinate conversion requires a live entity with a transform.");
+                throw new UnavailableTransform("Coordinate conversion requires a live entity with a transform.");
             }
             World world = handle.world();
             WorldTransformState poses = publishedPose(world, handle.entityId);
             if (poses == null && needsPublishedPose(world, handle.entityId)) {
-                throw new IllegalStateException("Entity pose has not been resolved yet.");
+                throw new UnavailableTransform("Entity pose has not been resolved yet.");
             }
             return poses;
         }
@@ -1514,7 +1542,7 @@ public final class PixscapeApiImpl implements PixscapeAPI {
             }
             float determinant = m00 * m11 - m01 * m10;
             if (!Float.isFinite(determinant) || Math.abs(determinant) <= 0.000001f) {
-                throw new IllegalStateException("Entity frame is not invertible.");
+                throw new UnavailableTransform("Entity frame is not invertible.");
             }
             float dx = vector ? x : x - m02;
             float dy = vector ? y : y - m12;
@@ -1592,7 +1620,7 @@ public final class PixscapeApiImpl implements PixscapeAPI {
             DimensionsComponent d = world == null ? null
                     : world.getMapper(DimensionsComponent.class).getSafe(handle.entityId, null);
             if (d == null) {
-                throw new IllegalStateException("Expected logical image dimensions.");
+                throw new UnavailableTransform("Expected logical image dimensions.");
             }
             return d;
         }
@@ -1622,7 +1650,10 @@ public final class PixscapeApiImpl implements PixscapeAPI {
                 return out.set(poses.m00[id] * dx + poses.m01[id] * dy + poses.x[id],
                         poses.m10[id] * dx + poses.m11[id] * dy + poses.y[id]);
             }
-            return localVectorToWorld(dx, dy, out).add(t.x, t.y);
+            if (!Float.isFinite(dx) || !Float.isFinite(dy)) {
+                throw new RejectedTransform("Image offset exceeds the finite local vector range.");
+            }
+            return convert(dx, dy, out, false, true).add(t.x, t.y);
         }
 
         @Override
@@ -1773,11 +1804,20 @@ public final class PixscapeApiImpl implements PixscapeAPI {
             return this;
         }
 
+        private void requireTiledTransform(float angle, float sx, float sy, float ox, float oy) {
+            TiledEntityRole role = TiledEntityRole.of(handle.world(), handle.entityId);
+            try {
+                TiledEntityRole.requireTransform(role, angle, sx, sy, ox, oy);
+            } catch (IllegalArgumentException rejected) {
+                throw new RejectedTransform(rejected);
+            }
+        }
+
         private void requireRotation(float radians) {
             requireFinite("Transform rotation", radians);
             TransformComponent current = t(false);
-            TiledEntityRole.requireTransform(handle.world(), handle.entityId,
-                    radians, scaleX(), scaleY(), current == null ? 0f : current.originX, current == null ? 0f : current.originY);
+            requireTiledTransform(radians, scaleX(), scaleY(),
+                    current == null ? 0f : current.originX, current == null ? 0f : current.originY);
             requirePhysicsMutationAllowed(handle);
         }
 
@@ -1800,8 +1840,7 @@ public final class PixscapeApiImpl implements PixscapeAPI {
             if (handle.world() == null) return this;
             requireFinite("Transform rotation delta", radians);
             TransformComponent current = t(false);
-            TiledEntityRole.requireTransform(handle.world(), handle.entityId,
-                    rotationRad() + radians, scaleX(), scaleY(),
+            requireTiledTransform(rotationRad() + radians, scaleX(), scaleY(),
                     current == null ? 0f : current.originX, current == null ? 0f : current.originY);
             requirePhysicsMutationAllowed(handle);
             if (radians != 0f) {
@@ -1824,8 +1863,8 @@ public final class PixscapeApiImpl implements PixscapeAPI {
         private void requireScale(float sx, float sy) {
             requireFinite("Transform scale", sx, sy);
             TransformComponent current = t(false);
-            TiledEntityRole.requireTransform(handle.world(), handle.entityId,
-                    rotationRad(), sx, sy, current == null ? 0f : current.originX, current == null ? 0f : current.originY);
+            requireTiledTransform(rotationRad(), sx, sy,
+                    current == null ? 0f : current.originX, current == null ? 0f : current.originY);
             requireScaleMutationAllowed(sx, sy);
         }
 
@@ -1858,8 +1897,7 @@ public final class PixscapeApiImpl implements PixscapeAPI {
         public TransformFacade setOrigin(float ox, float oy) {
             if (handle.world() == null) return this;
             requireFinite("Transform origin", ox, oy);
-            TiledEntityRole.requireTransform(handle.world(), handle.entityId,
-                    rotationRad(), scaleX(), scaleY(), ox, oy);
+            requireTiledTransform(rotationRad(), scaleX(), scaleY(), ox, oy);
             requirePhysicsMutationAllowed(handle);
             TransformComponent t = t(true);
             if (t != null && (t.originX != ox || t.originY != oy)) {
@@ -1894,7 +1932,7 @@ public final class PixscapeApiImpl implements PixscapeAPI {
             // Validate the complete candidate before creating or changing the transform.
             boolean isGameObject = world.getMapper(GameObjectComponent.class).has(handle.entityId);
             if (isGameObject && (sx <= 0f || Float.compare(sx, sy) != 0)) {
-                throw new IllegalArgumentException(
+                throw new RejectedTransform(
                         "Game Object parent scale must be finite, positive, and uniform.");
             }
             GameObjectHierarchySystem hierarchy = world.getSystem(GameObjectHierarchySystem.class);
@@ -1905,7 +1943,7 @@ public final class PixscapeApiImpl implements PixscapeAPI {
             if (isGameObject && (hasOwnCompositionBody || hasPhysicsDescendants)) {
                 TransformComponent current = t(false);
                 if (current == null || current.scaleX != sx || current.scaleY != sy) {
-                    throw new IllegalArgumentException(
+                    throw new RejectedTransform(
                             "Cannot resize a composition containing authored Physics, including its root.");
                 }
                 return;
@@ -1915,11 +1953,11 @@ public final class PixscapeApiImpl implements PixscapeAPI {
             }
             PhysicsPoseAuthority authority = world.getSystem(PhysicsPoseAuthority.class);
             if (authority != null && authority.isRuntimePhysics()) {
-                throw new IllegalStateException(
+                throw new UnavailableTransform(
                         "Scale mutation is not allowed while Runtime Physics owns a descendant Body.");
             }
             if (Float.compare(sx, 1f) != 0 || Float.compare(sy, 1f) != 0) {
-                throw new IllegalArgumentException(
+                throw new RejectedTransform(
                         "Physics Game Object hierarchy requires parent scale (1, 1).");
             }
         }
@@ -1936,7 +1974,7 @@ public final class PixscapeApiImpl implements PixscapeAPI {
             PhysicsRuntimeBodyComponent runtime = world.getMapper(PhysicsRuntimeBodyComponent.class)
                     .getSafe(id, null);
             if (runtime != null && runtime.body != null) {
-                throw new IllegalStateException(
+                throw new UnavailableTransform(
                         "Transform mutation is not allowed while Runtime Physics owns this realized Body.");
             }
         }
@@ -4422,7 +4460,12 @@ public final class PixscapeApiImpl implements PixscapeAPI {
 
         @Override
         public boolean alive() {
-            return !stopped && source != null && source.entityId(token) == id;
+            if (stopped || source == null || source.entityId(token) != id) {
+                return false;
+            }
+            World world = source.scope.api.entityReferences.world;
+            return world.getMapper(TransformComponent.class).has(id)
+                    && world.getMapper(ParticleEmitterComponent.class).has(id);
         }
 
         @Override

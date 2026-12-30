@@ -57,7 +57,7 @@ final class ActionTargets {
                     return;
                 case ALPHA:
                     if (!entity.sprite().exists()) {
-                        throw new IllegalArgumentException("Expected a sprite or animation.");
+                        throw new ActionExecutions.RejectedSample("Expected a sprite or animation.");
                     }
                     return;
                 case REMOVE:
@@ -80,7 +80,7 @@ final class ActionTargets {
         if (target instanceof EntityRef) {
             EntityRef entity = (EntityRef) target;
             if (!entity.ecs().world().getMapper(TransformComponent.class).has(entity.entityId())) {
-                throw new IllegalStateException("Transform lost during action.");
+                throw new ActionExecutions.RejectedSample("Transform lost during action.");
             }
         }
     }
@@ -111,6 +111,29 @@ final class ActionTargets {
         return target instanceof Vector2 ? ((Vector2) target).y : ((Point) target).y();
     }
 
+    static void applyPose(EntityRef entity, boolean move, float x, float y, boolean rotate, float angle,
+                          boolean resize, float sx, float sy) {
+        // Entity facade writes have no callbacks. Check the rigid pose first, then let setScale
+        // run its hierarchy check once, before its own write. It cannot change pose authority.
+        if (rotate) {
+            PixscapeApiImpl.requireActionRotation(entity, angle);
+        } else if (move) {
+            PixscapeApiImpl.requireActionPosition(entity);
+        } else if (resize) {
+            checkTransform(entity);
+        }
+        if (resize) {
+            entity.transform().setScale(sx, sy);
+        }
+        if (move && rotate) {
+            entity.transform().setPose(x, y, angle);
+        } else if (move) {
+            entity.transform().setPosition(x, y);
+        } else if (rotate) {
+            entity.transform().setRotationRad(angle);
+        }
+    }
+
     static void position(Object target, float x, float y) {
         if (target instanceof EntityRef) {
             ((EntityRef) target).transform().setPosition(x, y);
@@ -131,7 +154,15 @@ final class ActionTargets {
                 : ((Rotation) target).rotationRad();
     }
 
+    static void checkRotation(Object target, float angle) {
+        boolean degrees = target instanceof Actor || target instanceof PixscapeApiImpl.Emission;
+        if (!Float.isFinite(degrees ? angle * MathUtils.radiansToDegrees : angle)) {
+            throw new ActionExecutions.RejectedSample("Invalid action rotation.");
+        }
+    }
+
     static void rotate(Object target, float angle) {
+        checkRotation(target, angle);
         if (target instanceof EntityRef) {
             ((EntityRef) target).transform().setRotationRad(angle);
         } else if (target instanceof Actor) {

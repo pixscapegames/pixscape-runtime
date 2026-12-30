@@ -9,12 +9,14 @@ import games.pixscape.runtime.component.EntityIndexComponent;
 import games.pixscape.runtime.component.LayerComponent;
 import games.pixscape.runtime.component.PixscapeIdentityComponent;
 import games.pixscape.runtime.component.TiledLayerComponent;
+import games.pixscape.runtime.component.spatial.SpatialBlocksComponent;
 import games.pixscape.runtime.render.BlendMode;
 import games.pixscape.runtime.render.SortKey64;
 import games.pixscape.runtime.render.TiledRenderState;
 import games.pixscape.runtime.service.AtlasAssetBinding;
 import games.pixscape.runtime.service.AtlasBindingTestFactory;
 import games.pixscape.runtime.service.AtlasRuntimeService;
+import games.pixscape.runtime.spatial.SpatialBlockData;
 import games.pixscape.runtime.spatial.SpatialLayerFaceRuntime;
 import games.pixscape.runtime.spatial.SpatialLayerRuntimeRegistry;
 import games.pixscape.runtime.spatial.SpatialTileOrderCache;
@@ -80,15 +82,67 @@ public class RenderTiledSyncCanonicalRankTest {
     }
 
     @Test
+    public void missingRankNamesTheProjectedAnchorAndReportsSharedProvenance() throws Exception {
+        String single = missingAnchorRank(1);
+        String shared = missingAnchorRank(2);
+        Assert.assertTrue(single, single.contains("ownerBlockId=17"));
+        Assert.assertTrue(single, single.contains("anchorStructureId=3"));
+        Assert.assertTrue(shared, shared.contains("anchorStructureId=<multiple, including 3 and 7>"));
+        Assert.assertTrue(shared, shared.contains("ownerBlockId=17 (lowest linked ID)"));
+    }
+
+    private static String missingAnchorRank(int count) throws Exception {
+        Fixture fixture = fixture(true, new int[][]{{1, 1}});
+        try {
+            var blocks = fixture.world.getMapper(SpatialBlocksComponent.class).create(fixture.entityId);
+            for (int i = 0; i < count; i++) {
+                SpatialBlockData wall = new SpatialBlockData();
+                wall.id = 17 + i;
+                wall.structureId = 3 + i * 4;
+                wall.x = 1 + .5f * i;
+                wall.y = 1;
+                wall.width = .5f;
+                wall.depth = 1;
+                wall.height = 32;
+                wall.addLinkedTileRef(1, 1, 1);
+                blocks.blocks.add(wall);
+            }
+            fixture.world.process();
+            var projected = fixture.registry.forLayer(fixture.entityId, fixture.map).projected;
+            int anchor = projected.anchorForCell(1, 1);
+            Assert.assertTrue(anchor >= 0);
+            boolean first = false;
+            boolean second = false;
+            for (int i = projected.anchorMembershipHead[anchor]; i >= 0; i = projected.membershipNext[i]) {
+                int structure = projected.faceStructureId[projected.membershipFace[i]];
+                first |= structure == 3;
+                second |= structure == 7;
+            }
+            Assert.assertTrue(first);
+            Assert.assertEquals(count == 2, second);
+            Assert.assertEquals(0, fixture.order().rank(1, 1));
+            removeRank(fixture.order(), 1, 1, fixture.map.mapWidth);
+            TileChunk chunk = fixture.map.getChunk(0, 0);
+            chunk.markLocalDirty(chunk.localIndexFor(1, 1));
+            return assertMissingRank(fixture, "missing-during-slot-write");
+        } finally {
+            fixture.world.dispose();
+        }
+    }
+
+    @Test
     public void spatialOccupiedTileWithoutRankFailsOnCanonicalKeyRefresh() throws Exception {
         Fixture fixture = fixture(true, new int[][]{{1, 1}});
+        fixture.map.setTileSpatialOverride(1, 1, 3f, 16f, 1);
         fixture.world.process();
         removeRank(fixture.order(), 1, 1, fixture.map.mapWidth);
         Field applied = SpatialTileOrderCache.class.getDeclaredField("appliedOrderRevision");
         applied.setAccessible(true);
         applied.setInt(fixture.order(), Integer.MIN_VALUE);
 
-        assertMissingRank(fixture, "missing-during-key-refresh");
+        String message = assertMissingRank(fixture, "missing-during-key-refresh");
+        Assert.assertTrue(message, message.contains("anchorStructureId=<none>"));
+        Assert.assertTrue(message, message.contains("explicitSpatialMetadata=true"));
     }
 
     @Test
@@ -121,10 +175,9 @@ public class RenderTiledSyncCanonicalRankTest {
         ((int[]) ranks.get(order))[gy * mapWidth + gx] = -1;
     }
 
-    private static void assertMissingRank(Fixture fixture, String lookupState) {
+    private static String assertMissingRank(Fixture fixture, String lookupState) {
         try {
             fixture.world.process();
-            Assert.fail("Expected a missing canonical rank invariant");
         } catch (SpatialTileSyncInvariantException expected) {
             String message = expected.getMessage();
             Assert.assertTrue(message.contains("cell=(1,1)"));
@@ -133,7 +186,9 @@ public class RenderTiledSyncCanonicalRankTest {
             Assert.assertTrue(message.contains("projection=ISO"));
             Assert.assertTrue(message.contains("mapRevision="));
             Assert.assertTrue(message.contains("canonicalRankState=" + lookupState));
+            return message;
         }
+        throw new AssertionError("Expected missing rank");
     }
 
     private static Fixture fixture(boolean spatial, int[][] occupiedCells) {

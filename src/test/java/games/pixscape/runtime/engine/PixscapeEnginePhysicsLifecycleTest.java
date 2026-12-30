@@ -21,9 +21,12 @@ import com.badlogic.gdx.graphics.g2d.TextureAtlas;
 import com.badlogic.gdx.graphics.glutils.ShaderProgram;
 import com.badlogic.gdx.math.Matrix4;
 import com.badlogic.gdx.math.Vector2;
+import com.badlogic.gdx.physics.box2d.Body;
+import com.badlogic.gdx.physics.box2d.BodyDef;
 import com.badlogic.gdx.scenes.scene2d.ui.Label;
 import com.badlogic.gdx.utils.Array;
 import com.badlogic.gdx.utils.GdxNativesLoader;
+import games.pixscape.runtime.animation.AnimationGeometry;
 import games.pixscape.runtime.component.spatial.SpatialFootprintComponent;
 import games.pixscape.runtime.api.EntityRef;
 import games.pixscape.runtime.api.GameObjectInstance;
@@ -285,6 +288,82 @@ public class PixscapeEnginePhysicsLifecycleTest {
         Assert.assertTrue(sync.isEnabled());
         Assert.assertTrue(sync.isStepEnabled());
         engine.dispose();
+    }
+
+    @Test
+    public void finiteUpdatesDriveTheSceneAndPreserveSignedDelta() throws Exception {
+        float[] state = simulateFrames(false);
+        Assert.assertEquals(3f, state[0], 0f);
+        Assert.assertEquals(3f / 60f, state[1], 0.00001f);
+        Assert.assertTrue(state[2] < 0f);
+        Assert.assertTrue(state[3] < 0f);
+        Assert.assertEquals(3f, state[4], 0.00001f);
+        Assert.assertEquals(3f, state[5], 0.00001f);
+        Assert.assertEquals(1f, state[6], 0f);
+    }
+
+    @Test
+    public void invalidUpdatesLeaveTheNextTwoFramesUnchanged() throws Exception {
+        Assert.assertArrayEquals(simulateFrames(false), simulateFrames(true), 0f);
+    }
+
+    private float[] simulateFrames(boolean interrupt) throws Exception {
+        EngineFixture fixture = createEngineFixture();
+        PixscapeEngine engine = fixture.engine;
+        try {
+            fixture.sceneA.physicsEnabled = true;
+            fixture.sceneA.gravityY = -10f;
+            engine.loadScene("A");
+            Box2dWorldService physics = engine.getBox2dWorldService();
+            BodyDef def = new BodyDef();
+            def.type = BodyDef.BodyType.DynamicBody;
+            Body body = physics.world.createBody(def);
+            World world = engine.getWorld();
+            AnimationComponent clock = new AnimationComponent();
+            Runnable animate = () -> AnimationGeometry.advance(clock, 0, 7, world.getDelta());
+            Vector2 point = new Vector2();
+            var actions = engine.api().actions();
+            var camera = engine.api().camera().follow(point);
+            int[] calls = {0};
+            float step = 1f / 60f;
+            actions.start(point, actions.moveTo(60f, 0f, 1f));
+            actions.start(actions.sequence(actions.delay(step * 2), actions.run(() -> calls[0]++)));
+
+            for (float dt : new float[]{-step, 0f}) {
+                engine.update(dt);
+                Assert.assertEquals(dt, world.getDelta(), 0f);
+                Assert.assertEquals(0f, point.x, 0f);
+            }
+            engine.update(step);
+            engine.render(animate);
+            Assert.assertEquals(1, physics.lastSubsteps);
+            if (interrupt) {
+                float y = body.getPosition().y;
+                float vy = body.getLinearVelocity().y;
+                float view = camera.x();
+                for (float dt : new float[]{Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY}) {
+                    Assert.assertThrows(IllegalArgumentException.class, () -> engine.update(dt));
+                    Assert.assertEquals(step, world.getDelta(), 0f);
+                    Assert.assertEquals(1, fixture.worldProbe.processCount);
+                    Assert.assertEquals(y, body.getPosition().y, 0f);
+                    Assert.assertEquals(vy, body.getLinearVelocity().y, 0f);
+                    Assert.assertEquals(step, clock.stateTime, 0d);
+                    Assert.assertEquals(1f, point.x, 0.00001f);
+                    Assert.assertEquals(view, camera.x(), 0f);
+                    Assert.assertEquals(0, calls[0]);
+                }
+            }
+            for (int i = 0; i < 2; i++) {
+                engine.update(step);
+                engine.render(animate);
+                Assert.assertEquals(1, physics.lastSubsteps);
+                Assert.assertEquals(1, calls[0]);
+            }
+            return new float[]{fixture.worldProbe.processCount, (float) clock.stateTime,
+                    body.getPosition().y, body.getLinearVelocity().y, point.x, camera.x(), calls[0]};
+        } finally {
+            engine.dispose();
+        }
     }
 
     @Test

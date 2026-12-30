@@ -1370,10 +1370,26 @@ public final class RenderTiledSyncSystem extends IteratingSystem implements Prof
                 + ", tileAssetId=" + assetId + ", spatialLayer=" + spatialLayer
                 + ", projection=" + map.projection + ", mapRevision=" + map.contentStateRevision()
                 + ", tileOrderRevision=" + (currentTileOrder != null ? currentTileOrder.orderRevision() : -1)
-                + ", ownerBlockId=" + (owner != 0 ? String.valueOf(owner) : "<none>")
-                + ", anchorStructureId=" + (anchor != 0 ? String.valueOf(anchor) : "<none>")
+                + ", ownerBlockId=" + (owner != 0 ? owner + " (lowest linked ID)" : "<none>")
+                + ", anchorStructureId=" + describeAnchor(gx, gy, anchor)
                 + ", explicitSpatialMetadata=" + map.hasTileSpatialOverride(gx, gy)
                 + ", canonicalRankState=" + lookupState + ".");
+    }
+
+    private String describeAnchor(int gx, int gy, int sample) {
+        // Projected memberships retain contributors even when the order merged equal segments.
+        int anchor = currentFaces == null ? -1 : currentFaces.anchorForCell(gx, gy);
+        if (anchor >= 0) {
+            for (int i = currentFaces.anchorMembershipHead[anchor]; i >= 0; i = currentFaces.membershipNext[i]) {
+                int id = currentFaces.faceStructureId[currentFaces.membershipFace[i]];
+                if (sample == 0) {
+                    sample = id;
+                } else if (sample != id) {
+                    return "<multiple, including " + Math.min(sample, id) + " and " + Math.max(sample, id) + ">";
+                }
+            }
+        }
+        return sample != 0 ? String.valueOf(sample) : "<none>";
     }
 
     private void ensureAllChunkRenderRefs(TiledLayerData map) {

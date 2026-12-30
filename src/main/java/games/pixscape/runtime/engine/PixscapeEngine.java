@@ -1036,8 +1036,12 @@ public final class PixscapeEngine {
      * when no World exists. Normal usage calls it once before {@link #render()}.</p>
      *
      * @param dt frame delta time in seconds
+     * @throws IllegalArgumentException if the delta is not finite, before any frame state changes
      */
     public void update(float dt) {
+        if (!Float.isFinite(dt)) {
+            throw new IllegalArgumentException("Frame delta must be finite.");
+        }
         if (world != null) {
             world.setDelta(dt);
         }

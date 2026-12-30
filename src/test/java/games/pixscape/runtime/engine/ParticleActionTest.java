@@ -6,6 +6,8 @@ import games.pixscape.runtime.api.ActionsAPI;
 import games.pixscape.runtime.api.EntityRef;
 import games.pixscape.runtime.api.ParticleSource;
 import games.pixscape.runtime.component.LayerComponent;
+import games.pixscape.runtime.component.ParticleEmitterComponent;
+import games.pixscape.runtime.component.TransformComponent;
 import games.pixscape.runtime.engine.PixscapeEngineGameObjectSpawnTest.Harness;
 import games.pixscape.runtime.particle.ParticleEffect;
 import games.pixscape.runtime.particle.ParticleEffectPool;
@@ -37,6 +39,79 @@ public class ParticleActionTest {
         world.getMapper(LayerComponent.class).create(world.create()).layerIndex = 42;
         h.barrier();
         return h.engine.api().particles().createSource("test.p").layer(42).loop(true);
+    }
+
+    @Test
+    public void rejectedDegreeConversionLeavesOtherActionsRunning() throws Exception {
+        try (Harness h = new Harness(asset())) {
+            ParticleSource source = prepare(h, new Loans());
+            long emission = source.play(1, 2);
+            var a = h.engine.api().actions();
+            var point = new Vector2();
+            long token = a.start(source, emission, a.rotateToRad(Float.MAX_VALUE, 0));
+            a.start(point, a.moveTo(20, 0, 1));
+            h.engine.update(.5f);
+            assertFalse(a.isRunning(token));
+            assertTrue(source.isActive(emission));
+            assertEquals(10, point.x, 0);
+        }
+    }
+
+    @Test
+    public void emissionMustKeepBothCapabilitiesThroughPublication() throws Exception {
+        try (Harness h = new Harness(asset())) {
+            ParticleSource source = prepare(h, new Loans());
+            var a = h.engine.api().actions();
+            var world = h.engine.getWorld();
+            long emission = source.play(1, 2);
+            int id = source.entityId(emission);
+            var position = world.getMapper(TransformComponent.class).get(id);
+            MotionActionTest.Pose pose = new MotionActionTest.Pose() {
+                @Override
+                public int layer() {
+                    world.getMapper(ParticleEmitterComponent.class).remove(id);
+                    return 42;
+                }
+            };
+            long token = a.start(source, emission, a.follow(pose).inherit(true, true));
+            assertFalse(a.sync(token));
+            assertFalse(a.isRunning(token));
+            assertEquals(1, position.x, 0);
+            assertEquals(2, position.y, 0);
+
+            long other = source.play(3, 4);
+            long next = a.start(source, other, a.follow(new Vector2(8, 9)));
+            world.getMapper(TransformComponent.class).remove(source.entityId(other));
+            assertFalse(a.sync(next));
+            assertFalse(a.isRunning(next));
+        }
+    }
+
+    @Test
+    public void inheritedDirectionMustFitDegreesBeforeMovingAnEmission() throws Exception {
+        try (Harness h = new Harness(asset())) {
+            ParticleSource source = prepare(h, new Loans());
+            long emission = source.play(1, 2);
+            EntityRef mobile = h.engine.api().entities().requireEntityId(source.entityId(emission));
+            var a = h.engine.api().actions();
+            MotionActionTest.Pose pose = new MotionActionTest.Pose() {
+                @Override
+                public float rotationRad() {
+                    return Float.MAX_VALUE;
+                }
+
+                @Override
+                public int layer() {
+                    return 42;
+                }
+            };
+            long token = a.start(source, emission, a.follow(pose).inherit(true, false));
+            assertFalse(a.sync(token));
+            assertFalse(a.isRunning(token));
+            assertTrue(source.isActive(emission));
+            assertEquals(1, mobile.transform().x(), 0);
+            assertEquals(2, mobile.transform().y(), 0);
+        }
     }
 
     @Test

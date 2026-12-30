@@ -260,11 +260,21 @@ final class MotionAction extends Definition implements Motion {
         ActionTargets.checkTransform(target);
         float x = ActionTargets.x(target), y = ActionTargets.y(target);
         Vector2 point = entry.point;
+        float angle = 0f, sx = 1f, sy = 1f;
         if (kind != Kind.PATH) {
-            boolean captured = fixed && entry.elapsed > 0;
-            if (!captured && !ActionTargets.alive(destination, entry.destinationAttached)) {
-                entry.clock.cancel(token);
+            if (entry.token != token) {
                 return RUNNING;
+            }
+            boolean captured = fixed && entry.elapsed > 0;
+            if (!captured) {
+                boolean alive = ActionTargets.alive(destination, entry.destinationAttached);
+                if (entry.token != token) {
+                    return RUNNING;
+                }
+                if (!alive) {
+                    entry.clock.cancel(token);
+                    return RUNNING;
+                }
             }
             if (space == Space.HUD && !entry.coordinates.hudAvailable()) {
                 return RUNNING;
@@ -272,9 +282,35 @@ final class MotionAction extends Definition implements Motion {
             if (captured) {
                 point.set(entry.endX, entry.endY);
             } else {
-                if (!MotionDestination.read(entry, destination, anchor, imageX, imageY, space)) {
+                if ((inheritRotation || inheritScale) && destination instanceof EntityRef entity) {
+                    Vector2 axis = entity.transform().localVectorToWorld(1, 0, entry.scratch);
+                    if (inheritRotation) {
+                        angle = axis.angleRad();
+                    }
+                    if (inheritScale) {
+                        sx = axis.len();
+                        sy = entity.transform().localVectorToWorld(0, 1, axis).len();
+                    }
+                } else if (destination instanceof ActionTarget.Pose pose) {
+                    if (inheritRotation || anchor == null) {
+                        angle = pose.rotationRad();
+                    }
+                    if (inheritScale || anchor == null) {
+                        sx = pose.scaleX();
+                        sy = pose.scaleY();
+                    }
+                    if (entry.token != token) {
+                        return RUNNING;
+                    }
+                }
+                if (!MotionDestination.read(entry, destination, anchor, imageX, imageY, space, angle, sx, sy)) {
                     // A missing projection is not a successful initial placement. Retry on the clock.
-                    entry.synced = false;
+                    if (entry.token == token) {
+                        entry.synced = false;
+                    }
+                    return RUNNING;
+                }
+                if (entry.token != token) {
                     return RUNNING;
                 }
                 point.add(offsetX, offsetY);
@@ -285,7 +321,7 @@ final class MotionAction extends Definition implements Motion {
             return RUNNING;
         }
         if (kind == Kind.FACE || kind == Kind.TURN) {
-            return turn(target, point.x - x, point.y - y, dt);
+            return turn(entry, token, point.x - x, point.y - y, dt);
         }
         if (entry.elapsed == 0) {
             entry.startX = x;
@@ -308,51 +344,60 @@ final class MotionAction extends Definition implements Motion {
             return RUNNING;
         }
         checkPoint(point);
-        if (point.x != x || point.y != y) {
+        if (inheritScale || (channels & Channel.ROTATION.mask()) != 0) {
+            applyPose(entry, token, x, y, angle, sx, sy);
+        } else if (point.x != x || point.y != y) {
+            ActionTargets.checkTransform(target);
             ActionTargets.position(target, point.x, point.y);
-            if (!inheritRotation && (channels & Channel.ROTATION.mask()) != 0 && entry.live(token)) {
-                // A custom mobile may constrain or reject a displacement.
-                float dx = ActionTargets.x(target) - x, dy = ActionTargets.y(target) - y;
-                if (dx != 0 || dy != 0) {
-                    ActionTargets.rotate(target, (float) Math.atan2(dy, dx) + bias);
-                }
-            }
-        }
-        if ((inheritRotation || inheritScale) && entry.live(token)) {
-            inheritPose(entry, token);
         }
         return remaining;
     }
 
-    private void inheritPose(Execution entry, long token) {
-        float angle, sx, sy;
-        if (destination instanceof EntityRef) {
-            EntityRef entity = (EntityRef) destination;
-            Vector2 axis = entity.transform().localVectorToWorld(1, 0, entry.scratch);
-            angle = axis.angleRad();
-            sx = axis.len();
-            sy = entity.transform().localVectorToWorld(0, 1, axis).len();
-        } else {
-            ActionTarget.Pose pose = (ActionTarget.Pose) destination;
-            angle = pose.rotationRad();
-            sx = pose.scaleX();
-            sy = pose.scaleY();
+    private void applyPose(Execution entry, long token, float x, float y, float angle, float sx, float sy) {
+        Object mobile = entry.target;
+        float px = entry.point.x, py = entry.point.y;
+        boolean move = px != x || py != y;
+        boolean face = move && !inheritRotation && (channels & Channel.ROTATION.mask()) != 0;
+        if (face) {
+            angle = (float) Math.atan2(py - y, px - x);
+        }
+        angle += bias;
+        boolean rotate = inheritRotation || face;
+        if (rotate) {
+            ActionTargets.checkRotation(mobile, angle);
+        }
+        if (inheritScale && (!Float.isFinite(sx) || !Float.isFinite(sy))) {
+            throw new ActionExecutions.RejectedSample("Invalid inherited scale.");
+        }
+        if (mobile instanceof EntityRef entity) {
+            ActionTargets.applyPose(entity, move, px, py, rotate, angle, inheritScale, sx, sy);
+            return;
+        }
+        if (move) {
+            ActionTargets.position(mobile, px, py);
         }
         if (inheritRotation && entry.live(token)) {
-            ActionTargets.rotate(entry.target, angle + bias);
+            ActionTargets.rotate(mobile, angle);
+        } else if (face && entry.live(token)) {
+            // A custom mobile may constrain or reject a displacement.
+            float dx = ActionTargets.x(mobile) - x, dy = ActionTargets.y(mobile) - y;
+            if ((dx != 0 || dy != 0) && entry.live(token)) {
+                ActionTargets.rotate(mobile, (float) Math.atan2(dy, dx) + bias);
+            }
         }
         if (inheritScale && entry.live(token)) {
-            ActionTargets.scale(entry.target, sx, sy);
+            ActionTargets.scale(mobile, sx, sy);
         }
     }
 
-    private static void checkPoint(Vector2 point) {
+    static void checkPoint(Vector2 point) {
         if (!Float.isFinite(point.x) || !Float.isFinite(point.y)) {
-            throw new IllegalArgumentException("Invalid motion sample.");
+            throw new ActionExecutions.RejectedSample("Invalid motion sample.");
         }
     }
 
-    private double turn(Object target, float dx, float dy, double dt) {
+    private double turn(Execution entry, long token, float dx, float dy, double dt) {
+        Object target = entry.target;
         if (dx == 0 && dy == 0) {
             return dt;
         }
@@ -362,6 +407,9 @@ final class MotionAction extends Definition implements Motion {
             return dt;
         }
         float current = ActionTargets.rotation(target);
+        if (entry.token != token) {
+            return RUNNING;
+        }
         double difference = goal - current;
         double delta = Math.atan2(Math.sin(difference), Math.cos(difference));
         double time = Math.abs(delta) / speed;

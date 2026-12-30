@@ -97,7 +97,14 @@ public final class Box2dWorldService {
         world.setGravity(gravity);
     }
 
+    /**
+     * Accumulates a signed delta in seconds and runs at most five fixed steps.
+     * @throws IllegalArgumentException if the delta is not finite, leaving the clock and metrics intact
+     */
     public void step(float dt) {
+        if (!Float.isFinite(dt)) {
+            throw new IllegalArgumentException("Frame delta must be finite.");
+        }
         // clamp dt to avoid huge dt (alt-tab etc.)
         float frameTime = Math.min(dt, MAX_FRAME_TIME);
         accumulator += frameTime;

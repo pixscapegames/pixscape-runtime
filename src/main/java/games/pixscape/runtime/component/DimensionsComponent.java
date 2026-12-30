@@ -14,6 +14,7 @@ public class DimensionsComponent extends PooledComponent {
 
     @Override
     protected void reset() {
-
+        width = 0f;
+        height = 0f;
     }
 }

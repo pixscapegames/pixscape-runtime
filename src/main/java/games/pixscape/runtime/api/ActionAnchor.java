@@ -1,6 +1,5 @@
 package games.pixscape.runtime.api;
 
-import com.badlogic.gdx.math.MathUtils;
 import com.badlogic.gdx.math.Vector2;
 
 /** Reusable world point sampled by gameplay before actions. Owns no simulation clock. */
@@ -31,11 +30,7 @@ public final class ActionAnchor implements ActionTarget.LayerPoint {
 
     /** Current simulation pose, with the same logical coordinates as TransformFacade.imageToWorld. */
     public static Vector2 imageToWorld(ActionTarget.Pose pose, float x, float y, Vector2 out) {
-        float dx = (x - pose.originX()) * pose.scaleX();
-        float dy = (y - pose.originY()) * pose.scaleY();
-        float angle = pose.rotationRad();
-        float cos = MathUtils.cos(angle), sin = MathUtils.sin(angle);
-        return out.set(pose.x() + dx * cos - dy * sin, pose.y() + dx * sin + dy * cos);
+        return PixscapeApiImpl.actionImageToWorld(pose, x, y, pose.rotationRad(), pose.scaleX(), pose.scaleY(), out);
     }
 
     public Vector2 inLayer(LayersAPI layers, int destination, Vector2 out) {

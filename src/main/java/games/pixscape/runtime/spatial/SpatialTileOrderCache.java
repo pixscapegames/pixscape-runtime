@@ -62,7 +62,7 @@ public final class SpatialTileOrderCache {
                          SpatialCompiledLayerCache compiled) {
         try {
             compiler.compile(layerEntity, map, compiled, this);
-            rebuildParticipation(map, blocks, compiled);
+            rebuildParticipation(map, blocks);
         } catch (SpatialTileOrderInvariantException invalid) {
             tileOrderCycleCount++;
             throw invalid;
@@ -106,19 +106,19 @@ public final class SpatialTileOrderCache {
                 || map != null && map.hasTileSpatialOverride(gx, gy);
     }
 
+    /** Lowest linked block ID for diagnostics, or zero when absent. */
     public int ownerBlockId(int gx, int gy) {
         if (gx < 0 || gy < 0 || gx >= mapWidth || gy >= mapHeight) return 0;
         return ownerBlockIdByCell[gy * mapWidth + gx];
     }
 
+    /** One projected segment or roof contributor, or zero when absent. Other structures can share the cell. */
     public int anchorStructureId(int gx, int gy) {
         if (gx < 0 || gy < 0 || gx >= mapWidth || gy >= mapHeight) return 0;
         return anchorStructureIdByCell[gy * mapWidth + gx];
     }
 
-    private void rebuildParticipation(TiledLayerData map,
-                                      SpatialBlocksComponent blocks,
-                                      SpatialCompiledLayerCache compiled) {
+    private void rebuildParticipation(TiledLayerData map, SpatialBlocksComponent blocks) {
         int cells = map.mapWidth * map.mapHeight;
         if (ownerBlockIdByCell.length != cells) ownerBlockIdByCell = new int[cells];
         else Arrays.fill(ownerBlockIdByCell, 0);
@@ -138,15 +138,7 @@ public final class SpatialTileOrderCache {
                 }
             }
         }
-        for (int structureIndex = 0; structureIndex < compiled.structureCount(); structureIndex++) {
-            CompiledSpatialStructure structure = compiled.structure(structureIndex);
-            CompiledSpatialStructure.FaceSet faces = structure.complete();
-            for (int anchor = 0; anchor < faces.anchorCellTotal(); anchor++) {
-                int gx = faces.anchorGx(anchor);
-                int gy = faces.anchorGy(anchor);
-                if (inside(map, gx, gy)) anchorStructureIdByCell[gy * map.mapWidth + gx] = structure.structureId();
-            }
-        }
+        compiler.copyAnchorSamples(map.mapWidth, anchorStructureIdByCell);
     }
 
     private static boolean inside(TiledLayerData map, int gx, int gy) {

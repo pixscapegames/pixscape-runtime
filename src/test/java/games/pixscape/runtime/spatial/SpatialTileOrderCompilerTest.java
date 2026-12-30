@@ -214,6 +214,9 @@ public class SpatialTileOrderCompilerTest {
 
         Assert.assertTrue(order.requiresCanonicalRank(map, 2, 2));
         Assert.assertEquals(17, order.ownerBlockId(2, 2));
+        Assert.assertEquals(3, order.anchorStructureId(2, 2));
+        Assert.assertEquals(0, order.anchorStructureId(5, 5));
+        Assert.assertEquals(0, order.anchorStructureId(4, 5));
         Assert.assertTrue(order.requiresCanonicalRank(map, 5, 5));
         Assert.assertFalse(order.requiresCanonicalRank(map, 4, 5));
     }
