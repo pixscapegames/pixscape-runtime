@@ -74,6 +74,9 @@ public final class HudScreenRuntime implements Disposable {
 
     /**
      * Builds the candidate completely before publishing it and retiring the previous screen.
+     * If preparation fails, the previous screen remains active. If retirement fails,
+     * the replacement is already active. Check {@link #activeScreen()} by instance
+     * even when the two screens have the same ID.
      */
     public ActiveHudScreen show(String screenId) {
         return install(loader.load(screenId));

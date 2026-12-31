@@ -96,7 +96,11 @@ public final class ActiveHudScreen implements Disposable {
             try {
                 resources.dispose();
             } catch (RuntimeException disposalFailure) {
-                if (failure == null) failure = disposalFailure;
+                if (failure == null) {
+                    failure = disposalFailure;
+                } else if (failure != disposalFailure) {
+                    failure.addSuppressed(disposalFailure);
+                }
             }
         }
         if (failure != null) throw failure;

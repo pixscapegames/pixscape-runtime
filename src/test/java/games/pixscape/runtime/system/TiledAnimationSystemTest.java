@@ -102,8 +102,10 @@ public class TiledAnimationSystemTest {
         fixture.chunk.contentDirty = false;
         fixture.chunk.dirtyLocalIndices.clear();
 
+        fixture.map.visualBoundsDirty = false;
         fixture.world.setDelta(0.125f);
         fixture.world.process();
+        Assert.assertTrue(fixture.map.visualBoundsDirty);
 
         Assert.assertEquals(2, fixture.chunk.getAnimFrameIndex(0));
         Assert.assertEquals(15, fixture.chunk.getAnimFrameElapsedMs(0));
@@ -119,8 +121,10 @@ public class TiledAnimationSystemTest {
         fixture.chunk.contentDirty = false;
         fixture.chunk.dirtyLocalIndices.clear();
 
+        fixture.map.visualBoundsDirty = false;
         fixture.world.setDelta(0.04f);
         fixture.world.process();
+        Assert.assertFalse(fixture.map.visualBoundsDirty);
 
         Assert.assertEquals(1, fixture.chunk.getAnimFrameIndex(0));
         Assert.assertEquals(TileChunk.DirtyState.CLEAN, fixture.chunk.dirtyState);
@@ -179,7 +183,7 @@ public class TiledAnimationSystemTest {
         TileAnimationStateSupport.syncWorldCell(chunk, 0, 0, registry);
         chunk.visibleLastFrame = true;
         world.process();
-        return new Fixture(world, system, chunk);
+        return new Fixture(world, system, tiled.data);
     }
 
     private static TileAnimationDefData definition(int id, int[] assets, int[] durations) {
@@ -194,11 +198,13 @@ public class TiledAnimationSystemTest {
         final World world;
         final TiledAnimationSystem system;
         final TileChunk chunk;
+        final TiledLayerData map;
 
-        Fixture(World world, TiledAnimationSystem system, TileChunk chunk) {
+        Fixture(World world, TiledAnimationSystem system, TiledLayerData map) {
             this.world = world;
             this.system = system;
-            this.chunk = chunk;
+            this.map = map;
+            this.chunk = map.getChunk(0, 0);
         }
 
         void dispose() {

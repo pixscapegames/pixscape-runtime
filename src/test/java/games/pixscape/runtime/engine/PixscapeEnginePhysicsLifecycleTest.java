@@ -1131,6 +1131,13 @@ public class PixscapeEnginePhysicsLifecycleTest {
             ActiveHudScreen old = engine.hudScreenRuntime().show("a");
             ActiveHudScreen[] installed = {null};
             RuntimeException failure = new IllegalStateException("Retirement interrupted install");
+            RuntimeException secondary = new IllegalStateException("Retired environment");
+            @SuppressWarnings("unchecked")
+            var owned = (java.util.List<com.badlogic.gdx.utils.Disposable>)
+                    get(old.materializedHud(), "ownedResources");
+            owned.add(() -> {
+                throw failure;
+            });
             selectedSkin((HudResources) get(old, "resources")).add("probe", (com.badlogic.gdx.utils.Disposable) () -> {
                 installed[0] = engine.hudScreenRuntime().activeScreen();
                 Assert.assertNotNull(installed[0]);
@@ -1138,7 +1145,7 @@ public class PixscapeEnginePhysicsLifecycleTest {
                 Assert.assertNull(engine.getActiveSceneMeta());
                 Assert.assertFalse(load.isReady());
                 Assert.assertThrows(IllegalStateException.class, () -> engine.api().render());
-                throw failure;
+                throw secondary;
             }, com.badlogic.gdx.utils.Disposable.class);
             selectedSkin(plan.hudResources()).add("probe", (com.badlogic.gdx.utils.Disposable) () -> {
                 Assert.assertTrue(installed[0].isDisposed());
@@ -1146,7 +1153,10 @@ public class PixscapeEnginePhysicsLifecycleTest {
                 released[0]++;
             }, com.badlogic.gdx.utils.Disposable.class);
             Assert.assertSame(failure, assertActivationRejected(engine, load));
+            Assert.assertArrayEquals(new Throwable[]{secondary}, failure.getSuppressed());
             Assert.assertTrue(old.isDisposed());
+            Assert.assertNull(engine.getActiveSceneMeta());
+            Assert.assertNull(engine.getActiveHud());
             engine.loadScene("D");
             assertAttached(engine, "hud/b");
         } finally {

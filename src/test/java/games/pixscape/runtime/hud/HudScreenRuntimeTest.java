@@ -165,6 +165,127 @@ public class HudScreenRuntimeTest {
     }
 
     @Test
+    public void failedPreparationKeepsCaptureButFailedRetirementKeepsTheNewScreen() throws Exception {
+        FileHandle root = project();
+        writeScreen(root, "a", "hud/a.json");
+        writeScreen(root, "b", "hud/b.json");
+        copyFixture(root.child("hud/a.json"), "materializer-smoke.json");
+        HudScreenRuntime runtime = new HudScreenRuntime(root, shader);
+        List<String> calls = new ArrayList<>();
+        try {
+            ActiveHudScreen a = runtime.show("a");
+            runtime.resize(320, 180);
+            TextButton button = (TextButton) a.materializedHud().actor("smoke-button");
+            InputProcessor input = runtime.inputProcessor();
+            Assert.assertTrue(input.touchDown(272, 156, 0, Input.Buttons.LEFT));
+            Assert.assertThrows(HudDocumentLoadException.class, () -> runtime.show("b"));
+            Assert.assertSame(a, runtime.activeScreen());
+            Assert.assertTrue(button.getClickListener().isPressed());
+            input.touchUp(272, 156, 0, Input.Buttons.LEFT);
+            Assert.assertFalse(button.getClickListener().isPressed());
+
+            copyFixture(root.child("hud/b.json"), "materializer-smoke.json");
+            RuntimeException first = new IllegalStateException("actor", new IllegalArgumentException("source"));
+            RuntimeException next = new IllegalStateException("environment", new IllegalArgumentException("skin"));
+            ownedResources(a).add(() -> {
+                calls.add("actor");
+                Assert.assertEquals("hud/b", runtime.activeScreen().screenId());
+                Assert.assertFalse(a.resources().isDisposed());
+                throw first;
+            });
+            a.resources().select("ui/game.json").skin().add("probe", (Disposable) () -> {
+                calls.add("skin");
+                Assert.assertTrue(a.session().isDisposed());
+                Assert.assertNull(button.getStage());
+                throw next;
+            }, Disposable.class);
+
+            RuntimeException failure = Assert.assertThrows(RuntimeException.class, () -> runtime.show("b"));
+            Assert.assertSame(first, failure);
+            Assert.assertArrayEquals(new Throwable[]{next}, failure.getSuppressed());
+            Assert.assertEquals("source", failure.getCause().getMessage());
+            Assert.assertEquals("skin", next.getCause().getMessage());
+            ActiveHudScreen b = runtime.activeScreen();
+            Assert.assertEquals("hud/b", b.screenId());
+            Assert.assertSame(input, runtime.inputProcessor());
+            Assert.assertTrue(a.isDisposed());
+            Assert.assertTrue(a.resources().isDisposed());
+            Assert.assertFalse(b.session().isDisposed());
+            runtime.resize(320, 180);
+            runtime.act(.01f);
+            runtime.draw();
+            Assert.assertTrue(input.touchDown(272, 156, 0, Input.Buttons.LEFT));
+            Assert.assertTrue(((TextButton) b.materializedHud().actor("smoke-button")).getClickListener().isPressed());
+            input.touchUp(272, 156, 0, Input.Buttons.LEFT);
+            runtime.hide();
+            Assert.assertTrue(b.session().isDisposed());
+            Assert.assertTrue(b.resources().isDisposed());
+            Assert.assertNull(runtime.activeScreen());
+            a.dispose();
+        } finally {
+            runtime.dispose();
+        }
+        Assert.assertEquals(Arrays.asList("actor", "skin"), calls);
+    }
+
+    @Test
+    public void borrowedScreenKeepsDistinctFailuresInDisposalOrderWithoutSelfSuppression() throws Exception {
+        FileHandle root = twoSkinProject();
+        HudScreenRuntime runtime = new HudScreenRuntime(root, shader);
+        HudResources environment = shared(root);
+        try {
+            ActiveHudScreen a = runtime.showBorrowing("a", environment);
+            RuntimeException first = new IllegalStateException("first");
+            RuntimeException second = new IllegalStateException("second");
+            List<Disposable> owned = ownedResources(a);
+            owned.add(() -> {
+                throw second;
+            });
+            owned.add(() -> {
+                throw first;
+            });
+            owned.add(() -> {
+                throw first;
+            });
+            Assert.assertSame(first, Assert.assertThrows(RuntimeException.class,
+                    () -> runtime.showBorrowing("b", environment)));
+            Assert.assertArrayEquals(new Throwable[]{second}, first.getSuppressed());
+            Assert.assertTrue(owned.isEmpty());
+            Assert.assertTrue(a.session().isDisposed());
+            Assert.assertEquals("hud/b", runtime.activeScreen().screenId());
+            runtime.hide();
+            Assert.assertFalse(environment.isDisposed());
+        } finally {
+            runtime.dispose();
+            environment.dispose();
+        }
+    }
+
+    @Test
+    public void fatalRetirementErrorStillEscapesAfterAdoption() throws Exception {
+        FileHandle root = twoSkinProject();
+        HudScreenRuntime runtime = new HudScreenRuntime(root, shader);
+        try {
+            ActiveHudScreen a = runtime.show("a");
+            AssertionError fatal = new AssertionError("fatal");
+            a.resources().select("ui/a.json").skin().add("probe", (Disposable) () -> {
+                throw fatal;
+            }, Disposable.class);
+            Assert.assertSame(fatal, Assert.assertThrows(AssertionError.class, () -> runtime.show("b")));
+            Assert.assertEquals("hud/b", runtime.activeScreen().screenId());
+        } finally {
+            runtime.dispose();
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Disposable> ownedResources(ActiveHudScreen screen) throws Exception {
+        var field = MaterializedHud.class.getDeclaredField("ownedResources");
+        field.setAccessible(true);
+        return (List<Disposable>) field.get(screen.materializedHud());
+    }
+
+    @Test
     public void twoSkinsWithSameDefaultNamesStayIndependentWhenBorrowedAndReplaced() throws Exception {
         FileHandle root = twoSkinProject();
         HudResources environment = shared(root);

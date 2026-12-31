@@ -4,12 +4,16 @@ import com.badlogic.gdx.math.Interpolation;
 import com.badlogic.gdx.math.Vector2;
 import games.pixscape.runtime.AllocationCounter;
 import games.pixscape.runtime.api.ActionDefinition;
+import games.pixscape.runtime.api.ActionTarget;
 import games.pixscape.runtime.api.CameraAPI;
+import games.pixscape.runtime.api.EntityRef;
 import games.pixscape.runtime.component.TiledLayerComponent;
 import games.pixscape.runtime.component.TransformComponent;
 import games.pixscape.runtime.engine.PixscapeEngineGameObjectSpawnTest.Harness;
 import games.pixscape.runtime.tiled.TiledProjection;
 import org.junit.Test;
+
+import java.lang.reflect.Proxy;
 
 import static games.pixscape.runtime.engine.PixscapeEngineGameObjectSpawnTest.asset;
 import static games.pixscape.runtime.engine.PublicActionsTest.target;
@@ -182,6 +186,180 @@ public class CameraActionTest {
         }
     }
 
+    private static final class FollowPoint implements ActionTarget.Point {
+        Runnable onAlive;
+        Runnable onX;
+        Runnable onY;
+        boolean live = true;
+        float value = 1;
+
+        @Override
+        public boolean alive() {
+            if (onAlive != null) {
+                Runnable callback = onAlive;
+                onAlive = null;
+                boolean result = live;
+                callback.run();
+                return result;
+            }
+            return live;
+        }
+
+        @Override
+        public float x() {
+            if (onX != null) {
+                onX.run();
+            }
+            return value;
+        }
+
+        @Override
+        public float y() {
+            if (onY != null) {
+                onY.run();
+            }
+            return 2;
+        }
+    }
+
+    @Test
+    public void deadTargetCannotRemoveItsReplacement() throws Exception {
+        try (Harness h = new Harness(asset())) {
+            h.ready();
+            FollowPoint first = new FollowPoint();
+            Vector2 next = new Vector2(30, 40);
+            CameraAPI camera = h.engine.api().camera().follow(first);
+            first.live = false;
+            first.onAlive = () -> {
+                camera.follow(next);
+                assertTrue(camera.isFollowing());
+                assertEquals(30, camera.x(), 0);
+            };
+            assertTrue(camera.isFollowing());
+            next.x = 45;
+            camera.sync();
+            assertEquals(45, camera.x(), 0);
+            assertEquals(40, camera.y(), 0);
+        }
+    }
+
+    @Test
+    public void replacementDuringSyncOwnsItsFirstSampleAndTheNextUpdate() throws Exception {
+        try (Harness h = new Harness(asset())) {
+            h.ready();
+            FollowPoint first = new FollowPoint();
+            Vector2 next = new Vector2(30, 40);
+            CameraAPI camera = h.engine.api().camera().follow(first);
+            first.onAlive = () -> {
+                camera.follow(next);
+                next.x = 45;
+            };
+            camera.sync();
+            assertEquals(30, camera.x(), 0);
+            h.engine.update(.1f);
+            assertEquals(45, camera.x(), 0);
+            first.onAlive = camera::stopFollowing;
+            camera.follow(first);
+            assertFalse(camera.isFollowing());
+        }
+    }
+
+    @Test
+    public void queryingAnExpiredTargetDuringValidationAllowsTheNewFollow() throws Exception {
+        try (Harness h = new Harness(asset())) {
+            h.ready();
+            FollowPoint first = new FollowPoint();
+            CameraAPI camera = h.engine.api().camera().follow(first);
+            first.live = false;
+            FollowPoint next = new FollowPoint();
+            next.value = 30;
+            next.onAlive = () -> assertFalse(camera.isFollowing());
+            camera.follow(next);
+            assertTrue(camera.isFollowing());
+            assertEquals(30, camera.x(), 0);
+            next.value = 45;
+            h.engine.update(.1f);
+            assertEquals(45, camera.x(), 0);
+
+            next.onX = () -> {
+                next.live = false;
+                assertFalse(camera.isFollowing());
+            };
+            next.value = 90;
+            camera.sync();
+            assertFalse(camera.isFollowing());
+            assertEquals(45, camera.x(), 0);
+        }
+    }
+
+    @Test
+    public void aNewInstallationOfTheSamePointSurvivesItsOldLivenessResult() throws Exception {
+        try (Harness h = new Harness(asset())) {
+            h.ready();
+            FollowPoint point = new FollowPoint();
+            CameraAPI camera = h.engine.api().camera().follow(point);
+            point.live = false;
+            point.onAlive = () -> {
+                point.live = true;
+                camera.follow(point).offset(7, 0);
+            };
+            assertTrue(camera.isFollowing());
+            point.value = 20;
+            camera.sync();
+            assertEquals(27, camera.x(), 0);
+        }
+    }
+
+    @Test
+    public void positionReadsCannotMixInstallationsOrUndoAnExplicitStop() throws Exception {
+        try (Harness h = new Harness(asset())) {
+            h.ready();
+            FollowPoint point = new FollowPoint();
+            CameraAPI camera = h.engine.api().camera().follow(point);
+            Vector2 next = new Vector2(30, 40);
+            point.onX = () -> camera.follow(next);
+            camera.sync();
+            assertEquals(30, camera.x(), 0);
+            assertEquals(40, camera.y(), 0);
+            point.onX = null;
+            camera.follow(point);
+            point.value = 9;
+            point.onY = camera::stopFollowing;
+            h.engine.update(.1f);
+            assertFalse(camera.isFollowing());
+            assertEquals(1, camera.x(), 0);
+            point.onY = null;
+            camera.follow(point);
+            point.onAlive = camera::stopFollowing;
+            camera.sync();
+            assertFalse(camera.isFollowing());
+        }
+    }
+
+    @Test
+    public void replacementDuringInterpolationKeepsItsOwnCenter() throws Exception {
+        try (Harness h = new Harness(asset())) {
+            h.ready();
+            Vector2 first = new Vector2(1, 2);
+            Vector2 next = new Vector2(30, 40);
+            CameraAPI camera = h.engine.api().camera().follow(first);
+            camera.smoothing(new Interpolation() {
+                @Override
+                public float apply(float a) {
+                    camera.follow(next);
+                    return a;
+                }
+            }, 1);
+            first.x = 10;
+            h.engine.update(.1f);
+            assertEquals(30, camera.x(), 0);
+            assertEquals(40, camera.y(), 0);
+            next.x = 45;
+            h.engine.update(.1f);
+            assertEquals(45, camera.x(), 0);
+        }
+    }
+
     @Test
     public void aDeadFollowTargetIsReleasedEvenBeforeAnotherFrame() throws Exception {
         try (Harness h = new Harness(asset())) {
@@ -205,6 +383,62 @@ public class CameraActionTest {
             assertFalse(camera.isFollowing());
             assertEquals(5, camera.x(), 0);
             assertEquals(6, camera.y(), 0);
+        }
+    }
+
+    @Test
+    public void replacementDuringEntityReadKeepsItsOwnPose() throws Exception {
+        assertEntityReplacement(false);
+    }
+
+    @Test
+    public void losingTheOldEntityAnchorDoesNotCancelItsReplacement() throws Exception {
+        assertEntityReplacement(true);
+    }
+
+    private static void assertEntityReplacement(boolean loseAnchor) throws Exception {
+        try (Harness h = new Harness(asset())) {
+            h.ready();
+            EntityRef actor = target(h.engine, 17);
+            h.frame(0);
+            CameraAPI camera = h.engine.api().camera();
+            Vector2 next = new Vector2(30, 40);
+            boolean[] armed = {false};
+            EntityRef first = (EntityRef) Proxy.newProxyInstance(EntityRef.class.getClassLoader(),
+                    new Class<?>[]{EntityRef.class}, (proxy, method, args) -> {
+                        if (armed[0] && method.getName().equals("transform")) {
+                            armed[0] = false;
+                            camera.follow(next);
+                            if (loseAnchor) {
+                                h.engine.getWorld().edit(actor.entityId()).remove(TransformComponent.class);
+                            }
+                        }
+                        return method.invoke(actor, args);
+                    });
+            camera.follow(first);
+            assertEquals(17, camera.x(), 0);
+            armed[0] = true;
+            h.engine.update(.5f);
+            assertTrue(camera.isFollowing());
+            assertEquals(30, h.engine.getCamera().position.x, 0);
+            assertEquals(30, camera.x(), 0);
+            next.x = 45;
+            h.engine.update(.5f);
+            assertEquals(45, camera.x(), 0);
+            assertEquals(45, h.engine.getCamera().position.x, 0);
+        }
+    }
+
+    @Test
+    public void sceneRetirementDuringValidationStillRejectsFollowOnTheOldCamera() throws Exception {
+        try (Harness h = new Harness(asset())) {
+            h.ready();
+            CameraAPI old = h.engine.api().camera();
+            FollowPoint point = new FollowPoint();
+            point.onAlive = h::ready;
+            assertThrows(IllegalStateException.class, () -> old.follow(point));
+            assertFalse(old.alive());
+            assertFalse(h.engine.api().camera().isFollowing());
         }
     }
 

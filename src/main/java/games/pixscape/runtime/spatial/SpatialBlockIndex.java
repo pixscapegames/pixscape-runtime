@@ -1,12 +1,12 @@
 package games.pixscape.runtime.spatial;
 
 import com.badlogic.gdx.utils.IntArray;
-import com.badlogic.gdx.utils.IntMap;
 import com.badlogic.gdx.utils.IntSet;
+import com.badlogic.gdx.utils.LongMap;
 import games.pixscape.runtime.component.spatial.SpatialBlocksComponent;
 
 public final class SpatialBlockIndex {
-    private final IntMap<IntArray> cells = new IntMap<>();
+    private final LongMap<IntArray> cells = new LongMap<>();
     private final IntSet rangeDedupe = new IntSet();
     private final SpatialBlockGeometry.CellRange tmpRange = new SpatialBlockGeometry.CellRange();
 
@@ -44,10 +44,11 @@ public final class SpatialBlockIndex {
             int ref = addRef(layerEntity, i, block, tmpRange);
             for (int gy = tmpRange.minGy; gy < tmpRange.maxGyExclusive; gy++) {
                 for (int gx = tmpRange.minGx; gx < tmpRange.maxGxExclusive; gx++) {
-                    IntArray bucket = cells.get(packCell(gx, gy));
+                    long cell = packCell(gx, gy);
+                    IntArray bucket = cells.get(cell);
                     if (bucket == null) {
                         bucket = new IntArray(false, 4);
-                        cells.put(packCell(gx, gy), bucket);
+                        cells.put(cell, bucket);
                     }
                     bucket.add(ref);
                 }
@@ -252,7 +253,7 @@ public final class SpatialBlockIndex {
         return ref >= 0 && ref < refCount;
     }
 
-    private static int packCell(int gx, int gy) {
-        return (gx << 16) ^ (gy & 0xFFFF);
+    private static long packCell(int gx, int gy) {
+        return ((long) gx << 32) | (gy & 0xffffffffL);
     }
 }

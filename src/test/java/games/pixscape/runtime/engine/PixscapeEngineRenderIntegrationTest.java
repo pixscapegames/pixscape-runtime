@@ -6,6 +6,7 @@ import com.badlogic.gdx.Application;
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.Graphics;
 import com.badlogic.gdx.files.FileHandle;
+import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.GL20;
 import com.badlogic.gdx.graphics.GL30;
 import com.badlogic.gdx.graphics.GLTexture;
@@ -15,7 +16,8 @@ import com.badlogic.gdx.graphics.g2d.TextureAtlas;
 import com.badlogic.gdx.utils.Array;
 import com.badlogic.gdx.utils.GdxNativesLoader;
 import com.badlogic.gdx.utils.IntIntMap;
-import games.pixscape.runtime.component.LayerComponent;
+import games.pixscape.runtime.api.SpriteFacade;
+import games.pixscape.runtime.component.*;
 import games.pixscape.runtime.loading.SceneMetaRuntime;
 import games.pixscape.runtime.loading.WorldConfigFactory;
 import games.pixscape.runtime.render.*;
@@ -386,6 +388,87 @@ public class PixscapeEngineRenderIntegrationTest {
             Assert.assertTrue(probe.sawExtractedCurrentFrameVfx);
             Assert.assertTrue(probe.sawDirtyBeforeFlush);
             Assert.assertTrue(probe.sawClearedDirtyAfterFlush);
+        } finally {
+            engine.dispose();
+        }
+    }
+
+    @Test
+    public void preRenderReadsTheCurrentTintAndPostRenderChangesTheNextFrame() {
+        PixscapeEngine engine = new PixscapeEngine();
+        List<Integer> observed = new ArrayList<>();
+        List<Float> submitted = new ArrayList<>();
+        int[] spriteId = {-1};
+        Runnable[] postRender = {null};
+        engine.setPreRenderSystemCustomizer(builder -> builder.with(new BaseSystem() {
+            @Override
+            protected void processSystem() {
+                observed.add(world.getMapper(TintComponent.class).get(spriteId[0]).rgba);
+            }
+        }));
+        engine.setRenderSubmitSystemSupplier(() -> new BaseSystem() {
+            @Override
+            protected void processSystem() {
+                FrameRenderQueue queue = engine.getFrameQueue();
+                Assert.assertEquals(1, queue.size);
+                Assert.assertEquals(RenderSourceDomain.SOURCE_ECS, queue.sourceDomain[0]);
+                submitted.add(queue.colorPacked[0]);
+            }
+        });
+        engine.setPostRenderSystemCustomizer(builder -> builder.with(new BaseSystem() {
+            @Override
+            protected void processSystem() {
+                if (postRender[0] != null) {
+                    postRender[0].run();
+                }
+            }
+        }));
+        try {
+            engine.initEmptyRuntime();
+            engine.resize(100, 100);
+            engine.getCamera().position.set(0, 0, 0);
+            World world = engine.getWorld();
+            world.edit(world.create()).create(LayerComponent.class).layerIndex = 0;
+            int id = world.create();
+            var edit = world.edit(id);
+            TransformComponent transform = edit.create(TransformComponent.class);
+            transform.x = transform.y = -5;
+            DimensionsComponent size = edit.create(DimensionsComponent.class);
+            size.width = size.height = 10;
+            edit.create(OrientedBoundsComponent.class);
+            edit.create(AABBComponent.class);
+            edit.create(EntityIndexComponent.class).layerIndex = 0;
+            edit.create(VisibilityComponent.class).visible = true;
+            edit.create(AssetRefComponent.class);
+            edit.create(TintComponent.class);
+            TextureRegionComponent region = edit.create(TextureRegionComponent.class);
+            region.valid = true;
+            region.u2 = region.v2 = 1;
+            edit.create(RenderMaterialComponent.class).textureHandle = InternalTextures.whiteHandle();
+            SpriteFacade sprite = engine.api().entities().requireEntityId(id).sprite();
+            spriteId[0] = id;
+            DirtyTrackerSystem dirty = world.getSystem(DirtyTrackerSystem.class);
+            sprite.setTint(1, 0, 0, 1);
+            engine.render();
+            float x = engine.getFrameQueue().x1[0];
+            float y = engine.getFrameQueue().y1[0];
+            engine.render();
+            Assert.assertEquals(0, dirty.coarseBits(id));
+
+            sprite.setTint(0, 1, 0, 1);
+            postRender[0] = () -> sprite.setTint(0, 0, 1, 1);
+            engine.render();
+            postRender[0] = null;
+            Assert.assertEquals(1, dirty.colorEntities().size);
+            engine.render();
+            engine.render();
+
+            Assert.assertEquals(List.of(0xff0000ff, 0xff0000ff, 0x00ff00ff, 0x0000ffff, 0x0000ffff), observed);
+            Assert.assertEquals(List.of(Color.RED.toFloatBits(), Color.RED.toFloatBits(),
+                    Color.GREEN.toFloatBits(), Color.BLUE.toFloatBits(), Color.BLUE.toFloatBits()), submitted);
+            Assert.assertEquals(x, engine.getFrameQueue().x1[0], 0);
+            Assert.assertEquals(y, engine.getFrameQueue().y1[0], 0);
+            Assert.assertEquals(0, dirty.coarseBits(id));
         } finally {
             engine.dispose();
         }

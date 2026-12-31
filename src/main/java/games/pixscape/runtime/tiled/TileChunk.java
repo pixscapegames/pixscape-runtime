@@ -363,6 +363,18 @@ public final class TileChunk {
         }
     }
 
+    /** Internal animation publication. A repeated visual needs neither geometry nor padding work. */
+    public void invalidateAnimationVisual(int localIndex, int previousAssetId, int nextAssetId) {
+        if (previousAssetId == nextAssetId || localIndex < 0 || localIndex >= cellCount()) {
+            return;
+        }
+        markLocalDirty(localIndex);
+        if (animationOwner != null) {
+            // The grid is unchanged. Keep the last window to retire chunks when the margin shrinks.
+            animationOwner.visualBoundsDirty = true;
+        }
+    }
+
     void publishStagedCellChange(int localIndex, boolean assetChanged) {
         if (localIndex < 0 || localIndex >= cellCount()) {
             return;

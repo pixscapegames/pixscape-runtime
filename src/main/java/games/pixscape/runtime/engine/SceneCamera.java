@@ -85,7 +85,12 @@ final class SceneCamera implements CameraAPI {
                 || point instanceof ActionTarget.Point || point instanceof Vector2)) {
             throw new IllegalArgumentException("Expected a world point or entity anchor.");
         }
+        long token = tracking.token;
         MotionDestination.validate(point, this, owner, anchor, null);
+        if (tracking.token != token) {
+            check();
+            return this;
+        }
         stopFollowing();
         target = point;
         this.anchor = anchor;
@@ -135,6 +140,16 @@ final class SceneCamera implements CameraAPI {
     @Override
     public void stopFollowing() {
         check();
+        // An explicit stop or installation supersedes even a follow still validating its target.
+        tracking.token++;
+        clearFollowing();
+    }
+
+    private boolean ownsSample(long token) {
+        return target != null && tracking.token == token;
+    }
+
+    private void clearFollowing() {
         resuming = false;
         target = null;
         anchor = null;
@@ -145,8 +160,10 @@ final class SceneCamera implements CameraAPI {
 
     @Override
     public boolean isFollowing() {
-        if (target != null && !ActionTargets.alive(target, false)) {
-            stopFollowing();
+        long token = tracking.token;
+        if (target != null && !ActionTargets.alive(target, false) && ownsSample(token)) {
+            // Expiration only retires the current sample, not a pending follow request.
+            clearFollowing();
         }
         return target != null;
     }
@@ -154,38 +171,60 @@ final class SceneCamera implements CameraAPI {
     @Override
     public void sync() {
         check();
+        long token = tracking.token;
         refresh();
-        synced = true;
+        if (tracking.token == token) {
+            synced = true;
+        }
     }
 
     void refresh() {
-        if (isFollowing() && !touring && smoothing == 0) {
-            track(0);
+        long token = tracking.token;
+        if (isFollowing() && tracking.token == token && !touring && smoothing == 0) {
+            track(0, token);
         }
-        publish();
+        if (alive()) {
+            publish();
+        }
     }
 
     void advance(float dt) {
         // An early direct sync already supplied this frame's view to gameplay.
         boolean due = !synced || smoothing > 0;
         synced = false;
-        if (isFollowing() && !touring && due && dt > 0) {
-            track(dt);
-            publish();
+        long token = tracking.token;
+        if (isFollowing() && tracking.token == token && !touring && due && dt > 0) {
+            track(dt, token);
+            if (ownsSample(token)) {
+                publish();
+            }
         }
     }
 
-    private void track(float dt) {
+    private void track(float dt, long token) {
         Vector2 point = tracking.point;
         if (target instanceof EntityRef) {
             try {
                 MotionDestination.readEntity((EntityRef) target, anchor, 0, 0, point);
             } catch (PixscapeApiImpl.UnavailableTransform | ActionExecutions.RejectedSample missingAnchor) {
-                stopFollowing();
+                if (ownsSample(token)) {
+                    clearFollowing();
+                }
+                return;
+            }
+            if (!ownsSample(token)) {
                 return;
             }
         } else {
-            point.set(ActionTargets.x(target), ActionTargets.y(target));
+            float px = ActionTargets.x(target);
+            if (!ownsSample(token)) {
+                return;
+            }
+            float py = ActionTargets.y(target);
+            if (!ownsSample(token)) {
+                return;
+            }
+            point.set(px, py);
         }
         point.add(dx, dy);
         finite(point.x, point.y);
@@ -206,6 +245,9 @@ final class SceneCamera implements CameraAPI {
                 }
             }
             MotionAction.smooth(tracking, dt, smoothing, curve);
+            if (!ownsSample(token)) {
+                return;
+            }
         }
         x = point.x;
         y = point.y;

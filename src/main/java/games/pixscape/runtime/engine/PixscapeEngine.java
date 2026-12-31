@@ -318,13 +318,16 @@ public final class PixscapeEngine {
      *     -&gt; submit -&gt; dirty flush -&gt; post-render custom systems
      * </pre>
      *
-     * <p>The core synchronization already includes the normal sprite, tiled, and VFX
-     * authored-ECS-to-derived-state work for this frame. A pre-render system can affect the
-     * current frame when it intentionally produces data in the supported derived/frame
-     * render source structures consumed by the later pipeline. Mutating an ordinary authored
-     * component here does not rerun earlier synchronization systems and must not be assumed
-     * to update every derived structure in the same frame. This is not a general gameplay
-     * update hook.</p>
+     * <p>Application systems must treat World state as read-only during pre-render.
+     * Sprite, tile, and VFX synchronization has already run. Systems may inspect the
+     * World and populate supported frame render sources such as {@link #getVfxState()}
+     * for the current submission.</p>
+     *
+     * <p>Apply World changes before {@link #render()} for the current frame or in a
+     * {@link #setPostRenderSystemCustomizer(Consumer) post-render system} for the next.
+     * The engine does not enforce this restriction or defer writes. An unsupported
+     * write can change a component while its dirty flag is cleared before the next
+     * synchronization, leaving rendered data stale indefinitely.</p>
      *
      * <p>The callback is invoked while each candidate Artemis World is being configured.
      * That candidate is not yet published by {@link #getWorld()}, which may still return the

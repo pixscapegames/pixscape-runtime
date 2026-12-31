@@ -9,10 +9,12 @@ import com.badlogic.gdx.graphics.OrthographicCamera;
 import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.utils.GdxNativesLoader;
 import com.badlogic.gdx.utils.IntMap;
+import games.pixscape.runtime.api.TileAnimationControlFacade;
 import games.pixscape.runtime.component.EntityIndexComponent;
 import games.pixscape.runtime.component.LayerComponent;
 import games.pixscape.runtime.component.TiledLayerComponent;
 import games.pixscape.runtime.component.spatial.SpatialBlocksComponent;
+import games.pixscape.runtime.engine.PixscapeEngine;
 import games.pixscape.runtime.render.*;
 import games.pixscape.runtime.render.batch.performance.RenderStats;
 import games.pixscape.runtime.render.lighting.*;
@@ -1319,6 +1321,110 @@ public class RenderTiledSyncSystemTest {
         Assert.assertFalse(fixture.tiledState.enabled[ref]);
         Assert.assertFalse(fixture.tiledState.visible[ref]);
         assertVisualPadding(fixture.map, 0f, 0f, 0f, 0f);
+    }
+
+    @Test
+    public void pausedFrameCanReachTheViewAcrossAChunkBoundary() throws Exception {
+        assertManualFrameVisibility(TiledProjection.ORTHO, TileTransformFlags.NONE, 1f);
+        assertManualFrameVisibility(TiledProjection.ISO, TileTransformFlags.FLIP_H, .5f);
+    }
+
+    private static void assertManualFrameVisibility(TiledProjection projection, byte flags, float parallax)
+            throws Exception {
+        PixscapeEngine engine = new PixscapeEngine();
+        engine.api().tiled().animations().put(100, new int[]{1, 2, 2}, new int[]{80, 80, 80});
+        OrthographicCamera camera = new OrthographicCamera(8, 8);
+        if (projection == TiledProjection.ISO) {
+            camera.rotate(90);
+        }
+        LayerStateSOA layers = new LayerStateSOA(4);
+        layers.enabled[0] = true;
+        layers.parallaxX[0] = layers.parallaxY[0] = parallax;
+        LayerDisplayOffsetResolver offsets = new LayerParallaxDisplayOffsetResolver(layers, camera);
+        SizedCountingAtlasRuntimeService atlas = new SizedCountingAtlasRuntimeService(16, 16);
+        atlas.secondHeight = 160;
+        TiledRenderState state = new TiledRenderState(16);
+        state.lightingEnabled = false;
+        DynamicEntityRenderState dynamic = new DynamicEntityRenderState(16);
+        RenderStats stats = new RenderStats();
+        DrawList list = new DrawList(16);
+        FrameRenderQueue queue = new FrameRenderQueue(16);
+        queue.setLightingEnabled(false);
+        RenderTiledSyncSystem sync = new RenderTiledSyncSystem(camera, state, atlas, 7,
+                engine.getAnimatedTileRegistry(), topCenterProfiles(16, 16, projection, 1, 2), null, offsets);
+        World world = new World(new WorldConfigurationBuilder().with(
+                sync, new RenderBuildDrawListSystem(dynamic, state, layers, list, stats, 16, -1, -1),
+                new RenderSortSystem(null, state, list),
+                new RenderExtractFrameQueueSystem(dynamic, state, null, offsets, list, queue, stats, 16, -1, -1)
+        ).build());
+        try {
+            var field = PixscapeEngine.class.getDeclaredField("world");
+            field.setAccessible(true);
+            field.set(engine, world);
+            Entity entity = createTiledMapEntity(world, 0);
+            TiledLayerComponent tiled = entity.edit().create(TiledLayerComponent.class);
+            tiled.atlasTag = "main";
+            TiledLayerData map = new TiledLayerData(32, 32, 16, 16, 4, projection);
+            tiled.data = map;
+            map.setTile(16, 16, 100, flags);
+            TileAnimationControlFacade animation = engine.api().tiled().requireEntityId(entity.getId()).tileAnimations();
+            animation.pause(16, 16);
+            float x = map.tileToWorldX(16, 16) + 8;
+            float y = map.tileToWorldY(16, 16);
+            camera.position.set(x / parallax, (y + 8) / parallax, 0);
+            world.process();
+            world.process();
+            Assert.assertEquals(1, queue.size);
+            Assert.assertEquals(401, queue.textureHandle[0]);
+            assertVisualPadding(map, 0, 0, 0, 0);
+
+            // The camera is now six rows below the cell. Only frame 1's overhang can reach it.
+            camera.position.set(x / parallax, (y - 96) / parallax, 0);
+            world.process();
+            Assert.assertEquals(0, queue.size);
+            TileChunk owner = map.getChunk(4, 4);
+            Assert.assertFalse(owner.visibleLastFrame);
+            animation.setFrame(16, 16, 1);
+            world.process();
+            Assert.assertTrue(animation.isPaused(16, 16));
+            Assert.assertEquals(1, queue.size);
+            Assert.assertEquals(402, queue.textureHandle[0]);
+            Assert.assertEquals(1, state.getVisibleRefCount());
+            Assert.assertTrue(owner.visibleLastFrame);
+            assertVisualPadding(map, 0, 0, 0, 144);
+            float[] overhang = queuedTile(queue);
+            animation.setFrame(16, 16, 2);
+            Assert.assertFalse(map.visualBoundsDirty);
+            Assert.assertEquals(TileChunk.DirtyState.CLEAN, owner.dirtyState);
+            world.process();
+            Assert.assertArrayEquals(overhang, queuedTile(queue), 0);
+            map.markAllChunksContentDirty();
+            world.process();
+            Assert.assertArrayEquals(overhang, queuedTile(queue), 0);
+
+            animation.setFrame(16, 16, 0);
+            world.process();
+            assertVisualPadding(map, 0, 0, 0, 0);
+            Assert.assertEquals(0, queue.size);
+            Assert.assertFalse(owner.visibleLastFrame);
+            animation.setFrame(16, 16, 1);
+            world.process();
+            Assert.assertArrayEquals(overhang, queuedTile(queue), 0);
+            animation.stop(16, 16);
+            world.process();
+            Assert.assertEquals(0, queue.size);
+            animation.play(16, 16).setFrame(16, 16, 1);
+            world.process();
+            Assert.assertArrayEquals(overhang, queuedTile(queue), 0);
+        } finally {
+            world.dispose();
+        }
+    }
+
+    private static float[] queuedTile(FrameRenderQueue queue) {
+        Assert.assertEquals(1, queue.size);
+        return new float[]{queue.textureHandle[0], queue.x1[0], queue.y1[0], queue.x2[0], queue.y2[0],
+                queue.x3[0], queue.y3[0], queue.x4[0], queue.y4[0], queue.u1[0], queue.u2[0]};
     }
 
     @Test

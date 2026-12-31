@@ -230,6 +230,65 @@ public class SpatialBlockRuntimeGeometryTest {
         Assert.assertEquals(0, index.getLastVisitedEntryCount());
     }
 
+    @Test
+    public void distantCellsAndRangesDoNotAliasTheOrigin() {
+        SpatialBlockIndex index = new SpatialBlockIndex();
+        SpatialBlocksComponent blocks = new SpatialBlocksComponent();
+        blocks.blocks.add(block(1, 0, 0, 1, 1));
+        IntArray out = new IntArray();
+        index.rebuild(3, blocks);
+
+        assertSingleBlockAt(index, 0, 0, out);
+        Assert.assertEquals(0, index.queryCell(65536, 0, out).size);
+        Assert.assertEquals(0, index.queryCell(0, -65536, out).size);
+        Assert.assertEquals(0, index.queryRange(-65537, -65535, 0, 1, out).size);
+        Assert.assertEquals(0, index.getLastVisitedEntryCount());
+    }
+
+    @Test
+    public void distantBlocksRemainDistinctAcrossRebuilds() {
+        SpatialBlockIndex index = new SpatialBlockIndex();
+        SpatialBlocksComponent blocks = new SpatialBlocksComponent();
+        blocks.blocks.add(block(1, 0, 0, 1, 1));
+        blocks.blocks.add(block(2, 65536, 0, 2, 2));
+        blocks.blocks.add(block(3, 0, -65536, 2, 1));
+        blocks.blocks.add(block(4, -65536, 65536, 1, 1));
+        blocks.blocks.add(block(5, -2, -2, 2, 2));
+        blocks.blocks.add(block(6, 65537, 1, 2, 1));
+        index.rebuild(3, blocks);
+        IntArray out = new IntArray();
+        for (SpatialBlockData block : blocks.blocks) {
+            int x = (int) block.x, y = (int) block.y;
+            for (int i = -1; i <= 2; i++) {
+                assertMatchesBlocks(index, blocks, index.queryCell(x + i, y, out), x + i, y, 1, 1);
+                assertMatchesBlocks(index, blocks, index.queryRange(x + i, x + i + 2, y, y + 2, out),
+                        x + i, y, 2, 2);
+            }
+        }
+
+        blocks.blocks.clear();
+        blocks.blocks.add(block(7, -65536, -65536, 1, 2));
+        index.rebuild(4, blocks);
+        Assert.assertEquals(0, index.queryCell(0, 0, out).size);
+        assertMatchesBlocks(index, blocks, index.queryRange(-65536, -65535, -65536, -65534, out),
+                -65536, -65536, 1, 2);
+    }
+
+    private static void assertMatchesBlocks(SpatialBlockIndex index, SpatialBlocksComponent blocks,
+                                            IntArray refs, int x, int y, int width, int depth) {
+        int count = 0;
+        for (int i = 0; i < blocks.blocks.size; i++) {
+            SpatialBlockData block = blocks.blocks.get(i);
+            if (block.x < x + width && x < block.x + block.width
+                    && block.y < y + depth && y < block.y + block.depth) {
+                Assert.assertTrue(refs.contains(i));
+                Assert.assertEquals(block.id, index.getRefBlockId(i));
+                count++;
+            }
+        }
+        Assert.assertEquals(count, refs.size);
+    }
+
     private static void assertSingleBlockAt(SpatialBlockIndex index, int gx, int gy, IntArray out) {
         index.queryCell(gx, gy, out);
         Assert.assertEquals("Expected block at " + gx + "," + gy, 1, out.size);

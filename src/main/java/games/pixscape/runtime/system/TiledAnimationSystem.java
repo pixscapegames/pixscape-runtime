@@ -108,46 +108,42 @@ public final class TiledAnimationSystem extends IteratingSystem implements Profi
                 continue;
             }
 
-            if (advanceChunkAnimations(chunk)) {
-                map.markVisualBoundsDirty();
-            }
+            advanceChunkAnimations(chunk);
         }
     }
 
-    private boolean advanceChunkAnimations(TileChunk chunk) {
+    private void advanceChunkAnimations(TileChunk chunk) {
         if (chunk.animatedLocalIndices == null || chunk.animatedLocalIndices.size == 0) {
-            return false;
+            return;
         }
 
         /*
          * Iterate backwards because a tile may be removed from animatedLocalIndices
          * while processing.
          */
-        boolean visualAssetChanged = false;
         for (int i = chunk.animatedLocalIndices.size - 1; i >= 0; i--) {
             int localIndex = chunk.animatedLocalIndices.get(i);
-            visualAssetChanged |= advanceTileAnimation(chunk, localIndex);
+            advanceTileAnimation(chunk, localIndex);
         }
-        return visualAssetChanged;
     }
 
-    private boolean advanceTileAnimation(TileChunk chunk, int localIndex) {
+    private void advanceTileAnimation(TileChunk chunk, int localIndex) {
         int assetId = chunk.assetIds[localIndex];
         if (assetId <= 0) {
             chunk.clearAnimationState(localIndex);
-            return false;
+            return;
         }
 
         TileAnimationDef def = tileAnimationLookup.get(assetId);
         if (def == null || def.frameCount() <= 1) {
             chunk.clearAnimationState(localIndex);
-            return false;
+            return;
         }
 
         byte playbackState = chunk.getAnimPlaybackState(localIndex);
         if (playbackState == TileAnimationPlayback.NONE) {
             chunk.clearAnimationState(localIndex);
-            return false;
+            return;
         }
 
         int frameCount = def.frameCount();
@@ -177,16 +173,13 @@ public final class TiledAnimationSystem extends IteratingSystem implements Profi
                         currentFrameIndex,
                         tileAnimationLookup
                 );
-                if (normalizedVisualAssetId != currentVisualAssetId) {
-                    chunk.markLocalDirty(localIndex);
-                    return true;
-                }
+                chunk.invalidateAnimationVisual(localIndex, currentVisualAssetId, normalizedVisualAssetId);
             }
-            return false;
+            return;
         }
 
         if (playbackState != TileAnimationPlayback.PLAYING) {
-            return false;
+            return;
         }
 
         TileAnimationPlaybackStepper.advance(
@@ -218,14 +211,10 @@ public final class TiledAnimationSystem extends IteratingSystem implements Profi
                     stepResult.frameElapsedMs
             );
 
-            if (terminalVisualAssetId != currentVisualAssetId) {
-                chunk.markLocalDirty(localIndex);
-                return true;
-            }
-            return false;
+            chunk.invalidateAnimationVisual(localIndex, currentVisualAssetId, terminalVisualAssetId);
+            return;
         }
 
-        boolean visualAssetChanged = false;
         if (stepResult.frameIndex != currentFrameIndex) {
             int newVisualAssetId = TileAnimationResolver.resolveVisualAssetId(
                     assetId,
@@ -233,15 +222,11 @@ public final class TiledAnimationSystem extends IteratingSystem implements Profi
                     tileAnimationLookup
             );
 
-            if (newVisualAssetId != currentVisualAssetId) {
-                chunk.markLocalDirty(localIndex);
-                visualAssetChanged = true;
-            }
+            chunk.invalidateAnimationVisual(localIndex, currentVisualAssetId, newVisualAssetId);
         }
 
         chunk.animFrameIndex[localIndex] = (short) stepResult.frameIndex;
         chunk.animFrameElapsedMs[localIndex] = stepResult.frameElapsedMs;
-        return visualAssetChanged;
     }
 
     @Override

@@ -5758,7 +5758,7 @@ public final class PixscapeApiImpl implements PixscapeAPI {
                     0
             );
             int after = TileAnimationResolver.resolveVisualAssetId(cellAssetId, 0, engine.getAnimatedTileRegistry());
-            if (before != after) cellChunk.markLocalDirty(cellLocalIndex);
+            cellChunk.invalidateAnimationVisual(cellLocalIndex, before, after);
             return this;
         }
 
@@ -5784,7 +5784,7 @@ public final class PixscapeApiImpl implements PixscapeAPI {
                     cellChunk.getAnimFrameIndex(cellLocalIndex),
                     engine.getAnimatedTileRegistry()
             );
-            if (before != after) cellChunk.markLocalDirty(cellLocalIndex);
+            cellChunk.invalidateAnimationVisual(cellLocalIndex, before, after);
             return this;
         }
 
@@ -5806,7 +5806,7 @@ public final class PixscapeApiImpl implements PixscapeAPI {
                     0
             );
             int after = TileAnimationResolver.resolveVisualAssetId(cellAssetId, 0, engine.getAnimatedTileRegistry());
-            if (before != after) cellChunk.markLocalDirty(cellLocalIndex);
+            cellChunk.invalidateAnimationVisual(cellLocalIndex, before, after);
             return this;
         }
 
@@ -5822,7 +5822,7 @@ public final class PixscapeApiImpl implements PixscapeAPI {
             );
             cellChunk.setAnimationFrameIndex(cellLocalIndex, safe);
             int after = TileAnimationResolver.resolveVisualAssetId(cellAssetId, safe, engine.getAnimatedTileRegistry());
-            if (before != after) cellChunk.markLocalDirty(cellLocalIndex);
+            cellChunk.invalidateAnimationVisual(cellLocalIndex, before, after);
             return this;
         }
 

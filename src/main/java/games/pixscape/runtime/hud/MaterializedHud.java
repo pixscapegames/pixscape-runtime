@@ -266,7 +266,11 @@ public final class MaterializedHud implements Disposable {
             try {
                 ownedResources.get(i).dispose();
             } catch (RuntimeException disposalFailure) {
-                if (failure == null) failure = disposalFailure;
+                if (failure == null) {
+                    failure = disposalFailure;
+                } else if (failure != disposalFailure) {
+                    failure.addSuppressed(disposalFailure);
+                }
             }
         }
         ownedResources.clear();

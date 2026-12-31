@@ -75,6 +75,30 @@ public class RenderSpriteDirtyUnionTest {
     }
 
     @Test
+    public void repeatedColorWritesShareOneTicketUntilFlush() {
+        int a = sprite(), b = sprite();
+        world.process();
+        dirty.clearFrame();
+
+        dirty.color(b);
+        dirty.mark(a, ALL);
+        dirty.color(a);
+        dirty.color(b);
+        world.process();
+        assertWork(a, b);
+        Assert.assertEquals(2, dirty.colorEntities().size);
+        Assert.assertEquals(ALL, dirty.packedBits(a));
+        Assert.assertEquals(DirtyBits.COLOR, dirty.packedBits(b));
+        assertTicketsMatch(a);
+        assertTicketsMatch(b);
+
+        dirty.clearFrame();
+        world.process();
+        assertWork();
+        Assert.assertEquals(0, dirty.colorEntities().size);
+    }
+
+    @Test
     public void firstAppearanceOrderAndFullStateArePreservedForOverlappingCategories() {
         int a = sprite(), b = sprite(), c = sprite(), d = sprite();
         world.process();

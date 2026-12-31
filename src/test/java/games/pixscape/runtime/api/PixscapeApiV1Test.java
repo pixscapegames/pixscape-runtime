@@ -733,6 +733,51 @@ public class PixscapeApiV1Test {
     }
 
     @Test
+    public void manualAnimationInvalidatesPaddingOnlyWhenTheVisualChanges() throws Exception {
+        PixscapeEngine engine = setupEngineWithWorld();
+        World world = engine.getWorld();
+        try {
+            int id = world.create();
+            TiledLayerData map = new TiledLayerData(4, 4, 16, 16, 2);
+            world.edit(id).create(TiledLayerComponent.class).data = map;
+            world.process();
+            engine.api().tiled().animations().put(100, new int[]{101, 101, 102}, new int[]{40, 50, 60});
+            TiledLayerRef ref = engine.api().tiled().requireEntityId(id);
+            ref.tiles().set(1, 1, 100);
+            TileAnimationControlFacade animation = ref.tileAnimations();
+            TileChunk chunk = map.getChunk(0, 0);
+            chunk.dirtyState = TileChunk.DirtyState.CLEAN;
+            chunk.contentDirty = false;
+            chunk.dirtyLocalIndices.clear();
+            map.visualBoundsDirty = false;
+            animation.pause(1, 1).setFrame(1, 1, 1);
+            Assert.assertEquals(1, animation.currentFrame(1, 1));
+            Assert.assertFalse(map.visualBoundsDirty);
+            Assert.assertFalse(chunk.contentDirty);
+
+            animation.setFrame(1, 1, 2);
+            Assert.assertTrue(animation.isPaused(1, 1));
+            Assert.assertTrue(map.visualBoundsDirty);
+            Assert.assertEquals(TileChunk.DirtyState.PARTIAL, chunk.dirtyState);
+            Assert.assertEquals(1, chunk.dirtyLocalIndices.size);
+            map.visualBoundsDirty = false;
+            animation.stop(1, 1);
+            Assert.assertTrue(map.visualBoundsDirty);
+            animation.play(1, 1).setFrame(1, 1, 2);
+            map.visualBoundsDirty = false;
+            animation.restart(1, 1);
+            Assert.assertTrue(map.visualBoundsDirty);
+            animation.setFrame(1, 1, 2);
+            map.visualBoundsDirty = false;
+            animation.playOnce(1, 1);
+            Assert.assertTrue(map.visualBoundsDirty);
+            Assert.assertTrue(animation.isPlaying(1, 1));
+        } finally {
+            world.dispose();
+        }
+    }
+
+    @Test
     public void tiledMapTileEditAnimationsAndControlWork() throws Exception {
         PixscapeEngine engine = setupEngineWithWorld();
         World world = engine.getWorld();
