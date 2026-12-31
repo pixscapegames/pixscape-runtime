@@ -309,6 +309,13 @@ public final class SpatialProjectedFaceCache {
                 && Math.min(Math.max(x1, x2), wall.x + wall.width) > Math.max(Math.min(x1, x2), wall.x) + epsilon;
     }
 
+    public void rebindAnchors(TiledLayerData map) {
+        for (int i = 0; i < anchorCount; i++) {
+            anchorTiledRef[i] = map.tiledRenderRefForTile(anchorGx[i], anchorGy[i]);
+            anchorResolved[i] = false;
+        }
+    }
+
     private void buildCanonicalAnchors(TiledLayerData map) {
         for (int i = 0; i < faceAnchorIndexTotal; i++) {
             anchorGx[i] = rawAnchorGx[i];

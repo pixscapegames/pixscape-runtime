@@ -22,6 +22,8 @@ import games.pixscape.runtime.service.AtlasAssetBinding;
 import games.pixscape.runtime.service.AtlasBindingTestFactory;
 import games.pixscape.runtime.service.AtlasRuntimeService;
 import games.pixscape.runtime.spatial.SpatialBlockData;
+import games.pixscape.runtime.spatial.SpatialLayerRuntimeRegistry;
+import games.pixscape.runtime.spatial.SpatialProjectedFaceCache;
 import games.pixscape.runtime.tiled.TileChunk;
 import games.pixscape.runtime.tiled.TileTransformFlags;
 import games.pixscape.runtime.tiled.TiledLayerData;
@@ -34,6 +36,143 @@ import org.junit.BeforeClass;
 import org.junit.Test;
 
 public class RenderTiledSyncSystemTest {
+    @Test
+    public void repeatedLayerResizeReusesRenderRefsWithoutOverwritingAnotherMap() {
+        Fixture f = createSingleChunkFixture();
+        try {
+            f.map.setTile(1, 1, 0);
+            f.map.setTile(0, 1, 0);
+            Entity other = createTiledMapEntity(f.world, 0);
+            TiledLayerComponent second = other.edit().create(TiledLayerComponent.class);
+            second.atlasTag = "main";
+            second.data = new TiledLayerData(1, 1, 16, 16, 2);
+            second.data.setTile(0, 0, 2);
+            f.world.process();
+            int otherRef = refFor(second.data, 0, 0);
+            int reserved = 0;
+            int edge = -1;
+            for (int cycle = 0; cycle < 3; cycle++) {
+                f.map.rebuildWithNewSize(3, 2);
+                f.map.setTile(2, 0, 3);
+                f.world.process();
+                edge = refFor(f.map, 2, 0);
+                Assert.assertEquals(203, f.tiledState.textureHandle[edge]);
+                f.map.rebuildWithNewSize(2, 2);
+                f.world.process();
+                Assert.assertEquals(2, f.tiledState.getVisibleRefCount());
+                Assert.assertEquals(201, f.tiledState.textureHandle[refFor(f.map, 0, 0)]);
+                Assert.assertEquals(otherRef, refFor(second.data, 0, 0));
+                Assert.assertEquals(other.getId(), f.tiledState.entityForVisibleRef(otherRef));
+                Assert.assertEquals(202, f.tiledState.textureHandle[otherRef]);
+                if (cycle == 0) {
+                    reserved = f.tiledState.getRefCount();
+                }
+                Assert.assertEquals(reserved, f.tiledState.getRefCount());
+            }
+            Assert.assertFalse(f.tiledState.enabled[edge]);
+        } finally {
+            f.world.dispose();
+        }
+    }
+
+    @Test
+    public void resizedBorderKeepsSpatialAnchorOnItsCell() {
+        for (TiledProjection projection : TiledProjection.values()) {
+            OrthographicCamera camera = new OrthographicCamera(512, 512);
+            camera.update();
+            TiledRenderState state = new TiledRenderState(16);
+            state.lightingEnabled = false;
+            SpatialLayerRuntimeRegistry registry = new SpatialLayerRuntimeRegistry();
+            RenderTiledSyncSystem sync = new RenderTiledSyncSystem(camera, state,
+                    new CountingAtlasRuntimeService(), 7, null, topCenterProfiles(16, 16, projection, 1, 2), registry);
+            World world = new World(new WorldConfigurationBuilder().with(sync).build());
+            try {
+                Entity entity = createTiledMapEntity(world, 0);
+                TiledLayerComponent layer = entity.edit().create(TiledLayerComponent.class);
+                layer.atlasTag = "main";
+                TiledLayerData map = layer.data = new TiledLayerData(4, 2, 16, 16, 4, projection);
+                map.spatialEnabled = true;
+                map.setTile(0, 1, 1);
+                map.setTile(1, 1, 2);
+                SpatialBlockData wall = new SpatialBlockData();
+                wall.id = wall.structureId = 1;
+                wall.y = wall.width = 1;
+                wall.depth = .3f;
+                wall.height = 90;
+                wall.beginAuthoredLinkedTileRefs();
+                wall.addLinkedTileRef(0, 1, 1);
+                entity.edit().create(SpatialBlocksComponent.class).blocks.add(wall);
+                world.process();
+
+                var runtime = registry.forLayer(entity.getId(), map);
+                int projections = runtime.projected.projectionCount();
+                for (int width : new int[]{3, 4}) {
+                    map.rebuildWithNewSize(width, 2);
+                    if (width == 3) {
+                        world.process();
+                    } else {
+                        sync.prepareRuntimeAvailability();
+                    }
+                    SpatialProjectedFaceCache fresh = new SpatialProjectedFaceCache();
+                    fresh.ensure(runtime.compiled, map);
+                    int ref = runtime.projected.anchorTiledRef[runtime.projected.anchorForCell(0, 1)];
+                    Assert.assertEquals(fresh.anchorTiledRef[fresh.anchorForCell(0, 1)], ref);
+                    Assert.assertEquals(201, state.textureHandle[ref]);
+                    Assert.assertEquals(202, state.textureHandle[refFor(map, 1, 1)]);
+                    Assert.assertEquals(projections, runtime.projected.projectionCount());
+                }
+            } finally {
+                world.dispose();
+            }
+        }
+    }
+
+    @Test
+    public void lightingRefusalAfterGridRebuildKeepsPreviousSurfaceUntilRetry() {
+        for (boolean preparing : new boolean[]{false, true}) {
+            Fixture f = roundedAnimationFixture(512);
+            try {
+                f.world.process();
+                int ref = refFor(f.map, 0, 0);
+                LightingSurface previous = f.tiledState.lightingSurfaces.get(ref);
+                Assert.assertNotNull(previous);
+                int texture = f.tiledState.textureHandle[ref];
+                int owner = f.tiledState.entityForVisibleRef(ref);
+                long revision = f.tiledState.lightingRevision;
+                f.map.rebuildWithNewSize(f.map.mapWidth, f.map.mapHeight);
+                SizedCountingAtlasRuntimeService atlas = (SizedCountingAtlasRuntimeService) f.atlas;
+                atlas.secondHeight = 128;
+                atlas.resources++;
+                try {
+                    if (preparing) {
+                        f.tiledSync.prepareRuntimeAvailability();
+                    } else {
+                        f.world.process();
+                    }
+                    Assert.fail("Incompatible second frame");
+                } catch (LightingAdmissionException expected) {
+                    Assert.assertTrue(expected.getMessage().contains("asset 1 at (0,0) frame 1"));
+                }
+                Assert.assertSame(previous, f.tiledState.lightingSurfaces.get(ref));
+                Assert.assertEquals(texture, f.tiledState.textureHandle[ref]);
+                Assert.assertEquals(owner, f.tiledState.entityForVisibleRef(ref));
+                Assert.assertEquals(revision, f.tiledState.lightingRevision);
+                atlas.secondHeight = 512;
+                atlas.resources++;
+                if (preparing) {
+                    f.tiledSync.prepareRuntimeAvailability();
+                } else {
+                    f.world.process();
+                }
+                Assert.assertEquals(ref, refFor(f.map, 0, 0));
+                Assert.assertNotNull(f.tiledState.lightingSurfaces.get(ref));
+                Assert.assertEquals(texture, f.tiledState.textureHandle[ref]);
+            } finally {
+                f.world.dispose();
+            }
+        }
+    }
+
     @Test
     public void spatialChunksAreCheckedOncePerFrameIncludingOffscreenChunks() {
         Fixture f = createLargeMapFixture();

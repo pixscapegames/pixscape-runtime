@@ -387,6 +387,13 @@ public final class TiledRenderState {
         this.repeatFlags[tiledRenderRef] = RenderRepeatFlags.sanitize(repeatFlags);
     }
 
+    void retireChunk(int start, int count) {
+        for (int ref = start; ref < start + count; ref++) {
+            disableRef(ref);
+            refOwner[ref] = -1;
+        }
+    }
+
     public void disableRef(int tiledRenderRef) {
         cornerSplits.remove(tiledRenderRef);
         if (lightingSurfaces.remove(tiledRenderRef) != null) lightingRevision++;

@@ -1,5 +1,6 @@
 package games.pixscape.runtime.render;
 
+import com.badlogic.gdx.utils.IntArray;
 import com.badlogic.gdx.utils.LongMap;
 import games.pixscape.runtime.spatial.SpatialProjectedFaceCache;
 import games.pixscape.runtime.tiled.TileChunk;
@@ -19,8 +20,14 @@ public final class TiledRenderOrder {
     private int size;
     private int preparationCount;
 
+    // Start and capacity pairs in admission order, local to this layer across grid rebuilds.
+    private final IntArray chunkRanges = new IntArray();
+    private int nextRange;
+    private TileChunk gridOrigin;
+
     TiledRenderOrder(TiledLayerData layer) {
         this.layer = layer;
+        gridOrigin = layer.getChunk(0, 0);
     }
 
     boolean belongsTo(TiledLayerData source) {
@@ -72,7 +79,42 @@ public final class TiledRenderOrder {
         return !dirty && sourceRevision == layer.contentStateRevision();
     }
 
+    public boolean beginGrid(TiledRenderState state) {
+        // initializeChunks replaces the entire grid. Partial edits keep the same chunks.
+        TileChunk origin = layer.getChunk(0, 0);
+        if (origin != gridOrigin) {
+            release(state);
+            gridOrigin = origin;
+            return true;
+        }
+        return false;
+    }
+
+    /** Called only when a new chunk first needs storage, before publishing its refs. */
+    public int reserveChunk(TiledRenderState state, int count) {
+        int index = nextRange;
+        if (index == chunkRanges.size) {
+            chunkRanges.add(state.registerRefs(count), count);
+        } else if (chunkRanges.get(index + 1) < count) {
+            int capacity = Math.max(count, chunkRanges.get(index + 1) * 2);
+            chunkRanges.set(index, state.registerRefs(capacity));
+            chunkRanges.set(index + 1, capacity);
+        }
+        nextRange += 2;
+        return chunkRanges.get(index);
+    }
+
     void release(TiledRenderState state) {
+        clearRanks(state);
+        for (int i = 0; i < nextRange; i += 2) {
+            state.retireChunk(chunkRanges.get(i), chunkRanges.get(i + 1));
+        }
+        nextRange = 0;
+        size = 0;
+        dirty = true;
+    }
+
+    private void clearRanks(TiledRenderState state) {
         for (int i = 0; i < size; i++) {
             int ref = orderedRefs[i];
             if (state.preparedOrderOwner[ref] == this) state.preparedOrderOwner[ref] = null;
@@ -81,7 +123,7 @@ public final class TiledRenderOrder {
 
     public void prepare(TiledRenderState state) {
         if (!dirty && sourceRevision == layer.contentStateRevision()) return;
-        release(state);
+        clearRanks(state);
         int required = 0;
         for (int cy = 0; cy < layer.getChunksY(); cy++) {
             for (int cx = 0; cx < layer.getChunksX(); cx++) {

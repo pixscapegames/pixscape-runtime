@@ -286,7 +286,6 @@ public final class RenderTiledSyncSystem extends IteratingSystem implements Prof
 
         TiledLayerData map = tiled.data;
         spatialRuntimeRegistry.discardReplacedMap(e, map);
-        currentRenderOrder = tiledState.prepareOrderForLayer(e, map);
         games.pixscape.runtime.render.lighting.TiledLayerLightingGeometry lighting = tiledState.lightingMaps.get(e);
         boolean lightingChanged = false;
         if (tiledState.lightingEnabled) {
@@ -309,7 +308,7 @@ public final class RenderTiledSyncSystem extends IteratingSystem implements Prof
         currentTileOrder = null;
         currentMapEntity = e;
         boolean allChunkRefsChecked = tiled.spatialEnabled || map.spatialEnabled || lightingChanged;
-        if (allChunkRefsChecked) ensureAllChunkRenderRefs(map);
+        prepareGrid(e, tiled, allChunkRefsChecked);
         if (tiled.spatialEnabled || map.spatialEnabled) {
             SpatialBlocksComponent blocks = mSpatialBlocks.getSafe(e, null);
             SpatialLayerFaceRuntime runtime = spatialRuntimeRegistry.forLayer(e, map);
@@ -484,7 +483,6 @@ public final class RenderTiledSyncSystem extends IteratingSystem implements Prof
             if (index == null || tiled == null || tiled.data == null) continue;
 
             TiledLayerData map = tiled.data;
-            currentRenderOrder = tiledState.prepareOrderForLayer(entityId, map);
             currentMapEntity = entityId;
             int layerSize = 0;
             if (tiledState.lightingEnabled) {
@@ -502,7 +500,7 @@ public final class RenderTiledSyncSystem extends IteratingSystem implements Prof
             }
             currentFaces = null;
             currentTileOrder = null;
-            ensureAllChunkRenderRefs(map);
+            prepareGrid(entityId, tiled, true);
             if (tiled.spatialEnabled || map.spatialEnabled) {
                 SpatialBlocksComponent blocks = mSpatialBlocks.getSafe(entityId, null);
                 SpatialLayerFaceRuntime runtime = spatialRuntimeRegistry.forLayer(entityId, map);
@@ -661,7 +659,7 @@ public final class RenderTiledSyncSystem extends IteratingSystem implements Prof
         if (chunkRefVisitObserver != null) chunkRefVisitObserver.run();
         int cellCount = chunk.cellCount();
         if (chunk.renderRefStartIndex < 0 || chunk.renderRefCount != cellCount) {
-            chunk.renderRefStartIndex = tiledState.registerRefs(cellCount);
+            chunk.renderRefStartIndex = currentRenderOrder.reserveChunk(tiledState, cellCount);
             chunk.renderRefCount = cellCount;
         }
     }
@@ -1390,6 +1388,22 @@ public final class RenderTiledSyncSystem extends IteratingSystem implements Prof
             }
         }
         return sample != 0 ? String.valueOf(sample) : "<none>";
+    }
+
+    private void prepareGrid(int entityId, TiledLayerComponent tiled, boolean admitAll) {
+        currentRenderOrder = tiledState.prepareOrderForLayer(entityId, tiled.data);
+        boolean replaced = currentRenderOrder.beginGrid(tiledState);
+        if (admitAll) {
+            ensureAllChunkRenderRefs(tiled.data);
+        }
+        if (!replaced) {
+            return;
+        }
+        if (tiled.spatialEnabled || tiled.data.spatialEnabled) {
+            spatialRuntimeRegistry.forLayer(entityId, tiled.data).projected.rebindAnchors(tiled.data);
+        } else {
+            spatialRuntimeRegistry.remove(entityId);
+        }
     }
 
     private void ensureAllChunkRenderRefs(TiledLayerData map) {
